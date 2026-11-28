@@ -1,5 +1,4 @@
 ﻿using System.Numerics;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
 namespace MiniBer.UnitTests
@@ -316,11 +315,7 @@ namespace MiniBer.UnitTests
         [TestMethod]
         public void X509Certificate_RoundTrip()
         {
-            using var rsa = RSA.Create(2048);
-            var request = new CertificateRequest("CN=MiniBer Test, O=MiniBer, C=IT", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-            using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+            using var cert = TestCertificates.SelfSigned();
             var der = cert.RawData;
 
             var nodes = Decoder.Decode(der);

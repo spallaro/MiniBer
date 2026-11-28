@@ -1,6 +1,8 @@
 Changelog for MiniBer
 
 Version 1.6.0
+- EVO: target frameworks are the same as nMRTD: net462, net472, net6.0, net8.0 and net10.0 (were netstandard2.0 and net8.0). Still no dependencies: the few tuples in the library were replaced, as .NET Framework 4.6.2 has no System.ValueTuple. AOT analysis on net8.0 and net10.0, trimming from net6.0. Tests run on all five targets, with a fixed test certificate (CertificateRequest doesn't exist on .NET Framework 4.6.2).
+- BREAKING (platforms): netstandard2.0 is no longer a target, so platforms that only consume .NET Standard libraries (Mono, Unity, Xamarin) are no longer supported.
 - EVO: MiniBer.Generator, a source generator included in the package (analyzers/dotnet/cs): ASN.1 modules given as AdditionalFiles (*.asn, *.asn1) become C# classes (SEQUENCE, SET, CHOICE), enums (ENUMERATED, named bits) and a static class per module with values and Decode.../Encode... methods. Namespace: MiniBerNamespace, or RootNamespace + ".Asn1".
 - EVO: ASN.1 errors and unsupported constructs are reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
 - EVO: Asn1Fields (SEQUENCE/SET values with unknown extensions) and Asn1Null, for Asn1Schema.Encode and the generated classes.

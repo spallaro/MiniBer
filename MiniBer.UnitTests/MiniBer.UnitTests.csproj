@@ -1,7 +1,9 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-    <TargetFrameworks>net8.0;net481</TargetFrameworks>
+    <!-- The same targets as the library (and as nMRTD): every target is tested. -->
+    <TargetFrameworks>net462;net472;net6.0;net8.0;net10.0</TargetFrameworks>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
 
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
@@ -11,11 +13,17 @@
     <TestingPlatformDotnetTestSupport>true</TestingPlatformDotnetTestSupport>
     <TestingPlatformShowTestsFailure>true</TestingPlatformShowTestsFailure>
 
-    <IsTrimmable>true</IsTrimmable>
-    <IsAotCompatible Condition="'$(TargetFramework)' == 'net8.0'">true</IsAotCompatible>
-    <PublishAot Condition="'$(TargetFramework)' == 'net8.0'">true</PublishAot>
-
     <GenerateTestingPlatformEntryPoint>true</GenerateTestingPlatformEntryPoint>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
+    <IsTrimmable>true</IsTrimmable>
+  </PropertyGroup>
+
+  <!-- The AOT analyzers check that the library and the generated classes are AOT safe (.NET 8 and 10). -->
+  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+    <IsAotCompatible>true</IsAotCompatible>
+    <PublishAot>true</PublishAot>
   </PropertyGroup>
 
   <ItemGroup>
@@ -23,6 +31,11 @@
     <PackageReference Include="Microsoft.Testing.Extensions.CodeCoverage" Version="17.12.6" />
     <PackageReference Include="Microsoft.Testing.Extensions.TrxReport" Version="1.4.3" />
     <PackageReference Include="MSTest" Version="3.6.4" />
+  </ItemGroup>
+
+  <!-- On .NET Framework, MSTest brings Newtonsoft.Json 9.0.1 (GHSA-5crp-9r3c-p9vr): use a fixed version. -->
+  <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
+    <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
   </ItemGroup>
 
   <ItemGroup>
@@ -42,6 +55,7 @@
     <CompilerVisibleProperty Include="MiniBerNamespace" />
     <CompilerVisibleProperty Include="RootNamespace" />
     <None Include="Asn1Modules\*.asn" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestData\*" CopyToOutputDirectory="PreserveNewest" />
     <AdditionalFiles Include="Asn1Modules\*.asn" />
   </ItemGroup>
 

@@ -153,13 +153,13 @@ namespace MiniBer.Schema
             {
                 foreach (var module in schema.modules)
                 {
-                    foreach (var (name, line, column) in module.importedModules)
+                    foreach (var imported in module.importedModules)
                     {
-                        if (schema.GetModule(name) == null && reportedMissingModules.Add($"{module.Name}>{name}"))
+                        if (schema.GetModule(imported.Module) == null && reportedMissingModules.Add($"{module.Name}>{imported.Module}"))
                         {
                             schema.diagnostics.Add(new Asn1Diagnostic(
-                                $"Module {name} is not given: types imported from it can't be resolved.",
-                                module.Name, line, column));
+                                $"Module {imported.Module} is not given: types imported from it can't be resolved.",
+                                module.Name, imported.Line, imported.Column));
                         }
                     }
                 }
@@ -763,17 +763,25 @@ namespace MiniBer.Schema
             /// <summary>
             /// X.660 A.3 and A.4 names of the arcs under itu-t and iso.
             /// </summary>
-            private static int? WellKnownSecond(int root, string name) => (root, name) switch
+            private static int? WellKnownSecond(int root, string name) => root switch
             {
-                (0, "recommendation") => 0,
-                (0, "question") => 1,
-                (0, "administration") => 2,
-                (0, "network-operator") => 3,
-                (0, "identified-organization") => 4,
-                (1, "standard") => 0,
-                (1, "registration-authority") => 1,
-                (1, "member-body") => 2,
-                (1, "identified-organization") => 3,
+                0 => name switch
+                {
+                    "recommendation" => 0,
+                    "question" => 1,
+                    "administration" => 2,
+                    "network-operator" => 3,
+                    "identified-organization" => 4,
+                    _ => null,
+                },
+                1 => name switch
+                {
+                    "standard" => 0,
+                    "registration-authority" => 1,
+                    "member-body" => 2,
+                    "identified-organization" => 3,
+                    _ => null,
+                },
                 _ => null,
             };
 

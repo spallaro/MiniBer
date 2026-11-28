@@ -3,7 +3,7 @@
 Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
 [![NuGet version](https://img.shields.io/nuget/v/MiniBer.svg)](https://www.nuget.org/packages/MiniBer/)
-![Target Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20Standard%202.0-white)
+![Target Framework](https://img.shields.io/badge/.NET-10.0%20%7C%208.0%20%7C%206.0%20%7C%20Framework%204.6.2%2F4.7.2-white)
 [![License: MIT](https://img.shields.io/badge/License-MIT-white.svg)](https://opensource.org/licenses/MIT)
 
 ## Overview
@@ -20,8 +20,8 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 * **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode` (no reflection: trimming and AOT safe).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
-* **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.
-* **AOT Ready**: works with projects published using AOT (Ahead-Of-Time), supports trimming.
+* **Flexible Compatibility**: builds for `.NET 10`, `.NET 8`, `.NET 6`, `.NET Framework 4.7.2` and `.NET Framework 4.6.2`, with no dependencies.
+* **AOT Ready**: works with projects published using AOT (Ahead-Of-Time) on .NET 8 and 10, supports trimming on .NET 6 and later.
 * **Lightweight**: zero external dependencies.
 
 ## Installation

@@ -213,7 +213,7 @@ namespace MiniBer.Schema
                     pos += 2;
                 }
 
-                module!.importedModules.Add((from.Text, from.Line, from.Column));
+                module!.importedModules.Add(new ImportedModule(from.Text, from.Line, from.Column));
                 foreach (var symbol in symbols)
                 {
                     module.imports[symbol.Text] = from.Text;

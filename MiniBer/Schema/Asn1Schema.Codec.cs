@@ -189,15 +189,15 @@ namespace MiniBer.Schema
             }
         }
 
-        private static bool SameValue(object? a, object? b) => (a, b) switch
+        private static bool SameValue(object? a, object? b) => a switch
         {
-            (null, _) or (_, null) => false,
-            (bool x, bool y) => x == y,
-            (BigInteger x, BigInteger y) => x == y,
-            (string x, string y) => x == y,
-            (byte[] x, byte[] y) => x.SequenceEqual(y),
+            null => false,
+            bool x => b is bool y && x == y,
+            BigInteger x => b is BigInteger y && x == y,
+            string x => b is string y && x == y,
+            byte[] x => b is byte[] y && x.SequenceEqual(y),
             // Trailing zero bits don't change a BIT STRING value with named bits (X.680 22.7).
-            (BitString x, BitString y) => x.ToString().TrimEnd('0') == y.ToString().TrimEnd('0'),
+            BitString x => b is BitString y && x.ToString().TrimEnd('0') == y.ToString().TrimEnd('0'),
             _ => false,
         };
 

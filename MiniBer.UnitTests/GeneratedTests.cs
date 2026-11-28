@@ -1,5 +1,4 @@
 ﻿using System.Numerics;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using MiniBer.Schema;
 using MiniBer.UnitTests.Generated.KerberosV5Spec2;
@@ -22,14 +21,7 @@ namespace MiniBer.UnitTests
         private static byte[] Hex(string hex) =>
             hex.Split(' ').Where(h => h.Length > 0).Select(h => Convert.ToByte(h, 16)).ToArray();
 
-        private static X509Certificate2 NewCertificate()
-        {
-            using var rsa = RSA.Create(2048);
-            var request = new CertificateRequest("CN=MiniBer Test, O=MiniBer, C=IT", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyCertSign, true));
-            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
-        }
+        private static X509Certificate2 NewCertificate() => TestCertificates.SelfSigned();
 
         // ---------------------------------------------------------------
         // X.509.

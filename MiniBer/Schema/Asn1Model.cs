@@ -341,9 +341,20 @@ namespace MiniBer.Schema
         /// references to them become open types instead of errors.
         /// </summary>
         internal readonly HashSet<string> unsupportedNames = new(StringComparer.Ordinal);
-        internal readonly List<(string Module, int Line, int Column)> importedModules = [];
+        internal readonly List<ImportedModule> importedModules = [];
 
         public override string ToString() => Name;
+    }
+
+    /// <summary>
+    /// A module named in IMPORTS, with the position of its name.
+    /// </summary>
+    /// <remarks>A class, not a tuple: .NET Framework 4.6.2 has no System.ValueTuple.</remarks>
+    internal sealed class ImportedModule(string module, int line, int column)
+    {
+        public string Module { get; } = module;
+        public int Line { get; } = line;
+        public int Column { get; } = column;
     }
 
     /// <summary>

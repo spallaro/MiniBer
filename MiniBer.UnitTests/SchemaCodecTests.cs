@@ -1,5 +1,4 @@
 ﻿using System.Numerics;
-using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using MiniBer.Schema;
 
@@ -25,14 +24,7 @@ namespace MiniBer.UnitTests
         private static Dictionary<string, object?> Fields(params (string Name, object? Value)[] fields) =>
             fields.ToDictionary(f => f.Name, f => f.Value);
 
-        private static X509Certificate2 NewCertificate()
-        {
-            using var rsa = RSA.Create(2048);
-            var request = new CertificateRequest("CN=MiniBer Test, O=MiniBer, C=IT", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(true, false, 0, true));
-            request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature | X509KeyUsageFlags.KeyCertSign, true));
-            return request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
-        }
+        private static X509Certificate2 NewCertificate() => TestCertificates.SelfSigned();
 
         private static void Rejected(Action action, string messagePart)
         {

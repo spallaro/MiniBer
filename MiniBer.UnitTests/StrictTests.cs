@@ -150,10 +150,7 @@ namespace MiniBer.UnitTests
         [TestMethod]
         public void X509Certificate_IsDer_ItsCerIsCer()
         {
-            using var rsa = RSA.Create(2048);
-            var request = new CertificateRequest("CN=MiniBer Test, O=MiniBer, C=IT", rsa, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
-            request.CertificateExtensions.Add(new X509BasicConstraintsExtension(false, false, 0, true));
-            using var cert = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-1), DateTimeOffset.UtcNow.AddDays(30));
+            using var cert = TestCertificates.SelfSigned();
 
             var nodes = Der(cert.RawData);
             var cer = Encoder.Encode(nodes, EncodingRules.Cer);

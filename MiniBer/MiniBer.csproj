@@ -5,17 +5,28 @@
   -->
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFrameworks>netstandard2.0;net8.0</TargetFrameworks>
+    <!-- Same targets as nMRTD. net6.0 is out of support but kept for the apps still on it. -->
+    <TargetFrameworks>net462;net472;net6.0;net8.0;net10.0</TargetFrameworks>
+    <CheckEolTargetFramework>false</CheckEolTargetFramework>
     <LangVersion>latest</LangVersion>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <RootNamespace>MiniBer</RootNamespace>
+  </PropertyGroup>
 
-    <!-- AOT related properties -->
-    
-    <IsAotCompatible>true</IsAotCompatible>
+  <!-- Trimming: the trim analyzer works from net6.0 onward (not on .NET Framework). -->
+  <PropertyGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
     <IsTrimmable>true</IsTrimmable>
-    
+    <EnableTrimAnalyzer>true</EnableTrimAnalyzer>
+  </PropertyGroup>
+
+  <!-- Native AOT: supported by the SDK from .NET 8 (net8.0 and net10.0). -->
+  <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+
+  <PropertyGroup>
+
     <!-- PDB management properties -->
     
     <DebugType>embedded</DebugType>

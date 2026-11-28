@@ -252,17 +252,14 @@ namespace MiniBer
                     return byTag != 0 ? byTag : CompareEncodings(encodings[a], encodings[b]);
                 };
 
-            // Stable sort, so equal elements keep their order.
-            var sorted = indexes
-                .Select((index, position) => (index, position))
-                .ToList();
-            sorted.Sort((x, y) =>
+            // Stable sort, so equal elements keep their order: the index is the original position.
+            Array.Sort(indexes, (x, y) =>
             {
-                int c = comparison(x.index, y.index);
-                return c != 0 ? c : x.position.CompareTo(y.position);
+                int c = comparison(x, y);
+                return c != 0 ? c : x.CompareTo(y);
             });
 
-            var copy = sorted.Select(s => encodings[s.index]).ToList();
+            var copy = indexes.Select(i => encodings[i]).ToList();
             encodings.Clear();
             encodings.AddRange(copy);
         }
