@@ -124,7 +124,7 @@ namespace MiniBer.UnitTests
         [DataRow("80 02 00 7F")]                                                    // implicit tag: contents not checked
         public void Der_Valid(string hex)
         {
-            Der(Hex(hex));
+            Assert.IsTrue(Der(Hex(hex)).Count > 0);
         }
 
         [TestMethod]
@@ -175,7 +175,7 @@ namespace MiniBer.UnitTests
         [DataRow("31 80 01 01 FF 02 01 05 00 00")]
         public void Cer_Valid(string hex)
         {
-            Cer(Hex(hex));
+            Assert.IsTrue(Cer(Hex(hex)).Count > 0);
         }
 
         [TestMethod]

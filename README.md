@@ -461,3 +461,16 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 ## Building the package
 
 The package is created by the build (`GeneratePackageOnBuild`): use `dotnet build -c Release`, not `dotnet pack`, which doesn't rebuild the library for each target framework. `AssemblyVersion` follows `Version`, so for a prerelease package set `PackageVersion` (e.g. `-p:PackageVersion=1.6.0-beta1`).
+
+## Static analysis
+
+The repository is analyzed with a local SonarQube (project key `MiniBer`), including test coverage. From PowerShell, with an analysis token in `$token`:
+
+```powershell
+dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml"
+dotnet build MiniBer.sln --no-incremental
+dotnet test MiniBer.sln --no-build -- --coverage --coverage-output-format xml --coverage-output coverage.xml
+dotnet-sonarscanner end /d:sonar.token="$token"
+```
+
+From Git Bash, set `MSYS_NO_PATHCONV=1` first: otherwise arguments like `/k:` are turned into paths.

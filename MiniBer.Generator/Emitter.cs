@@ -30,7 +30,8 @@ namespace MiniBer.Generator
         public int Universal;
         public Decl? Decl;
 
-        public string Nullable => IsValueType ? Name + "?" : Name + "?";
+        /// <summary>The nullable form: Nullable&lt;T&gt; for value types, a nullable annotation for reference types.</summary>
+        public string Nullable => Name + "?";
     }
 
     internal enum DeclKind { Sequence, Choice, Enum, Flags }

@@ -63,10 +63,11 @@ namespace MiniBer.Schema
             {
                 modules.AddRange(Asn1Parser.Parse(text ?? throw new ArgumentNullException(nameof(texts)), diagnostics));
             }
-            foreach (var group in modules.GroupBy(m => m.Name).Where(g => g.Count() > 1))
+            var duplicate = modules.GroupBy(m => m.Name).FirstOrDefault(g => g.Count() > 1);
+            if (duplicate != null)
             {
-                var second = group.ElementAt(1);
-                throw new Asn1SchemaException($"Module {group.Key} is given twice.", second.Name, second.Line, second.Column);
+                var second = duplicate.ElementAt(1);
+                throw new Asn1SchemaException($"Module {duplicate.Key} is given twice.", second.Name, second.Line, second.Column);
             }
 
             var schema = new Asn1Schema(modules, diagnostics);
