@@ -1,0 +1,12 @@
+<!--
+  © 2026 Sebastiano Pallaro
+  Released under the terms of MIT license.
+  Please see LICENSE.md for more details.
+  -->
+<Project>
+  <!-- Properties read by MiniBer.Generator (C# classes from ASN.1 modules given as AdditionalFiles). -->
+  <ItemGroup>
+    <CompilerVisibleProperty Include="MiniBerNamespace" />
+    <CompilerVisibleProperty Include="RootNamespace" />
+  </ItemGroup>
+</Project>

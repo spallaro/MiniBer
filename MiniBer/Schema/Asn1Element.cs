@@ -240,6 +240,47 @@ namespace MiniBer.Schema
     }
 
     /// <summary>
+    /// A SEQUENCE or SET value for Asn1Schema.Encode: field names and values, plus components of
+    /// later versions (kept from decoding) to be written after the known ones.
+    /// </summary>
+    public sealed class Asn1Fields : Dictionary<string, object?>
+    {
+        public Asn1Fields() : base(StringComparer.Ordinal) { }
+
+        /// <summary>
+        /// Components unknown to the schema, encoded as they are after the known components.
+        /// </summary>
+        public List<Node> UnknownExtensions { get; } = [];
+
+        internal static Asn1Fields From(Asn1Element element)
+        {
+            var fields = new Asn1Fields();
+            foreach (var f in element.Fields.Where(f => !f.IsDefault))
+            {
+                fields[f.Name] = f;
+            }
+            fields.UnknownExtensions.AddRange(element.UnknownExtensions);
+            return fields;
+        }
+    }
+
+    /// <summary>
+    /// The value of NULL, for Asn1Schema.Encode and generated classes.
+    /// </summary>
+    public readonly struct Asn1Null : IEquatable<Asn1Null>
+    {
+        public static readonly Asn1Null Value = default;
+
+        public bool Equals(Asn1Null other) => true;
+
+        public override bool Equals(object? obj) => obj is Asn1Null;
+
+        public override int GetHashCode() => 0;
+
+        public override string ToString() => "NULL";
+    }
+
+    /// <summary>
     /// A CHOICE value for Asn1Schema.Encode: the name of the alternative and its value.
     /// </summary>
     public sealed class Asn1Choice(string alternative, object? value)

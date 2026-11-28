@@ -27,10 +27,22 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MiniBer\MiniBer.csproj" />
+    <!-- C# classes generated from the ASN.1 modules (see GeneratedTests.cs). -->
+    <ProjectReference Include="..\MiniBer.Generator\MiniBer.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <PropertyGroup>
+    <MiniBerNamespace>MiniBer.UnitTests.Generated</MiniBerNamespace>
+    <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
+    <!-- Expected: the RFC 3281 attribute certificate module is not among the test modules. -->
+    <NoWarn>$(NoWarn);MBG002</NoWarn>
+  </PropertyGroup>
+
   <ItemGroup>
+    <CompilerVisibleProperty Include="MiniBerNamespace" />
+    <CompilerVisibleProperty Include="RootNamespace" />
     <None Include="Asn1Modules\*.asn" CopyToOutputDirectory="PreserveNewest" />
+    <AdditionalFiles Include="Asn1Modules\*.asn" />
   </ItemGroup>
 
   <ItemGroup>

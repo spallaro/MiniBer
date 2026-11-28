@@ -1,5 +1,11 @@
 Changelog for MiniBer
 
+Version 1.6.0
+- EVO: MiniBer.Generator, a source generator included in the package (analyzers/dotnet/cs): ASN.1 modules given as AdditionalFiles (*.asn, *.asn1) become C# classes (SEQUENCE, SET, CHOICE), enums (ENUMERATED, named bits) and a static class per module with values and Decode.../Encode... methods. Namespace: MiniBerNamespace, or RootNamespace + ".Asn1".
+- EVO: ASN.1 errors and unsupported constructs are reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
+- EVO: Asn1Fields (SEQUENCE/SET values with unknown extensions) and Asn1Null, for Asn1Schema.Encode and the generated classes.
+- EVO: tests on the classes generated from the RFC modules (X.509, CMS, LDAP, Kerberos, SNMP).
+
 Version 1.5.0
 - EVO: Asn1Schema.Decode(data or node, type): decodes data as a value of a schema type into an Asn1Element tree (named fields, typed values, CHOICE alternatives, DEFAULT values, ANY DEFINED BY with a table of types, unknown extensions kept); errors name the path of the value.
 - EVO: Asn1Schema.Encode(type, value) and Encode(Asn1Element): encodes values given as dictionaries, enumerables, Asn1Choice and .NET values (or decoded elements); DEFAULT values and trailing zero named bits are left out.

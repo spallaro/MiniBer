@@ -708,7 +708,6 @@ namespace MiniBer.Schema
                 IEnumerable<KeyValuePair<string, object?>> pairs = value switch
                 {
                     IEnumerable<KeyValuePair<string, object?>> dictionary => dictionary,
-                    ElementFields fields => fields.Values,
                     _ => throw Expected(path, "a dictionary of field names and values", value),
                 };
                 var values = new Dictionary<string, object?>(StringComparer.Ordinal);
@@ -736,20 +735,11 @@ namespace MiniBer.Schema
                     }
                     nodes.Add(Build(c.Type, v, $"{path}.{c.Name}"));
                 }
-                if (value is ElementFields withUnknown)
+                if (value is Asn1Fields withUnknown)
                 {
-                    nodes.AddRange(withUnknown.Unknown);
+                    nodes.AddRange(withUnknown.UnknownExtensions);
                 }
                 return t.Kind == Asn1TypeKind.Set ? Node.Set(nodes) : Node.Sequence(nodes);
-            }
-
-            /// <summary>
-            /// Fields of a decoded SEQUENCE or SET, plus its unknown extensions.
-            /// </summary>
-            private sealed class ElementFields(List<KeyValuePair<string, object?>> values, IReadOnlyList<Node> unknown)
-            {
-                public List<KeyValuePair<string, object?>> Values { get; } = values;
-                public IReadOnlyList<Node> Unknown { get; } = unknown;
             }
 
             /// <summary>
@@ -757,9 +747,7 @@ namespace MiniBer.Schema
             /// </summary>
             private static object? FromElement(Asn1Element e) => e.Kind switch
             {
-                Asn1TypeKind.Sequence or Asn1TypeKind.Set => new ElementFields(
-                    e.Fields.Where(f => !f.IsDefault).Select(f => new KeyValuePair<string, object?>(f.Name, f)).ToList(),
-                    e.UnknownExtensions),
+                Asn1TypeKind.Sequence or Asn1TypeKind.Set => Asn1Fields.From(e),
                 Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf => e.Items,
                 Asn1TypeKind.Choice => e.Choice != null ? new Asn1Choice(e.Choice, e.Chosen) : e.Chosen?.Value,
                 _ => e.Value,

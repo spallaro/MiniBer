@@ -1,0 +1,39 @@
+<!--
+  © 2026 Sebastiano Pallaro
+  Released under the terms of MIT license.
+  Please see LICENSE.md for more details.
+  -->
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <RootNamespace>MiniBer.Generator</RootNamespace>
+    <IsRoslynComponent>true</IsRoslynComponent>
+    <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
+    <IsPackable>false</IsPackable>
+    <!-- The ASN.1 parser sources of MiniBer are compiled in: analyzers can't load other assemblies. -->
+    <DefineConstants>$(DefineConstants);MINIBER_GENERATOR</DefineConstants>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="4.8.0" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AdditionalFiles Include="AnalyzerReleases.Shipped.md" />
+    <AdditionalFiles Include="AnalyzerReleases.Unshipped.md" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\MiniBer\Classes.cs" Link="Linked\Classes.cs" />
+    <Compile Include="..\MiniBer\Tag.cs" Link="Linked\Tag.cs" />
+    <Compile Include="..\MiniBer\UniversalTypes.cs" Link="Linked\UniversalTypes.cs" />
+    <Compile Include="..\MiniBer\Schema\Asn1Lexer.cs" Link="Linked\Asn1Lexer.cs" />
+    <Compile Include="..\MiniBer\Schema\Asn1Model.cs" Link="Linked\Asn1Model.cs" />
+    <Compile Include="..\MiniBer\Schema\Asn1Parser.cs" Link="Linked\Asn1Parser.cs" />
+    <Compile Include="..\MiniBer\Schema\Asn1Schema.cs" Link="Linked\Asn1Schema.cs" />
+    <Compile Include="..\MiniBer\Schema\Asn1SchemaException.cs" Link="Linked\Asn1SchemaException.cs" />
+  </ItemGroup>
+</Project>

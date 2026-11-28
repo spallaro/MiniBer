@@ -17,6 +17,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a navigable schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: decode data into named, typed values (`Asn1Element`) and encode values from dictionaries, following the types of the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
+* **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode` (no reflection: trimming and AOT safe).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.
@@ -276,6 +277,63 @@ byte[] der = schema.Encode("Extension", new Dictionary<string, object?>
 
 Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Constraints are not checked, nor are the character sets of PrintableString, IA5String and the like when decoding. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
+### Generated C# classes
+
+The package includes a source generator: add ASN.1 modules to a project as `AdditionalFiles` (`.asn` or `.asn1`), and it generates a C# class for each type.
+
+```xml
+<ItemGroup>
+  <PackageReference Include="MiniBer" Version="1.6.0" />
+  <AdditionalFiles Include="Schemas\*.asn" />
+</ItemGroup>
+<PropertyGroup>
+  <!-- Optional: the namespace of the generated classes (default: RootNamespace + ".Asn1"). -->
+  <MiniBerNamespace>MyApp.Asn1</MiniBerNamespace>
+</PropertyGroup>
+```
+
+Each module gets a namespace (`MyApp.Asn1.PKIX1Explicit88`), with a class per SEQUENCE, SET and CHOICE, an enum per ENUMERATED and BIT STRING with named bits, and a static class (`PKIX1Explicit88Module`) with the OBJECT IDENTIFIER and INTEGER values and `Decode...`/`Encode...` methods for every type.
+
+```csharp
+using MyApp.Asn1.PKIX1Explicit88;
+using MyApp.Asn1.PKIX1Implicit88;
+
+Certificate certificate = Certificate.Decode(cert.RawData, MiniBer.DecodeOptions.RequireDer);
+DateTimeOffset notAfter = certificate.TbsCertificate.Validity.NotAfter.UtcTime!.Value;
+foreach (Extension extension in certificate.TbsCertificate.Extensions!)
+{
+    if (extension.ExtnID == PKIX1Implicit88Module.IdCeKeyUsage)
+    {
+        KeyUsage usage = PKIX1Implicit88Module.DecodeKeyUsage(extension.ExtnValue); // [Flags] enum
+    }
+}
+
+var keyUsage = new Extension
+{
+    ExtnID = PKIX1Implicit88Module.IdCeKeyUsage,
+    ExtnValue = PKIX1Implicit88Module.EncodeKeyUsage(KeyUsage.DigitalSignature | KeyUsage.KeyCertSign),
+};
+byte[] der = keyUsage.Encode(); // 30 0B 06 03 55 1D 0F 04 04 03 02 02 84
+```
+
+| ASN.1 | C# |
+|-------|----|
+| SEQUENCE, SET | `sealed partial class`, a property per component (nullable if OPTIONAL; DEFAULT values as initial values) |
+| CHOICE | `sealed partial class` with `Choice` (an enum of the alternatives) and a nullable property per alternative: setting one chooses it |
+| SEQUENCE OF, SET OF | `List<T>` |
+| ENUMERATED | `enum : long` |
+| BIT STRING with named bits | `[Flags] enum : ulong` (other bits are not kept) |
+| BOOLEAN, NULL | `bool`, `Asn1Null` |
+| INTEGER | `int` or `long` when a range constraint fits (also with value references, e.g. `(0..maxInt)`), otherwise `BigInteger` |
+| OCTET STRING, BIT STRING | `byte[]`, `BitString` |
+| OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
+| UTCTime, GeneralizedTime | `DateTimeOffset` |
+| ANY, open types, types of modules not given, REAL, EXTERNAL | `Node` |
+
+Inner types (a CHOICE or SEQUENCE written inside a component) become nested classes, named after the component (`LDAPMessage.ProtocolOpChoice`). Components included with `COMPONENTS OF` are copies, so their inner types are generated again in each class: `BindResponse.ResultCodeKind` and `LDAPResult.ResultCodeKind` are different enums. Extensible types keep the components and alternatives of later versions (`UnknownExtensions`, `UnknownAlternative`) and encode them back. OCTET STRINGs implicitly tagged as a string type, as in 1988 modules (`UTF8String ::= [UNIVERSAL 12] IMPLICIT OCTET STRING`), are `string`.
+
+ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` file; unsupported constructs and imports from modules not given as warnings (MBG002). The generator needs the .NET 8 SDK (8.0.100) or Visual Studio 17.8, or later. The classes are generated from the modules embedded in the assembly and decode and encode through `Asn1Schema`.
+
 ## API Reference
 
 ### Object MiniBer.Decoder
@@ -399,3 +457,7 @@ Values of open types (information object fields, parameterized types), of types 
 | `ReadString(UniversalTypes stringType)` | `string` | Character string of the given type (implicitly tagged strings) |
 | `ReadUtcTime()` | `DateTimeOffset` | UTCTime (years 50-99 are 19xx, 00-49 are 20xx) |
 | `ReadGeneralizedTime()` | `DateTimeOffset` | GeneralizedTime (no zone: offset 0) |
+
+## Building the package
+
+The package is created by the build (`GeneratePackageOnBuild`): use `dotnet build -c Release`, not `dotnet pack`, which doesn't rebuild the library for each target framework. `AssemblyVersion` follows `Version`, so for a prerelease package set `PackageVersion` (e.g. `-p:PackageVersion=1.6.0-beta1`).

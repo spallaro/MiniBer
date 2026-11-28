@@ -29,7 +29,7 @@
     <PackageId>MiniBer</PackageId>
     <Description>Versatile ASN.1 parser and encoder for .NET (BER/DER/CER/TLV).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Version>1.5.0</Version>
+    <Version>1.6.0</Version>
     <PackageProjectUrl></PackageProjectUrl>
     <RepositoryUrl>https://github.com/spallaro/MiniBer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
@@ -58,4 +58,20 @@
   <ItemGroup>
     <InternalsVisibleTo Include="MiniBer.UnitTests" />
   </ItemGroup>
+
+  <!-- The source generator ships in the package as an analyzer. -->
+  <ItemGroup>
+    <ProjectReference Include="..\MiniBer.Generator\MiniBer.Generator.csproj" ReferenceOutputAssembly="false" PrivateAssets="all" />
+    <None Include="build\MiniBer.props" Pack="true" PackagePath="build;buildTransitive" />
+  </ItemGroup>
+
+  <Target Name="AddGeneratorToPackage" BeforeTargets="_GetPackageFiles">
+    <!-- Builds the generator in the same configuration, and packs the assembly it outputs. -->
+    <MSBuild Projects="..\MiniBer.Generator\MiniBer.Generator.csproj" Targets="Build" Properties="Configuration=$(Configuration)">
+      <Output TaskParameter="TargetOutputs" ItemName="MiniBerGeneratorAssembly" />
+    </MSBuild>
+    <ItemGroup>
+      <None Include="@(MiniBerGeneratorAssembly)" Pack="true" PackagePath="analyzers/dotnet/cs" Visible="false" />
+    </ItemGroup>
+  </Target>
 </Project>
