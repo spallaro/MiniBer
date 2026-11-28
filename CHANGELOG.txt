@@ -1,6 +1,8 @@
 Changelog for MiniBer
 
-Unreleased
+Version 2.1.0
+
+No change to the public API, but decoding is stricter in several places and CER output changed for long character strings: read the "Changed" list before updating.
 
 Changed
 - Strict decoding (RequireDer, RequireCer) checks the characters of the string types: valid UTF-8, BMPString and UniversalString lengths, no surrogates in a BMPString, the character sets of NumericString, PrintableString, IA5String and VisibleString. With a schema, also under implicit tags. Data with such characters, accepted before, is now rejected in strict mode.

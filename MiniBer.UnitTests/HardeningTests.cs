@@ -291,7 +291,9 @@ namespace MiniBer.UnitTests
         [DataRow("02 01 0F", "Either")]                         // unions are not interpreted
         public void Decode_Strict_IntegerWithinItsRange_Passes(string data, string type)
         {
-            Checks.Value.Decode(Hex(data), type, DecodeOptions.RequireDer);
+            var strict = Checks.Value.Decode(Hex(data), type, DecodeOptions.RequireDer);
+
+            Assert.AreEqual(Checks.Value.Decode(Hex(data), type).Integer, strict.Integer);
         }
 
         [TestMethod]

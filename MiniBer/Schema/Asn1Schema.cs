@@ -230,6 +230,8 @@ namespace MiniBer.Schema
                 }
             }
 
+            private static readonly string[] RangeSeparator = [".."];
+
             /// <summary>
             /// "(lower..upper)" alone: other constraints (unions, extensible ranges, SIZE, FROM...) are
             /// left as text.
@@ -238,7 +240,7 @@ namespace MiniBer.Schema
             {
                 var text = type.Constraint?.Trim();
                 if (text == null || text.Length < 2 || text[0] != '(' || text[text.Length - 1] != ')') return;
-                var parts = text.Substring(1, text.Length - 2).Split(new[] { ".." }, StringSplitOptions.None);
+                var parts = text.Substring(1, text.Length - 2).Split(RangeSeparator, StringSplitOptions.None);
                 if (parts.Length != 2) return;
                 if (!TryBound(parts[0].Trim(), "MIN", type.Module, out var minimum) ||
                     !TryBound(parts[1].Trim(), "MAX", type.Module, out var maximum))
