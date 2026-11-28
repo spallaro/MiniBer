@@ -4,7 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Tests for DecodeOptions.RequireDer and DecodeOptions.RequireCer (version 1.3.0).
+    /// Tests for DecodeOptions.RequireDer and DecodeOptions.RequireCer (version 2.0.0).
     /// </summary>
     [TestClass]
     public sealed class StrictTests

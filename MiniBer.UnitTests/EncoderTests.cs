@@ -4,7 +4,7 @@ using System.Security.Cryptography.X509Certificates;
 namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Tests for Encoder and the factory methods of Node (version 1.2.0).
+    /// Tests for Encoder and the factory methods of Node (version 2.0.0).
     /// </summary>
     [TestClass]
     public sealed class EncoderTests

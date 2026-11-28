@@ -1,7 +1,7 @@
 ﻿namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Tests for Tag, searches, depth limit and lazy contents (version 1.1.0).
+    /// Tests for Tag, searches, depth limit and lazy contents (version 2.0.0).
     /// </summary>
     [TestClass]
     public sealed class ModelTests

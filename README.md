@@ -285,7 +285,7 @@ The package includes a source generator: add ASN.1 modules to a project as `Addi
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="MiniBer" Version="1.6.0" />
+  <PackageReference Include="MiniBer" Version="2.0.0" />
   <AdditionalFiles Include="Schemas\*.asn" />
 </ItemGroup>
 <PropertyGroup>
@@ -462,7 +462,7 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 
 ## Building the package
 
-The package is created by the build (`GeneratePackageOnBuild`): use `dotnet build -c Release`, not `dotnet pack`, which doesn't rebuild the library for each target framework. `AssemblyVersion` follows `Version`, so for a prerelease package set `PackageVersion` (e.g. `-p:PackageVersion=1.6.0-beta1`).
+The package is created by the build (`GeneratePackageOnBuild`): use `dotnet build -c Release`, not `dotnet pack`, which doesn't rebuild the library for each target framework. `AssemblyVersion` follows `Version`, so for a prerelease package set `PackageVersion` (e.g. `-p:PackageVersion=2.0.0-beta.1`).
 
 ## Static analysis
 

@@ -4,7 +4,7 @@ using System.Text;
 namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Tests for the typed readers of Node (version 1.1.0).
+    /// Tests for the typed readers of Node (version 2.0.0).
     /// </summary>
     [TestClass]
     public sealed class ReaderTests

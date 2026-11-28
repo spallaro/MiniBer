@@ -4,7 +4,7 @@ using MiniBer.Schema;
 namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Tests for the ASN.1 module parser (version 1.4.0), on real RFC modules and on small modules.
+    /// Tests for the ASN.1 module parser (version 2.0.0), on real RFC modules and on small modules.
     /// </summary>
     [TestClass]
     public sealed class SchemaTests

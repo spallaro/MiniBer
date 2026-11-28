@@ -1,7 +1,7 @@
 ﻿namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Regression tests for the decoder fixes of version 1.0.4.
+    /// Regression tests for the decoder fixes of version 2.0.0.
     /// </summary>
     [TestClass]
     public sealed class RegressionTests

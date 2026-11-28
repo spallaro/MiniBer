@@ -1,65 +1,42 @@
 Changelog for MiniBer
 
-Version 1.6.0
-- EVO: target frameworks are the same as nMRTD: net462, net472, net6.0, net8.0 and net10.0 (were netstandard2.0 and net8.0). Still no dependencies: the few tuples in the library were replaced, as .NET Framework 4.6.2 has no System.ValueTuple. AOT analysis on net8.0 and net10.0, trimming from net6.0. Tests run on all five targets, with a fixed test certificate (CertificateRequest doesn't exist on .NET Framework 4.6.2).
-- BREAKING (platforms): netstandard2.0 is no longer a target, so platforms that only consume .NET Standard libraries (Mono, Unity, Xamarin) are no longer supported.
-- EVO: MiniBer.Generator, a source generator included in the package (analyzers/dotnet/cs): ASN.1 modules given as AdditionalFiles (*.asn, *.asn1) become C# classes (SEQUENCE, SET, CHOICE), enums (ENUMERATED, named bits) and a static class per module with values and Decode.../Encode... methods. Namespace: MiniBerNamespace, or RootNamespace + ".Asn1".
-- EVO: ASN.1 errors and unsupported constructs are reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
-- EVO: Asn1Fields (SEQUENCE/SET values with unknown extensions) and Asn1Null, for Asn1Schema.Encode and the generated classes.
-- EVO: tests on the classes generated from the RFC modules (X.509, CMS, LDAP, Kerberos, SNMP).
-- FIX: notices of the RFC test modules follow the copyright policy of each RFC (RFC 2026, BCP 78, IETF Trust Legal Provisions), see MiniBer.UnitTests/Asn1Modules/README.md.
+Version 2.0.0
 
-Version 1.5.0
-- EVO: Asn1Schema.Decode(data or node, type): decodes data as a value of a schema type into an Asn1Element tree (named fields, typed values, CHOICE alternatives, DEFAULT values, ANY DEFINED BY with a table of types, unknown extensions kept); errors name the path of the value.
-- EVO: Asn1Schema.Encode(type, value) and Encode(Asn1Element): encodes values given as dictionaries, enumerables, Asn1Choice and .NET values (or decoded elements); DEFAULT values and trailing zero named bits are left out.
-- EVO: with RequireDer/RequireCer, schema decoding also checks the contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits, SET in tag order and SET OF in encoding order (also under implicit tags).
-- EVO: MiniBer.Examples Example05 (schema).
+Breaking changes
+- Target frameworks: net462, net472, net6.0, net8.0 and net10.0 (were netstandard2.0 and net8.0). Platforms that only consume .NET Standard libraries (Mono, Unity, Xamarin) are no longer supported.
+- TagNumber of tags with three or more identifier octets: multi-octet tag numbers were summed instead of composed in base 128 (e.g. DF 81 04 is now 132, was 5). Searches by IdentifierOctets are not affected.
+- Length of an indefinite-length node is the length of its contents, without the end-of-contents octets (was 128).
+- Nesting is limited to Decoder.DefaultMaxDepth (64) levels: deeper data throws Asn1ParseException (use Decode(data, options, maxDepth) to change it).
+- IndefinitiveLength and LengthOctects are [Obsolete]: use IndefiniteLength and LengthOctets.
 
-Version 1.4.0
-- EVO: MiniBer.Schema.Asn1Schema.Parse(): reads ASN.1 module text (X.680, 1988 syntax included) into a schema: modules, type and value assignments, IMPORTS between the given modules, COMPONENTS OF, EXPLICIT/IMPLICIT/AUTOMATIC TAGS, extension markers, OBJECT IDENTIFIER and INTEGER values. Constraints kept as text.
-- EVO: information object classes and sets, parameterization and MACROs are reported in Asn1Schema.Diagnostics and skipped; types depending on them become open types.
-- EVO: errors (Asn1SchemaException) report module, line and column.
-- EVO: tests on the ASN.1 modules of RFC 5280, 5652, 4511, 4120 and 3416 (MiniBer.UnitTests/Asn1Modules).
+Added
+- Tag struct (class and number) and UniversalTypes enum; Node.Tag, Node.IsConstructed, public Node.Offset.
+- Nodes.Search(Tag), Search(Classes, int), recursive overloads of every Search, First(), Descendants().
+- Typed readers on Node: ReadBoolean, ReadInteger (BigInteger), ReadInt32, ReadInt64, ReadEnumerated, ReadNull, ReadBitString, ReadOctetString, ReadObjectIdentifier, ReadRelativeObjectIdentifier, ReadString, ReadUtcTime, ReadGeneralizedTime; constructed (BER) strings are concatenated.
+- Encoder.Encode(node or nodes, EncodingRules): BER (decoded data re-encoded byte for byte), DER (minimal lengths, primitive strings, sorted SET and SET OF) and CER (indefinite lengths, 1000-octet string segments).
+- Factory methods on Node: Create, Sequence, Set, SetOf, Boolean, Integer, Enumerated, Null, BitString, OctetString, ObjectIdentifier, RelativeObjectIdentifier, Utf8String, PrintableString, IA5String, String, UtcTime, GeneralizedTime; Implicit() and Explicit() tagging.
+- DecodeOptions.RequireDer and DecodeOptions.RequireCer: data that breaks the DER or CER rules throws Asn1ParseException, naming the X.690 clause and the offset.
+- MiniBer.Schema.Asn1Schema.Parse(): ASN.1 module text (X.680, 1988 syntax included) into a schema, with IMPORTS, COMPONENTS OF, EXPLICIT/IMPLICIT/AUTOMATIC TAGS, extension markers, OBJECT IDENTIFIER and INTEGER values; unsupported constructs (information object classes, parameterization, MACRO) reported in Diagnostics; errors with module, line and column.
+- Asn1Schema.Decode and Asn1Schema.Encode: values of schema types as Asn1Element trees (named fields, CHOICE alternatives, DEFAULT values, ANY DEFINED BY through a table, unknown extensions kept) and from dictionaries, enumerables, Asn1Choice and .NET values; with RequireDer/RequireCer, the rules that need the schema are checked too (implicitly tagged contents, DEFAULT values, named bits, SET and SET OF order).
+- MiniBer.Generator, a source generator in the package: ASN.1 modules given as AdditionalFiles (*.asn, *.asn1) become C# classes, enums and a static class per module with values and Decode.../Encode... methods; errors and unsupported constructs reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
+- Asn1Fields and Asn1Null, for Asn1Schema.Encode and the generated classes.
+- MiniBer.Examples Example03 (reading values), Example04 (encoding), Example05 (schema).
+- Tests on every target framework, on the ASN.1 modules of RFC 5280, 5652, 4511, 4120 and 3416, and on a self-signed X.509 certificate.
 
-Version 1.3.0
-- EVO: DecodeOptions.RequireDer and DecodeOptions.RequireCer: data that breaks the DER or CER rules throws Asn1ParseException, naming the X.690 clause and the offset. Checked: identifier octets, length forms, BOOLEAN, INTEGER, ENUMERATED, NULL, forms of the universal types, primitive/segmented strings, BIT STRING unused bits, UTCTime and GeneralizedTime formats, OBJECT IDENTIFIER and RELATIVE-OID subidentifiers, stray end-of-contents, SET order.
-- FIX: duplicated row in the README API table.
+Changed
+- The input is copied once and nested nodes share it; Node.Contents is copied out on first access, and is safe to read from several threads.
+- Still no dependencies; trimming from net6.0, AOT analysis on net8.0 and net10.0.
+- Lazy parsing of Nodes removed: it never had any effect (nodes were always parsed at construction).
 
-Version 1.2.0
-- EVO: Encoder.Encode(node or nodes, EncodingRules): BER, DER and CER encoding.
-  - BER: decoded nodes keep their original identifier and length octets, so unmodified data is re-encoded byte for byte.
-  - DER: definite minimal lengths, primitive strings, SET sorted by tag, SET OF sorted by encoding.
-  - CER: indefinite lengths for constructed encodings, strings over 1000 octets split in 1000-octet segments, sorted SETs.
-- EVO: factory methods on Node: Create, Sequence, Set, SetOf, Boolean, Integer, Enumerated, Null, BitString, OctetString, ObjectIdentifier, RelativeObjectIdentifier, Utf8String, PrintableString, IA5String, String, UtcTime, GeneralizedTime; Implicit() and Explicit() tagging.
-- EVO: type rules (SET sorting, string forms and CER segments) also apply to nodes built with Implicit(), e.g. [0] IMPLICIT SET OF.
-- EVO: nodes decoded with DecodeOptions.NoData are re-encoded as tags and declared lengths.
-- EVO: tests re-encode a self-signed X.509 certificate created by .NET, byte for byte.
-
-Version 1.1.0
-- EVO: Tag struct (class and number) and UniversalTypes enum; Node.Tag, Node.IsConstructed.
-- EVO: Nodes.Search(Tag), Search(Classes, int), recursive overloads of every Search, First(), Descendants().
-- EVO: typed readers on Node: ReadBoolean, ReadInteger (BigInteger), ReadInt32, ReadInt64, ReadEnumerated, ReadNull, ReadBitString, ReadOctetString, ReadObjectIdentifier, ReadRelativeObjectIdentifier, ReadString, ReadUtcTime, ReadGeneralizedTime. Constructed (BER) strings are concatenated.
-- EVO: nesting limit (Decoder.DefaultMaxDepth = 64, or Decode(data, options, maxDepth)): deeper data throws Asn1ParseException instead of a StackOverflowException.
-- EVO: the input is copied once and nested nodes share it; Node.Contents is copied out on first access (was: a copy per nesting level).
-- EVO: Node.Offset is public.
-- EVO: ReadInt32/ReadInt64 check the size before converting, and OBJECT IDENTIFIER subidentifiers are limited to Node.MaxOidSubidentifierOctets (64): crafted values can't cost quadratic time.
-- EVO: Node.Contents is safe to read from several threads.
-- EVO: IndefiniteLength and LengthOctets replace IndefinitiveLength and LengthOctects, still available as [Obsolete].
-- FIX: removed the lazy parsing of Nodes, which never had any effect (nodes were always parsed at construction).
-
-Version 1.0.4
-- FIX: multi-octet tag numbers were summed instead of composed in base 128 (9F 81 01 is tag 129, was 2).
-- FIX: a definite length of 128 (81 80) was taken for an indefinite length.
-- FIX: indefinite-length encodings never decoded: contents are now read as nested TLVs up to the end-of-contents octets (00 00), instead of scanning for the first 00 00 bytes.
-- FIX: indefinite length on a primitive encoding now throws Asn1ParseException.
-- FIX: lengths over int.MaxValue and the reserved length octet 0xFF now throw Asn1ParseException, instead of silently skipping the contents.
-- FIX: SearchPath() returns null for an empty path or an out-of-range index at any level, and can walk into nodes parsed with TryParseSubNodes().
-- FIX: node offsets now include identifier and length octets.
-- FIX: Decoder.Decode() accepts a null array without nullable warnings.
-- FIX: wrong lengths in MiniBer.Examples Example02.
-- BREAKING (behavior): TagNumber of multi-octet tags changes for tags with three or more identifier octets (e.g. DF 81 04 is now 132, was 5). Searches by IdentifierOctets are not affected.
-- EVO: Length of an indefinite-length node is the length of its contents, without the end-of-contents octets.
-- EVO: regression tests, including BER/CER vectors from DATA.md.
+Fixed
+- A definite length of 128 (81 80) was taken for an indefinite length.
+- Indefinite-length encodings never decoded: contents are read as nested TLVs up to the end-of-contents octets, instead of scanning for the first 00 00 bytes.
+- Indefinite length on a primitive encoding, lengths over int.MaxValue and the reserved length octet 0xFF throw Asn1ParseException, instead of silently skipping the contents.
+- SearchPath() returns null for an empty path or an out-of-range index at any level, and can walk into nodes parsed with TryParseSubNodes().
+- Node offsets include identifier and length octets.
+- Decoder.Decode() accepts a null array without nullable warnings.
+- ReadInt32/ReadInt64 and OBJECT IDENTIFIER subidentifiers (at most 64 octets) can't cost quadratic time on crafted values.
+- Wrong lengths in MiniBer.Examples Example02.
 
 Version 1.0.3
 - FIX: removed unused DecodeOptions.SmartDecode.

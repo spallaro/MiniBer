@@ -5,7 +5,7 @@ using MiniBer.Schema;
 namespace MiniBer.UnitTests
 {
     /// <summary>
-    /// Tests for decoding and encoding with a schema (version 1.5.0).
+    /// Tests for decoding and encoding with a schema (version 2.0.0).
     /// </summary>
     [TestClass]
     public sealed class SchemaCodecTests
