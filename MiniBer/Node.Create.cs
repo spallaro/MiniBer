@@ -304,7 +304,7 @@ namespace MiniBer
         // Contents.
         // ---------------------------------------------------------------
 
-        private static byte[] IntegerContents(BigInteger value)
+        internal static byte[] IntegerContents(BigInteger value)
         {
             // ToByteArray: little-endian two's complement, already minimal.
             var littleEndian = value.ToByteArray();

@@ -16,6 +16,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 * **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a navigable schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
+* **Schema-driven decoding and encoding**: decode data into named, typed values (`Asn1Element`) and encode values from dictionaries, following the types of the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.
@@ -161,7 +162,7 @@ Checked rules:
 * UTCTime `YYMMDDHHMMSSZ`; GeneralizedTime `YYYYMMDDHHMMSS[.f]Z`, without trailing zeros in the fraction.
 * SET components in tag order or in encoding order. Without the schema, SET and SET OF look the same, so either order is accepted.
 
-Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. Rules that need the schema are not checked: omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order.
+Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. `Decoder` doesn't check the rules that need the schema: contents of implicitly tagged values, omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order. `Asn1Schema.Decode` with the same options checks them (see below).
 
 ### Untrusted data
 
@@ -237,6 +238,44 @@ Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, wit
 
 The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP).
 
+### Decoding and encoding with a schema
+
+`Asn1Schema.Decode` reads data as a value of a type and gives an `Asn1Element`: named fields, typed values, the node each value came from.
+
+```csharp
+Asn1Element certificate = schema.Decode(cert.RawData, "Certificate", MiniBer.DecodeOptions.RequireDer);
+
+int version = certificate.Get("tbsCertificate.version")!.Int32;               // 2 (NamedValue: "v3")
+DateTimeOffset notAfter = certificate.Get("tbsCertificate.validity.notAfter")!.Time; // through the Time CHOICE
+foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.Items)
+{
+    string id = extension["extnID"]!.ObjectIdentifier;
+    bool critical = extension["critical"]!.Boolean;                           // FALSE if absent (IsDefault)
+}
+```
+
+`Asn1Schema.Encode` writes a value of a type from plain .NET values: dictionaries of field names for SEQUENCE and SET, enumerables for SEQUENCE OF and SET OF, `Asn1Choice` for CHOICE, and `bool`, integers, `string`, `byte[]`, `BitString`, `DateTimeOffset` for the simple types. An `Asn1Element` can be given at any level, so a decoded value can be encoded again.
+
+```csharp
+byte[] der = schema.Encode("Extension", new Dictionary<string, object?>
+{
+    ["extnID"] = "2.5.29.15",
+    ["critical"] = false,                          // equal to the DEFAULT: not encoded
+    ["extnValue"] = schema.Encode("KeyUsage", new[] { "digitalSignature", "keyCertSign" }),
+});
+```
+
+* Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag.
+* OPTIONAL and DEFAULT: absent DEFAULT components are given with their default value (`IsDefault`); the encoder leaves out values equal to their DEFAULT (X.690 11.5), and BIT STRINGs with named bits without trailing zero bits (11.2.2).
+* Extensions: components and CHOICE alternatives of later versions are kept (`UnknownExtensions`, a `Chosen` with a null `Choice`) and encoded back.
+* ANY DEFINED BY: pass `definedBy`, a table from the value of the identifying component (OBJECT IDENTIFIER or INTEGER) to a type, to get `DefinedValue`; otherwise ANY values stay nodes.
+* With `RequireDer`/`RequireCer`, the rules that need the schema are checked too: contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits (unless a SIZE constraint applies), SET components in tag order and SET OF components in encoding order, also under implicit tags (e.g. CMS `signedAttrs`).
+* Errors name the path of the value, e.g. `S.b: Not valid DER: BOOLEAN TRUE must be 0xFF`.
+
+* `Encode(element)` builds the encoding from the values, so it is canonical for the rules: a DEFAULT value written out in BER doesn't come back. For a byte-for-byte copy of BER data, use `Encoder.Encode(element.Node, EncodingRules.Ber)`. Elements are read-only: to change a value, give `Encode` a dictionary mixing decoded elements and new values. A `DateTime` without a kind is taken as UTC.
+
+Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Constraints are not checked, nor are the character sets of PrintableString, IA5String and the like when decoding. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+
 ## API Reference
 
 ### Object MiniBer.Decoder
@@ -267,6 +306,13 @@ The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 451
 | `GetType(string name)`, `TryGetType(...)` | `Asn1Type` | A type by `Name` or `Module.Name`. |
 | `GetValue(string name)`, `TryGetValue(...)` | `Asn1ValueAssignment` | A value by `name` or `Module.name`. |
 | `GetModule(string name)` | `Asn1Module?` | A module by name. |
+| `Decode(byte[] data, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Decodes data as a value of the type. |
+| `Decode(Node node, Asn1Type type, definedBy = null)` | `Asn1Element` | Decodes an already decoded node. |
+| `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
+| `Encode(Asn1Element element, EncodingRules rules = Der)` | `byte[]` | Encodes a decoded element again. |
+| `ToNode(Asn1Type type, object? value)` | `Node` | Builds the node of a value, to nest or encode later. |
+
+`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
 
 `Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
 

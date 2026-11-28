@@ -1,0 +1,858 @@
+﻿/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+using System.Collections;
+using System.Globalization;
+using System.Numerics;
+
+namespace MiniBer.Schema
+{
+    /// <summary>
+    /// Decoding and encoding of values with the types of the schema.
+    /// </summary>
+    public sealed partial class Asn1Schema
+    {
+        /// <summary>
+        /// Decodes BER/DER/CER data as a value of the given type.
+        /// </summary>
+        /// <param name="data">The data: exactly one value.</param>
+        /// <param name="typeName">"Type" or "Module.Type".</param>
+        /// <param name="options">Decoder options. With RequireDer or RequireCer, the rules that need the
+        /// schema are checked too: contents of implicitly tagged values, DEFAULT values not encoded,
+        /// SET in tag order and SET OF in encoding order.</param>
+        /// <param name="definedBy">Types for ANY DEFINED BY: the key is the value of the identifying
+        /// component (dotted OBJECT IDENTIFIER, or INTEGER); see Asn1Element.DefinedValue.</param>
+        /// <exception cref="Asn1ParseException">The data is not a valid value of the type.</exception>
+        public Asn1Element Decode(byte[] data, string typeName, DecodeOptions options = DecodeOptions.None,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(data, GetType(typeName), options, definedBy);
+
+        /// <summary>
+        /// Decodes BER/DER/CER data as a value of the given type.
+        /// </summary>
+        /// <exception cref="Asn1ParseException">The data is not a valid value of the type.</exception>
+        public Asn1Element Decode(byte[] data, Asn1Type type, DecodeOptions options = DecodeOptions.None,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null)
+        {
+            if (type == null)
+            {
+                throw new ArgumentNullException(nameof(type));
+            }
+            var nodes = Decoder.Decode(data, options);
+            if (nodes.Count != 1)
+            {
+                throw new Asn1ParseException(nodes.Count == 0
+                    ? "No value in the data."
+                    : $"The data holds {nodes.Count} values, one expected (offset {nodes[1].Offset}).");
+            }
+            return Decode(nodes[0], type, StrictRules.FromOptions(options), definedBy);
+        }
+
+        /// <summary>
+        /// Decodes an already decoded node as a value of the given type.
+        /// </summary>
+        /// <exception cref="Asn1ParseException">The node is not a valid value of the type.</exception>
+        public Asn1Element Decode(Node node, Asn1Type type, IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(node, type, null, definedBy);
+
+        private static Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy)
+        {
+            if (node == null)
+            {
+                throw new ArgumentNullException(nameof(node));
+            }
+            var name = type.Name ?? type.ToString();
+            return new SchemaDecoder(strict, definedBy).Decode(type, node, name, name);
+        }
+
+        /// <summary>
+        /// Encodes a value of the given type.
+        /// </summary>
+        /// <param name="typeName">"Type" or "Module.Type".</param>
+        /// <param name="value">
+        /// The value: bool, an integer (int, long, BigInteger, or a named number as string), string
+        /// (character strings, OBJECT IDENTIFIER, ENUMERATED item), byte[] (OCTET STRING), BitString,
+        /// byte[] or the names of the bits set (BIT STRING), DateTimeOffset (times), a dictionary of
+        /// field names (SEQUENCE, SET), an enumerable (SEQUENCE OF, SET OF), Asn1Choice (CHOICE),
+        /// Node or encoded byte[] (ANY, open types), or an Asn1Element (at any level).
+        /// A DateTime without a kind is taken as UTC.
+        /// </param>
+        /// <param name="rules">The encoding rules.</param>
+        /// <exception cref="ArgumentException">The value doesn't fit the type.</exception>
+        public byte[] Encode(string typeName, object? value, EncodingRules rules = EncodingRules.Der) =>
+            Encode(GetType(typeName), value, rules);
+
+        /// <summary>
+        /// Encodes a value of the given type: see Encode(string, object, EncodingRules).
+        /// </summary>
+        public byte[] Encode(Asn1Type type, object? value, EncodingRules rules = EncodingRules.Der) =>
+            Encoder.Encode(ToNode(type, value), rules);
+
+        /// <summary>
+        /// Encodes a decoded element again, from its values: the result is canonical for the rules
+        /// (e.g. a DEFAULT value written in BER is left out). For a byte-for-byte copy of BER data use
+        /// Encoder.Encode(element.Node, EncodingRules.Ber). Elements are read-only: to change a value,
+        /// give Encode(type, value) a dictionary mixing decoded elements and new values.
+        /// </summary>
+        public byte[] Encode(Asn1Element element, EncodingRules rules = EncodingRules.Der) =>
+            Encode((element ?? throw new ArgumentNullException(nameof(element))).Type, element, rules);
+
+        /// <summary>
+        /// Builds the node of a value of the given type (see Encode), to be encoded later or nested.
+        /// </summary>
+        public Node ToNode(Asn1Type type, object? value)
+        {
+            if (type == null)
+            {
+                throw new ArgumentNullException(nameof(type));
+            }
+            var name = type.Name ?? type.ToString();
+            return new SchemaEncoder().Build(type, value, name);
+        }
+
+        // ---------------------------------------------------------------
+        // Shared helpers.
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Tags a value of the type can start with; null means any tag (ANY, open types, unresolved).
+        /// </summary>
+        private static HashSet<Tag>? FirstTags(Asn1Type? type, int depth = 0)
+        {
+            if (type == null || depth > 100) return null;
+            if (type.Tag is Tag tag) return [tag];
+            switch (type.Kind)
+            {
+                case Asn1TypeKind.Reference:
+                    return FirstTags(type.Target, depth + 1);
+                case Asn1TypeKind.Choice:
+                    var all = new HashSet<Tag>();
+                    foreach (var c in type.Components)
+                    {
+                        var tags = FirstTags(c.Type, depth + 1);
+                        if (tags == null) return null;
+                        all.UnionWith(tags);
+                    }
+                    return all;
+                case Asn1TypeKind.Any:
+                case Asn1TypeKind.OpenType:
+                    return null;
+                default:
+                    return type.UniversalType is UniversalTypes u ? [Tag.Universal(u)] : null;
+            }
+        }
+
+        private static bool CanStart(Asn1Type type, Node node) =>
+            FirstTags(type) is not HashSet<Tag> tags || tags.Contains(node.Tag);
+
+        /// <summary>
+        /// The value of a DEFAULT, as the decoder would give it (null if it can't be represented).
+        /// </summary>
+        private static object? DefaultValueOf(Asn1Type? type, Asn1Value value, out string? named)
+        {
+            named = null;
+            switch (type?.Kind)
+            {
+                case Asn1TypeKind.Boolean when value.Kind == Asn1ValueKind.Boolean:
+                    return value.Text == "TRUE";
+                case Asn1TypeKind.Integer:
+                case Asn1TypeKind.Enumerated:
+                    if (value.Number is BigInteger n)
+                    {
+                        named = type.NamedNumbers.FirstOrDefault(x => x.Number == n)?.Name;
+                        return n;
+                    }
+                    return null;
+                case Asn1TypeKind.ObjectIdentifier:
+                    return value.ObjectIdentifier;
+                case Asn1TypeKind.BitString when value.Kind == Asn1ValueKind.BinaryString:
+                {
+                    var bits = value.Text;
+                    var bytes = new byte[(bits.Length + 7) / 8];
+                    for (int i = 0; i < bits.Length; i++)
+                    {
+                        if (bits[i] == '1') bytes[i / 8] |= (byte)(0x80 >> (i % 8));
+                    }
+                    return new BitString(bytes, (8 - bits.Length % 8) % 8);
+                }
+                case Asn1TypeKind.OctetString when value.Kind == Asn1ValueKind.HexString:
+                {
+                    var hex = value.Text.Length % 2 == 0 ? value.Text : value.Text + "0";
+                    return Enumerable.Range(0, hex.Length / 2)
+                        .Select(i => byte.Parse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+                        .ToArray();
+                }
+                default:
+                    return null;
+            }
+        }
+
+        private static bool SameValue(object? a, object? b) => (a, b) switch
+        {
+            (null, _) or (_, null) => false,
+            (bool x, bool y) => x == y,
+            (BigInteger x, BigInteger y) => x == y,
+            (string x, string y) => x == y,
+            (byte[] x, byte[] y) => x.SequenceEqual(y),
+            // Trailing zero bits don't change a BIT STRING value with named bits (X.680 22.7).
+            (BitString x, BitString y) => x.ToString().TrimEnd('0') == y.ToString().TrimEnd('0'),
+            _ => false,
+        };
+
+        // ---------------------------------------------------------------
+        // Decoder.
+        // ---------------------------------------------------------------
+
+        private sealed class SchemaDecoder(EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy)
+        {
+            public Asn1Element Decode(Asn1Type position, Node node, string name, string path)
+            {
+                // Tags of the position and of the references behind it, outermost first.
+                Asn1Type? t = position;
+                Node n = node;
+                bool matched = false; // the outermost tag of the next level was replaced by an implicit tag
+                for (int guard = 0; ; guard++)
+                {
+                    if (guard > 1000) throw Error(path, "references loop", node);
+                    if (t == null)
+                    {
+                        // Import from a module that was not given.
+                        return new Asn1Element(name, position, null, node) { Value = n };
+                    }
+                    if (t.Tag is Tag tag)
+                    {
+                        if (!matched && n.Tag != tag)
+                        {
+                            throw Error(path, $"expected {tag}, found {n.Tag}", n);
+                        }
+                        if (t.TagMode == Asn1TagMode.Explicit)
+                        {
+                            if (!n.IsConstructed || n.Nodes?.Count != 1)
+                            {
+                                throw Error(path, $"the explicit tag {tag} must hold exactly one value", n);
+                            }
+                            n = n.Nodes[0];
+                            matched = false;
+                        }
+                        else
+                        {
+                            matched = true;
+                        }
+                    }
+                    if (t.Kind != Asn1TypeKind.Reference) break;
+                    t = t.Target;
+                }
+
+                var element = new Asn1Element(name, position, t, node);
+                if (t.Kind is Asn1TypeKind.Choice)
+                {
+                    DecodeChoice(element, t, n, path);
+                    return element;
+                }
+                if (t.Kind is Asn1TypeKind.Any or Asn1TypeKind.OpenType)
+                {
+                    element.Value = n;
+                    return element;
+                }
+
+                if (!matched && t.UniversalType is UniversalTypes universal && n.Tag != Tag.Universal(universal))
+                {
+                    throw Error(path, $"expected {Tag.Universal(universal)} ({t}), found {n.Tag}", n);
+                }
+                if (matched && strict is EncodingRules rules && t.UniversalType is UniversalTypes baseType &&
+                    t.Kind is not (Asn1TypeKind.Sequence or Asn1TypeKind.Set or Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf))
+                {
+                    // The decoder couldn't check an implicitly tagged value: check it as its base type.
+                    Guard(path, () => StrictRules.CheckContents(AsUniversal(n, baseType), rules, [], 0));
+                }
+
+                switch (t.Kind)
+                {
+                    case Asn1TypeKind.Sequence:
+                        DecodeSequence(element, t, n, path);
+                        break;
+                    case Asn1TypeKind.Set:
+                        DecodeSet(element, t, n, path);
+                        break;
+                    case Asn1TypeKind.SequenceOf:
+                    case Asn1TypeKind.SetOf:
+                        DecodeOf(element, t, n, path);
+                        break;
+                    default:
+                        Guard(path, () => ReadPrimitive(element, t, n));
+                        CheckNamedBits(position, t, element, path, n);
+                        break;
+                }
+                return element;
+            }
+
+            private static void ReadPrimitive(Asn1Element element, Asn1Type t, Node n)
+            {
+                switch (t.Kind)
+                {
+                    case Asn1TypeKind.Boolean:
+                        element.Value = n.ReadBoolean();
+                        break;
+                    case Asn1TypeKind.Integer:
+                    case Asn1TypeKind.Enumerated:
+                        var number = n.ReadInteger();
+                        element.Value = number;
+                        element.NamedValue = t.NamedNumbers.FirstOrDefault(x => x.Number == number)?.Name;
+                        break;
+                    case Asn1TypeKind.Null:
+                        n.ReadNull();
+                        break;
+                    case Asn1TypeKind.BitString:
+                        var bits = n.ReadBitString();
+                        element.Value = bits;
+                        element.NamedBits = t.NamedNumbers
+                            .Where(x => x.Number >= 0 && x.Number < bits.Length && bits[(int)x.Number])
+                            .Select(x => x.Name)
+                            .ToList();
+                        break;
+                    case Asn1TypeKind.OctetString:
+                        element.Value = n.ReadOctetString();
+                        break;
+                    case Asn1TypeKind.ObjectIdentifier:
+                        element.Value = n.ReadObjectIdentifier();
+                        break;
+                    case Asn1TypeKind.RelativeOid:
+                        element.Value = n.ReadRelativeObjectIdentifier();
+                        break;
+                    case Asn1TypeKind.CharacterString:
+                        element.Value = n.ReadString(t.UniversalType!.Value);
+                        break;
+                    case Asn1TypeKind.Time when t.UniversalType == UniversalTypes.UtcTime:
+                        element.TimeText = n.ReadString(UniversalTypes.UtcTime);
+                        element.Value = n.ReadUtcTime();
+                        break;
+                    case Asn1TypeKind.Time when t.UniversalType == UniversalTypes.GeneralizedTime:
+                        element.TimeText = n.ReadString(UniversalTypes.GeneralizedTime);
+                        element.Value = n.ReadGeneralizedTime();
+                        break;
+                    case Asn1TypeKind.Time:
+                        element.Value = n.ReadString(UniversalTypes.VisibleString); // DATE, TIME-OF-DAY...: as text
+                        break;
+                    default:
+                        element.Value = n; // REAL, EXTERNAL, EMBEDDED PDV, CHARACTER STRING: as a node
+                        break;
+                }
+            }
+
+            /// <summary>
+            /// X.690 11.2.2: in DER and CER a BIT STRING with named bits has no trailing zero bits.
+            /// Not checked with a SIZE constraint, whose lower bound can require them.
+            /// </summary>
+            private void CheckNamedBits(Asn1Type position, Asn1Type t, Asn1Element element, string path, Node n)
+            {
+                if (strict is EncodingRules rules &&
+                    t.Kind == Asn1TypeKind.BitString && t.NamedNumbers.Count > 0 &&
+                    element.Value is BitString bits && bits.Length > 0 && !bits[bits.Length - 1] &&
+                    !HasSizeConstraint(position))
+                {
+                    throw Error(path, $"Not valid {rules.ToString().ToUpperInvariant()}: a BIT STRING with named bits must not end with zero bits (11.2.2)", n);
+                }
+            }
+
+            private static bool HasSizeConstraint(Asn1Type? type)
+            {
+                for (int guard = 0; type != null && guard < 1000; guard++)
+                {
+                    if (type.Constraint?.Contains("SIZE") == true) return true;
+                    type = type.Kind == Asn1TypeKind.Reference ? type.Target : null;
+                }
+                return false;
+            }
+
+            private void DecodeChoice(Asn1Element element, Asn1Type t, Node n, string path)
+            {
+                foreach (var c in t.Components)
+                {
+                    if (CanStart(c.Type, n))
+                    {
+                        element.Choice = c.Name;
+                        element.Chosen = Decode(c.Type, n, c.Name, $"{path}.{c.Name}");
+                        return;
+                    }
+                }
+                if (t.IsExtensible)
+                {
+                    // An alternative added in a later version.
+                    element.Chosen = new Asn1Element("?", t, null, n) { Value = n };
+                    return;
+                }
+                throw Error(path, $"{n.Tag} is not an alternative of {t}", n);
+            }
+
+            private void DecodeSequence(Asn1Element element, Asn1Type t, Node n, string path)
+            {
+                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
+                var fields = new List<Asn1Element>();
+                var unknown = new List<Node>();
+                int i = 0;
+                var components = t.Components;
+                for (int k = 0; k < components.Count; k++)
+                {
+                    var c = components[k];
+                    // Elements of later versions (extensible types) before a known component are skipped.
+                    while (t.IsExtensible && i < children.Count && !CanStart(c.Type, children[i]) &&
+                           !components.Skip(k).Any(later => CanStart(later.Type, children[i])))
+                    {
+                        unknown.Add(children[i++]);
+                    }
+
+                    if (i < children.Count && CanStart(c.Type, children[i]))
+                    {
+                        var field = Decode(c.Type, children[i], c.Name, $"{path}.{c.Name}");
+                        CheckNotDefault(c, field, path, children[i]);
+                        fields.Add(field);
+                        i++;
+                    }
+                    else if (c.CanBeAbsent)
+                    {
+                        if (c.DefaultValue != null) fields.Add(DefaultElement(c));
+                    }
+                    else
+                    {
+                        throw Error(path, i < children.Count
+                            ? $"component {c.Name} ({c.Type}) expected, found {children[i].Tag}"
+                            : $"component {c.Name} ({c.Type}) is missing", i < children.Count ? children[i] : n);
+                    }
+                }
+                for (; i < children.Count; i++)
+                {
+                    if (!t.IsExtensible)
+                    {
+                        throw Error(path, $"unexpected {children[i].Tag} after the last component", children[i]);
+                    }
+                    unknown.Add(children[i]);
+                }
+                element.Fields = fields;
+                element.UnknownExtensions = unknown;
+                ResolveDefinedBy(fields, path);
+            }
+
+            private void DecodeSet(Asn1Element element, Asn1Type t, Node n, string path)
+            {
+                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
+                var found = new Dictionary<Asn1Component, Asn1Element>();
+                var unknown = new List<Node>();
+                foreach (var child in children)
+                {
+                    var c = t.Components.FirstOrDefault(x => !found.ContainsKey(x) && CanStart(x.Type, child));
+                    if (c == null)
+                    {
+                        if (!t.IsExtensible) throw Error(path, $"{child.Tag} is not a component of {t}", child);
+                        unknown.Add(child);
+                        continue;
+                    }
+                    var field = Decode(c.Type, child, c.Name, $"{path}.{c.Name}");
+                    CheckNotDefault(c, field, path, child);
+                    found[c] = field;
+                }
+
+                // X.690 10.3: DER and CER put SET components in tag order.
+                if (strict is EncodingRules rules)
+                {
+                    for (int i = 1; i < children.Count; i++)
+                    {
+                        if (Encoder.CompareTags(children[i - 1].Tag, children[i].Tag) > 0)
+                        {
+                            throw Error(path, $"Not valid {rules.ToString().ToUpperInvariant()}: SET components must be in tag order (10.3)", children[i]);
+                        }
+                    }
+                }
+
+                var fields = new List<Asn1Element>();
+                foreach (var c in t.Components)
+                {
+                    if (found.TryGetValue(c, out var field)) fields.Add(field);
+                    else if (c.DefaultValue != null) fields.Add(DefaultElement(c));
+                    else if (!c.CanBeAbsent) throw Error(path, $"component {c.Name} ({c.Type}) is missing", n);
+                }
+                element.Fields = fields;
+                element.UnknownExtensions = unknown;
+                ResolveDefinedBy(fields, path);
+            }
+
+            private void DecodeOf(Asn1Element element, Asn1Type t, Node n, string path)
+            {
+                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
+                string itemName = t.ElementName ?? t.ElementType?.Name ?? t.ElementType?.ReferenceName ?? "item";
+                var items = new List<Asn1Element>(children.Count);
+                for (int i = 0; i < children.Count; i++)
+                {
+                    items.Add(Decode(t.ElementType!, children[i], itemName, $"{path}[{i}]"));
+                }
+
+                // X.690 11.6: DER and CER put SET OF components in the order of their encodings.
+                if (t.Kind == Asn1TypeKind.SetOf && strict is EncodingRules rules)
+                {
+                    for (int i = 1; i < children.Count; i++)
+                    {
+                        if (Encoder.CompareEncodings(
+                                Encoder.Encode(children[i - 1], EncodingRules.Ber),
+                                Encoder.Encode(children[i], EncodingRules.Ber)) > 0)
+                        {
+                            throw Error($"{path}[{i}]", $"Not valid {rules.ToString().ToUpperInvariant()}: SET OF components must be in the order of their encodings (11.6)", children[i]);
+                        }
+                    }
+                }
+                element.Items = items;
+            }
+
+            /// <summary>
+            /// X.690 11.5: in DER and CER a component equal to its DEFAULT value is not encoded.
+            /// </summary>
+            private void CheckNotDefault(Asn1Component c, Asn1Element field, string path, Node node)
+            {
+                if (strict is EncodingRules rules && c.DefaultValue != null &&
+                    SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), field.Value))
+                {
+                    throw Error($"{path}.{c.Name}", $"Not valid {rules.ToString().ToUpperInvariant()}: a value equal to the DEFAULT must not be encoded (11.5)", node);
+                }
+            }
+
+            private static Asn1Element DefaultElement(Asn1Component c)
+            {
+                var definition = c.Type.Resolve();
+                var element = new Asn1Element(c.Name, c.Type, definition, null) { IsDefault = true };
+                element.Value = DefaultValueOf(definition, c.DefaultValue!, out var named);
+                element.NamedValue = named;
+                return element;
+            }
+
+            /// <summary>
+            /// ANY DEFINED BY: decodes the value with the type registered for the identifying component.
+            /// </summary>
+            private void ResolveDefinedBy(List<Asn1Element> fields, string path)
+            {
+                if (definedBy == null) return;
+                foreach (var field in fields)
+                {
+                    if (field.Kind != Asn1TypeKind.Any || field.Definition?.DefinedBy is not string by || field.Value is not Node value)
+                    {
+                        continue;
+                    }
+                    var key = fields.FirstOrDefault(f => f.Name == by)?.Value switch
+                    {
+                        string oid => oid,
+                        BigInteger number => number.ToString(CultureInfo.InvariantCulture),
+                        _ => null,
+                    };
+                    if (key != null && definedBy.TryGetValue(key, out var type))
+                    {
+                        field.DefinedValue = Decode(type, value, field.Name, $"{path}.{field.Name}");
+                    }
+                }
+            }
+
+            private static Node AsUniversal(Node n, UniversalTypes type) => new()
+            {
+                Class = Classes.Universal,
+                TagNumber = (int)type,
+                ContentType = n.ContentType,
+                IdentifierOctets = n.IdentifierOctets,
+                LengthOctets = n.LengthOctets,
+                Length = n.Length,
+                Contents = n.Contents,
+                Nodes = n.Nodes,
+                Offset = n.Offset,
+                IndefiniteLength = n.IndefiniteLength,
+            };
+
+            private static void Guard(string path, Action action)
+            {
+                try
+                {
+                    action();
+                }
+                catch (Asn1ParseException ex)
+                {
+                    throw new Asn1ParseException($"{path}: {ex.Message}", ex);
+                }
+            }
+
+            private static Asn1ParseException Error(string path, string message, Node at) =>
+                new($"{path}: {message} (offset {at.Offset}).");
+        }
+
+        // ---------------------------------------------------------------
+        // Encoder.
+        // ---------------------------------------------------------------
+
+        private sealed class SchemaEncoder
+        {
+            public Node Build(Asn1Type position, object? value, string path)
+            {
+                // Tags of the position and of the references behind it, outermost first.
+                var layers = new List<Asn1Type>();
+                Asn1Type? t = position;
+                for (int guard = 0; t != null; guard++)
+                {
+                    if (guard > 1000) throw new ArgumentException($"{path}: references loop.");
+                    layers.Add(t);
+                    if (t.Kind != Asn1TypeKind.Reference) break;
+                    t = t.Target;
+                }
+
+                Node body = t == null
+                    ? RawNode(value, path, $"its type can't be resolved")
+                    : Body(t, value, path);
+
+                // Innermost tag first: an outer IMPLICIT tag replaces an inner one.
+                for (int i = layers.Count - 1; i >= 0; i--)
+                {
+                    if (layers[i].Tag is Tag tag)
+                    {
+                        body = layers[i].TagMode == Asn1TagMode.Explicit ? Node.Create(tag, body) : body.Implicit(tag);
+                    }
+                }
+                return body;
+            }
+
+            private Node Body(Asn1Type t, object? value, string path)
+            {
+                if (value is Asn1Element element)
+                {
+                    value = FromElement(element);
+                }
+
+                switch (t.Kind)
+                {
+                    case Asn1TypeKind.Boolean:
+                        return value is bool b ? Node.Boolean(b) : throw Expected(path, "bool", value);
+                    case Asn1TypeKind.Integer:
+                        return Node.Integer(ToInteger(t, value, path));
+                    case Asn1TypeKind.Enumerated:
+                        return Node.Create(Tag.Enumerated, Node.IntegerContents(ToInteger(t, value, path)));
+                    case Asn1TypeKind.Null:
+                        return Node.Null();
+                    case Asn1TypeKind.BitString:
+                        return Node.BitString(ToBitString(t, value, path));
+                    case Asn1TypeKind.OctetString:
+                        return value is byte[] bytes ? Node.OctetString(bytes) : throw Expected(path, "byte[]", value);
+                    case Asn1TypeKind.ObjectIdentifier:
+                        return value is string oid ? Guard(path, () => Node.ObjectIdentifier(oid)) : throw Expected(path, "string (dotted OBJECT IDENTIFIER)", value);
+                    case Asn1TypeKind.RelativeOid:
+                        return value is string rel ? Guard(path, () => Node.RelativeObjectIdentifier(rel)) : throw Expected(path, "string (dotted RELATIVE-OID)", value);
+                    case Asn1TypeKind.CharacterString:
+                        return value is string text
+                            ? Guard(path, () => Node.String(t.UniversalType!.Value, text))
+                            : throw Expected(path, "string", value);
+                    case Asn1TypeKind.Time:
+                        return value switch
+                        {
+                            DateTimeOffset time when t.UniversalType == UniversalTypes.UtcTime => Guard(path, () => Node.UtcTime(time)),
+                            DateTimeOffset time when t.UniversalType == UniversalTypes.GeneralizedTime => Node.GeneralizedTime(time),
+                            // A DateTime without a kind is taken as UTC (not as local time).
+                            DateTime time when t.UniversalType == UniversalTypes.UtcTime => Guard(path, () => Node.UtcTime(AsOffset(time))),
+                            DateTime time when t.UniversalType == UniversalTypes.GeneralizedTime => Node.GeneralizedTime(AsOffset(time)),
+                            // As written: UTCTime/GeneralizedTime text, or DATE, TIME-OF-DAY... values.
+                            string timeText => Guard(path, () => Node.Create(
+                                Tag.Universal(t.UniversalType!.Value),
+                                Node.String(UniversalTypes.VisibleString, timeText).Contents!)),
+                            _ => throw Expected(path, "DateTimeOffset", value),
+                        };
+                    case Asn1TypeKind.Sequence:
+                    case Asn1TypeKind.Set:
+                        return Constructed(t, value, path);
+                    case Asn1TypeKind.SequenceOf:
+                    case Asn1TypeKind.SetOf:
+                    {
+                        if (value is not IEnumerable items || value is string || value is byte[])
+                        {
+                            throw Expected(path, "an enumerable of values", value);
+                        }
+                        var nodes = new List<Node>();
+                        int i = 0;
+                        foreach (var item in items)
+                        {
+                            nodes.Add(Build(t.ElementType!, item, $"{path}[{i++}]"));
+                        }
+                        return t.Kind == Asn1TypeKind.SetOf ? Node.SetOf(nodes) : Node.Sequence(nodes);
+                    }
+                    case Asn1TypeKind.Choice:
+                    {
+                        string alternative;
+                        object? chosen;
+                        switch (value)
+                        {
+                            case Asn1Choice choice:
+                                alternative = choice.Alternative;
+                                chosen = choice.Value;
+                                break;
+                            case KeyValuePair<string, object?> pair:
+                                alternative = pair.Key;
+                                chosen = pair.Value;
+                                break;
+                            case Node raw when t.IsExtensible:
+                                return raw; // unknown alternative kept from decoding
+                            default:
+                                throw Expected(path, "Asn1Choice", value);
+                        }
+                        var c = t.Components.FirstOrDefault(x => x.Name == alternative)
+                            ?? throw new ArgumentException($"{path}: {alternative} is not an alternative of {t}.");
+                        return Build(c.Type, chosen, $"{path}.{c.Name}");
+                    }
+                    default:
+                        // ANY, open types, REAL, EXTERNAL...: an already built node, or its encoding.
+                        return RawNode(value, path, $"{t} has no typed representation");
+                }
+            }
+
+            private Node Constructed(Asn1Type t, object? value, string path)
+            {
+                IEnumerable<KeyValuePair<string, object?>> pairs = value switch
+                {
+                    IEnumerable<KeyValuePair<string, object?>> dictionary => dictionary,
+                    ElementFields fields => fields.Values,
+                    _ => throw Expected(path, "a dictionary of field names and values", value),
+                };
+                var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+                foreach (var pair in pairs)
+                {
+                    if (!t.Components.Any(c => c.Name == pair.Key))
+                    {
+                        throw new ArgumentException($"{path}: {pair.Key} is not a component of {t}.");
+                    }
+                    values[pair.Key] = pair.Value;
+                }
+
+                var nodes = new List<Node>();
+                foreach (var c in t.Components)
+                {
+                    if (!values.TryGetValue(c.Name, out var v) || (v == null && c.CanBeAbsent && c.Type.Resolve()?.Kind != Asn1TypeKind.Null))
+                    {
+                        if (!c.CanBeAbsent) throw new ArgumentException($"{path}: component {c.Name} is missing.");
+                        continue;
+                    }
+                    // X.690 11.5: a value equal to the DEFAULT is not encoded.
+                    if (c.DefaultValue != null && SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), Normalize(c.Type.Resolve(), v)))
+                    {
+                        continue;
+                    }
+                    nodes.Add(Build(c.Type, v, $"{path}.{c.Name}"));
+                }
+                if (value is ElementFields withUnknown)
+                {
+                    nodes.AddRange(withUnknown.Unknown);
+                }
+                return t.Kind == Asn1TypeKind.Set ? Node.Set(nodes) : Node.Sequence(nodes);
+            }
+
+            /// <summary>
+            /// Fields of a decoded SEQUENCE or SET, plus its unknown extensions.
+            /// </summary>
+            private sealed class ElementFields(List<KeyValuePair<string, object?>> values, IReadOnlyList<Node> unknown)
+            {
+                public List<KeyValuePair<string, object?>> Values { get; } = values;
+                public IReadOnlyList<Node> Unknown { get; } = unknown;
+            }
+
+            /// <summary>
+            /// The value of an element in the form Body() takes.
+            /// </summary>
+            private static object? FromElement(Asn1Element e) => e.Kind switch
+            {
+                Asn1TypeKind.Sequence or Asn1TypeKind.Set => new ElementFields(
+                    e.Fields.Where(f => !f.IsDefault).Select(f => new KeyValuePair<string, object?>(f.Name, f)).ToList(),
+                    e.UnknownExtensions),
+                Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf => e.Items,
+                Asn1TypeKind.Choice => e.Choice != null ? new Asn1Choice(e.Choice, e.Chosen) : e.Chosen?.Value,
+                _ => e.Value,
+            };
+
+            /// <summary>
+            /// A value in the form DefaultValueOf gives, to compare with the DEFAULT.
+            /// </summary>
+            private static object? Normalize(Asn1Type? type, object? value)
+            {
+                if (value is Asn1Element e) value = e.Value;
+                try
+                {
+                    return type?.Kind switch
+                    {
+                        Asn1TypeKind.Integer or Asn1TypeKind.Enumerated => ToInteger(type, value, ""),
+                        Asn1TypeKind.BitString => ToBitString(type, value, ""),
+                        _ => value,
+                    };
+                }
+                catch (ArgumentException)
+                {
+                    return value;
+                }
+            }
+
+            private static DateTimeOffset AsOffset(DateTime time) =>
+                new(time.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : time);
+
+            private static BigInteger ToInteger(Asn1Type t, object? value, string path) => value switch
+            {
+                BigInteger b => b,
+                int i => i,
+                long l => l,
+                short s => s,
+                byte b8 => b8,
+                uint u => u,
+                ulong ul => ul,
+                string name => t.NamedNumbers.FirstOrDefault(n => n.Name == name)?.Number
+                    ?? throw new ArgumentException($"{path}: {name} is not a named number of {t}."),
+                _ => throw Expected(path, "an integer or a named number", value),
+            };
+
+            private static BitString ToBitString(Asn1Type t, object? value, string path)
+            {
+                switch (value)
+                {
+                    case BitString bits:
+                        return bits;
+                    case byte[] bytes:
+                        return new BitString(bytes, 0);
+                    case IEnumerable<string> names:
+                    {
+                        // Named bits: the bits set, without trailing zero bits (X.690 11.2.2).
+                        var positions = names.Select(name => t.NamedNumbers.FirstOrDefault(n => n.Name == name)?.Number
+                            ?? throw new ArgumentException($"{path}: {name} is not a named bit of {t}.")).Select(n => (int)n).ToList();
+                        if (positions.Count == 0) return new BitString([], 0);
+                        int length = positions.Max() + 1;
+                        var data = new byte[(length + 7) / 8];
+                        foreach (var p in positions) data[p / 8] |= (byte)(0x80 >> (p % 8));
+                        return new BitString(data, data.Length * 8 - length);
+                    }
+                    default:
+                        throw Expected(path, "BitString, byte[] or names of bits", value);
+                }
+            }
+
+            private static Node RawNode(object? value, string path, string why) => value switch
+            {
+                Node node => node,
+                byte[] encoded => Decoder.Decode(encoded) is { Count: 1 } nodes
+                    ? nodes[0]
+                    : throw new ArgumentException($"{path}: the bytes must hold exactly one encoded value."),
+                Asn1Element { Value: Node node } => node,
+                _ => throw new ArgumentException($"{path}: {why}: give a Node or its encoded bytes, found {Describe(value)}."),
+            };
+
+            private static Node Guard(string path, Func<Node> build)
+            {
+                try
+                {
+                    return build();
+                }
+                catch (ArgumentException ex)
+                {
+                    throw new ArgumentException($"{path}: {ex.Message}", ex);
+                }
+            }
+
+            private static ArgumentException Expected(string path, string expected, object? value) =>
+                new($"{path}: expected {expected}, found {Describe(value)}.");
+
+            private static string Describe(object? value) => value == null ? "null" : value.GetType().Name;
+        }
+    }
+}

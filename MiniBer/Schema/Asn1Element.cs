@@ -1,0 +1,250 @@
+﻿/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+namespace MiniBer.Schema
+{
+    /// <summary>
+    /// A value decoded with a schema: its type, its value, and the node it came from.
+    /// </summary>
+    /// <remarks>
+    /// Value accessors (Boolean, Integer, Text, Bytes...) throw InvalidOperationException when the
+    /// element is not of that kind. On a CHOICE element they read the chosen alternative, so
+    /// element["notAfter"].Time works whether notAfter is a UTCTime or a GeneralizedTime.
+    /// </remarks>
+    public sealed class Asn1Element
+    {
+        internal Asn1Element(string name, Asn1Type type, Asn1Type? definition, Node? node)
+        {
+            Name = name;
+            Type = type;
+            Definition = definition;
+            Node = node;
+        }
+
+        /// <summary>
+        /// The component name, or the type name for the outermost element.
+        /// </summary>
+        public string Name { get; }
+
+        /// <summary>
+        /// The type as written at this position (it can be a reference, it has the tag).
+        /// </summary>
+        public Asn1Type Type { get; }
+
+        /// <summary>
+        /// The definition behind references, or null if it can't be resolved (import from a module not given).
+        /// </summary>
+        public Asn1Type? Definition { get; }
+
+        /// <summary>
+        /// The kind of Definition; OpenType if it can't be resolved.
+        /// </summary>
+        public Asn1TypeKind Kind => Definition?.Kind ?? Asn1TypeKind.OpenType;
+
+        /// <summary>
+        /// The node the element was decoded from (with its tags); null for DEFAULT values not in the data.
+        /// </summary>
+        public Node? Node { get; }
+
+        /// <summary>
+        /// True if the component was absent and the element holds its DEFAULT value.
+        /// </summary>
+        public bool IsDefault { get; internal set; }
+
+        /// <summary>
+        /// The value: bool, BigInteger, string, byte[], BitString, DateTimeOffset, Node (ANY and open types),
+        /// or null (NULL, constructed types, DEFAULT values that can't be represented).
+        /// </summary>
+        public object? Value { get; internal set; }
+
+        /// <summary>
+        /// INTEGER named number or ENUMERATED item of the value, if it has one.
+        /// </summary>
+        public string? NamedValue { get; internal set; }
+
+        /// <summary>
+        /// Names of the named bits set in a BIT STRING.
+        /// </summary>
+        public IReadOnlyList<string> NamedBits { get; internal set; } = [];
+
+        /// <summary>
+        /// Components of a SEQUENCE or SET that are present (or have a DEFAULT), in definition order.
+        /// </summary>
+        public IReadOnlyList<Asn1Element> Fields { get; internal set; } = [];
+
+        /// <summary>
+        /// Elements of a SEQUENCE OF or SET OF.
+        /// </summary>
+        public IReadOnlyList<Asn1Element> Items { get; internal set; } = [];
+
+        /// <summary>
+        /// The name of the chosen alternative of a CHOICE (null for an unknown extension alternative).
+        /// </summary>
+        public string? Choice { get; internal set; }
+
+        /// <summary>
+        /// The chosen alternative of a CHOICE.
+        /// </summary>
+        public Asn1Element? Chosen { get; internal set; }
+
+        /// <summary>
+        /// For ANY DEFINED BY: the value decoded with the type registered for the identifying component, if any.
+        /// </summary>
+        public Asn1Element? DefinedValue { get; internal set; }
+
+        /// <summary>
+        /// Components of an extensible SEQUENCE or SET that the schema doesn't know (later versions), as nodes.
+        /// </summary>
+        public IReadOnlyList<Node> UnknownExtensions { get; internal set; } = [];
+
+        /// <summary>
+        /// The field with the given name, or null if absent (SEQUENCE, SET; on a CHOICE, of the chosen alternative).
+        /// </summary>
+        public Asn1Element? this[string name]
+        {
+            get
+            {
+                var target = Kind == Asn1TypeKind.Choice ? Chosen : this;
+                return target?.Fields.FirstOrDefault(f => f.Name == name);
+            }
+        }
+
+        /// <summary>
+        /// The element at a path of field names separated by dots, e.g. "tbsCertificate.validity.notAfter".
+        /// A CHOICE in the path can be crossed by naming its alternative or not. Null if any part is absent.
+        /// </summary>
+        public Asn1Element? Get(string path)
+        {
+            if (path == null)
+            {
+                throw new ArgumentNullException(nameof(path));
+            }
+            Asn1Element? current = this;
+            foreach (var part in path.Split('.'))
+            {
+                if (current == null) return null;
+                if (current.Kind == Asn1TypeKind.Choice && current.Choice == part)
+                {
+                    current = current.Chosen;
+                    continue;
+                }
+                current = current[part];
+            }
+            return current;
+        }
+
+        public bool Boolean => As<bool>(Asn1TypeKind.Boolean);
+
+        public BigInteger Integer => Read().Value is BigInteger b
+            ? b
+            : throw NotA("INTEGER or ENUMERATED");
+
+        public int Int32 => (int)Integer;
+
+        public long Int64 => (long)Integer;
+
+        /// <summary>
+        /// Character strings and times (as written).
+        /// </summary>
+        public string Text => Read().Value as string ?? Read().TimeText ?? throw NotA("character string");
+
+        public byte[] Bytes => Read().Value as byte[] ?? throw NotA("OCTET STRING");
+
+        public BitString Bits => Read().Value as BitString ?? throw NotA("BIT STRING");
+
+        public string ObjectIdentifier => Read().Kind is Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid && Read().Value is string s
+            ? s
+            : throw NotA("OBJECT IDENTIFIER");
+
+        public DateTimeOffset Time => Read().Value is DateTimeOffset t ? t : throw NotA("UTCTime or GeneralizedTime");
+
+        internal string? TimeText { get; set; }
+
+        private Asn1Element Read() => Kind == Asn1TypeKind.Choice && Chosen != null ? Chosen.Read() : this;
+
+        private T As<T>(Asn1TypeKind kind) =>
+            Read().Value is T value && Read().Kind == kind ? value : throw NotA(kind.ToString().ToUpperInvariant());
+
+        private InvalidOperationException NotA(string what) =>
+            new($"{Name} is {Describe()}, not {what}.");
+
+        private string Describe() => Read().Definition?.ToString() ?? "of an unknown type";
+
+        /// <summary>
+        /// The value in ASN.1-like notation (for debugging).
+        /// </summary>
+        public override string ToString()
+        {
+            var sb = new StringBuilder();
+            Write(sb, 0);
+            return sb.ToString();
+        }
+
+        private void Write(StringBuilder sb, int indent)
+        {
+            switch (Kind)
+            {
+                case Asn1TypeKind.Sequence:
+                case Asn1TypeKind.Set:
+                    sb.Append("{");
+                    for (int i = 0; i < Fields.Count; i++)
+                    {
+                        sb.Append(i == 0 ? "\n" : ",\n").Append(' ', (indent + 1) * 2).Append(Fields[i].Name).Append(' ');
+                        Fields[i].Write(sb, indent + 1);
+                    }
+                    sb.Append('\n').Append(' ', indent * 2).Append('}');
+                    break;
+                case Asn1TypeKind.SequenceOf:
+                case Asn1TypeKind.SetOf:
+                    sb.Append("{");
+                    for (int i = 0; i < Items.Count; i++)
+                    {
+                        sb.Append(i == 0 ? " " : ", ");
+                        Items[i].Write(sb, indent);
+                    }
+                    sb.Append(" }");
+                    break;
+                case Asn1TypeKind.Choice:
+                    sb.Append(Choice ?? "?").Append(" : ");
+                    if (Chosen != null) Chosen.Write(sb, indent);
+                    break;
+                default:
+                    sb.Append(Value switch
+                    {
+                        null when Kind == Asn1TypeKind.Null => "NULL",
+                        null => IsDefault ? "(default)" : "-",
+                        bool b => b ? "TRUE" : "FALSE",
+                        BigInteger n => NamedValue != null ? $"{NamedValue}({n})" : n.ToString(CultureInfo.InvariantCulture),
+                        string s when Kind is Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid => s,
+                        string s => $"\"{s}\"",
+                        byte[] bytes => $"'{BitConverter.ToString(bytes).Replace("-", "")}'H",
+                        BitString bits => $"'{bits}'B",
+                        DateTimeOffset => $"\"{TimeText}\"",
+                        Node node => $"<{node.Tag}, {node.Length} bytes>",
+                        _ => Value.ToString(),
+                    });
+                    if (DefinedValue != null)
+                    {
+                        sb.Append(" -- ");
+                        DefinedValue.Write(sb, indent);
+                    }
+                    break;
+            }
+        }
+    }
+
+    /// <summary>
+    /// A CHOICE value for Asn1Schema.Encode: the name of the alternative and its value.
+    /// </summary>
+    public sealed class Asn1Choice(string alternative, object? value)
+    {
+        public string Alternative { get; } = alternative ?? throw new ArgumentNullException(nameof(alternative));
+        public object? Value { get; } = value;
+    }
+}

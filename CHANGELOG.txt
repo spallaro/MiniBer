@@ -1,5 +1,11 @@
 Changelog for MiniBer
 
+Version 1.5.0
+- EVO: Asn1Schema.Decode(data or node, type): decodes data as a value of a schema type into an Asn1Element tree (named fields, typed values, CHOICE alternatives, DEFAULT values, ANY DEFINED BY with a table of types, unknown extensions kept); errors name the path of the value.
+- EVO: Asn1Schema.Encode(type, value) and Encode(Asn1Element): encodes values given as dictionaries, enumerables, Asn1Choice and .NET values (or decoded elements); DEFAULT values and trailing zero named bits are left out.
+- EVO: with RequireDer/RequireCer, schema decoding also checks the contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits, SET in tag order and SET OF in encoding order (also under implicit tags).
+- EVO: MiniBer.Examples Example05 (schema).
+
 Version 1.4.0
 - EVO: MiniBer.Schema.Asn1Schema.Parse(): reads ASN.1 module text (X.680, 1988 syntax included) into a schema: modules, type and value assignments, IMPORTS between the given modules, COMPONENTS OF, EXPLICIT/IMPLICIT/AUTOMATIC TAGS, extension markers, OBJECT IDENTIFIER and INTEGER values. Constraints kept as text.
 - EVO: information object classes and sets, parameterization and MACROs are reported in Asn1Schema.Diagnostics and skipped; types depending on them become open types.

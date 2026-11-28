@@ -77,12 +77,49 @@
             Console.WriteLine($"─ CER: {MiniBer.Encoder.Encode(node, MiniBer.EncodingRules.Cer).ToHexString(true)}");
         }
 
+        private static void Example05()
+        {
+            Console.WriteLine("Example 05: ASN.1 schema");
+
+            var schema = MiniBer.Schema.Asn1Schema.Parse(@"
+                Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+                    Order ::= SEQUENCE {
+                        id       INTEGER,
+                        customer UTF8String,
+                        express  BOOLEAN DEFAULT FALSE,
+                        items    SEQUENCE OF Item
+                    }
+                    Item ::= SEQUENCE { code PrintableString, quantity INTEGER (1..99) }
+                END");
+
+            byte[] der = schema.Encode("Order", new Dictionary<string, object?>
+            {
+                ["id"] = 42,
+                ["customer"] = "Mario Rossi",
+                ["express"] = false, // equal to the DEFAULT: not encoded
+                ["items"] = new[]
+                {
+                    new Dictionary<string, object?> { ["code"] = "A-1", ["quantity"] = 2 },
+                    new Dictionary<string, object?> { ["code"] = "B-7", ["quantity"] = 1 },
+                },
+            });
+            Console.WriteLine($"─ DER: {der.ToHexString(true)}");
+
+            MiniBer.Schema.Asn1Element order = schema.Decode(der, "Order", MiniBer.DecodeOptions.RequireDer);
+            Console.WriteLine($"─ customer: {order["customer"]!.Text}, express: {order["express"]!.Boolean} (default: {order["express"]!.IsDefault})");
+            foreach (var item in order["items"]!.Items)
+            {
+                Console.WriteLine($"  └─ {item["code"]!.Text} x {item["quantity"]!.Int32}");
+            }
+        }
+
         static void Main(string[] args)
         {
             Example01();
             Example02();
             Example03();
             Example04();
+            Example05();
         }
     }
 }

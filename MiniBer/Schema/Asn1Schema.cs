@@ -20,7 +20,7 @@ namespace MiniBer.Schema
     /// become Asn1TypeKind.OpenType. Imports from modules that are not given are reported in
     /// Diagnostics too, and their references have a null Target.
     /// </remarks>
-    public sealed class Asn1Schema
+    public sealed partial class Asn1Schema
     {
         private readonly List<Asn1Module> modules;
         private readonly List<Asn1Diagnostic> diagnostics;
