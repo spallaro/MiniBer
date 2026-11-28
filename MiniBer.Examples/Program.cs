@@ -62,11 +62,27 @@
             Console.WriteLine($"─ Boolean: {seq[3].ReadBoolean()}");
         }
 
+        private static void Example04()
+        {
+            Console.WriteLine("Example 04: building and encoding");
+
+            // AlgorithmIdentifier { rsaEncryption, NULL }, plus an implicitly tagged integer.
+            MiniBer.Node node = MiniBer.Node.Sequence(
+                MiniBer.Node.Sequence(
+                    MiniBer.Node.ObjectIdentifier("1.2.840.113549.1.1.1"),
+                    MiniBer.Node.Null()),
+                MiniBer.Node.Integer(5).Implicit(MiniBer.Tag.Context(0)));
+
+            Console.WriteLine($"─ DER: {MiniBer.Encoder.Encode(node).ToHexString(true)}");
+            Console.WriteLine($"─ CER: {MiniBer.Encoder.Encode(node, MiniBer.EncodingRules.Cer).ToHexString(true)}");
+        }
+
         static void Main(string[] args)
         {
             Example01();
             Example02();
             Example03();
+            Example04();
         }
     }
 }

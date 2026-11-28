@@ -27,9 +27,9 @@
     <PackageReadmeFile>README.md</PackageReadmeFile>
     
     <PackageId>MiniBer</PackageId>
-    <Description>Versatile ASN.1 parser for .NET (BER/DER/CER/TLV).</Description>
+    <Description>Versatile ASN.1 parser and encoder for .NET (BER/DER/CER/TLV).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <PackageProjectUrl></PackageProjectUrl>
     <RepositoryUrl>https://github.com/spallaro/MiniBer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>

@@ -138,6 +138,12 @@ namespace MiniBer
         }
 
         /// <summary>
+        /// True for nodes decoded with DecodeOptions.NoData: Length was declared, but the
+        /// contents were not in the data.
+        /// </summary>
+        internal bool NoData { get; set; }
+
+        /// <summary>
         /// Number of identifier and length octets.
         /// </summary>
         internal int HeaderLength => (IdentifierOctets?.Count ?? 0) + (LengthOctets?.Count ?? 0);

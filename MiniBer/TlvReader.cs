@@ -100,6 +100,7 @@ namespace MiniBer
             {
                 // Source data contains only Tags and Lengths: nothing to skip.
                 node.Contents = [];
+                node.NoData = true;
                 return node;
             }
 

@@ -1,6 +1,6 @@
 ﻿# MiniBer
 
-Versatile **ASN.1** parser for .NET (BER/DER/CER/TLV).
+Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
 [![NuGet version](https://img.shields.io/nuget/v/MiniBer.svg)](https://www.nuget.org/packages/MiniBer/)
 ![Target Framework](https://img.shields.io/badge/.NET-8.0%20%7C%20Standard%202.0-white)
@@ -14,6 +14,7 @@ Versatile **ASN.1** parser for .NET (BER/DER/CER/TLV).
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules.
 * **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
+* **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.
@@ -146,6 +147,38 @@ Nesting is limited to `Decoder.DefaultMaxDepth` levels (64): deeper data throws 
 
 Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
 
+### Building and encoding
+
+Factory methods on `Node` build nodes with canonical (DER) contents; `Encoder` writes them with the chosen rules.
+
+```csharp
+// AlgorithmIdentifier { rsaEncryption, NULL }, plus an implicitly tagged integer.
+MiniBer.Node node = MiniBer.Node.Sequence(
+    MiniBer.Node.Sequence(
+        MiniBer.Node.ObjectIdentifier("1.2.840.113549.1.1.1"),
+        MiniBer.Node.Null()),
+    MiniBer.Node.Integer(5).Implicit(MiniBer.Tag.Context(0)));
+
+byte[] der = MiniBer.Encoder.Encode(node);                              // 30 12 30 0D 06 09 2A 86 48 86 F7 0D 01 01 01 05 00 80 01 05
+byte[] cer = MiniBer.Encoder.Encode(node, MiniBer.EncodingRules.Cer);   // 30 80 30 80 06 09 ... 05 00 00 00 80 01 05 00 00
+```
+
+Decoded nodes can be encoded again:
+
+| Rules | Result |
+|-------|--------|
+| `Ber` | The original bytes, unchanged (identifier octets, non-minimal and indefinite lengths, constructed strings are kept). |
+| `Der` | Definite minimal lengths, primitive strings, SET components sorted by tag and SET OF components by encoding. |
+| `Cer` | Indefinite lengths for constructed encodings, strings over 1000 octets in 1000-octet segments, sorted SETs. |
+
+Notes:
+
+* The encoder doesn't rewrite the contents of primitive nodes: a BOOLEAN `01` decoded from BER stays `01` in DER. Nodes built with the factory methods always have canonical contents.
+* Rules that depend on the type (SET sorting, string forms) also apply under an implicit tag, for nodes built with `Implicit()`: `Node.SetOf(...).Implicit(Tag.Context(0))` is sorted in DER. A decoded implicitly tagged node keeps its form, because its type is unknown without the schema.
+* Nodes decoded with `DecodeOptions.NoData` are written back as tags and declared lengths only.
+* A primitive node whose inner nodes were parsed with `TryParseSubNodes()` (e.g. an X.509 extension value) is encoded from `Contents`: after changing the inner nodes, rebuild it with `Node.OctetString(Encoder.Encode(inner))`.
+* Built constructed nodes keep a copy of their DER contents in `Contents`, computed when they are created.
+
 
 ## API Reference
 
@@ -160,6 +193,12 @@ Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject t
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `DefaultMaxDepth` | `64` | Default maximum nesting level. |
+
+### Object MiniBer.Encoder
+| Method | Return type | Description |
+|--------|-------------|-------------|
+| `Encode(Node node, EncodingRules rules = Der)` | `byte[]` | Encodes a node. |
+| `Encode(IEnumerable<Node> nodes, EncodingRules rules = Der)` | `byte[]` | Encodes nodes one after another (e.g. the result of `Decode`). |
 
 ### Object MiniBer.Nodes
 | Method | Return type | Description |
@@ -197,6 +236,31 @@ Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject t
 | `TryParseSubNodes()` | `bool` | Same as `TryParseSubNodes(decodeOptions: DecodeOptions.None)`. |
 
 `IndefinitiveLength` and `LengthOctects` still work, marked `[Obsolete]`.
+
+| Factory method | ASN.1 type |
+|----------------|------------|
+| `Node.Create(Tag tag, byte[] contents)` | Any primitive node |
+| `Node.Create(Tag tag, params Node[] nodes)` | Any constructed node |
+| `Node.Sequence(params Node[] nodes)` | SEQUENCE, SEQUENCE OF |
+| `Node.Set(params Node[] nodes)` | SET (DER/CER: sorted by tag) |
+| `Node.SetOf(params Node[] nodes)` | SET OF (DER/CER: sorted by encoding) |
+| `Node.Boolean(bool value)` | BOOLEAN |
+| `Node.Integer(long value)`, `Node.Integer(BigInteger value)` | INTEGER |
+| `Node.Enumerated(int value)` | ENUMERATED |
+| `Node.Null()` | NULL |
+| `Node.BitString(BitString value)`, `Node.BitString(byte[] bytes, int unusedBits = 0)` | BIT STRING |
+| `Node.OctetString(byte[] value)` | OCTET STRING |
+| `Node.ObjectIdentifier(string value)` | OBJECT IDENTIFIER |
+| `Node.RelativeObjectIdentifier(string value)` | RELATIVE-OID |
+| `Node.Utf8String(string value)`, `Node.PrintableString(string value)`, `Node.IA5String(string value)` | Character strings |
+| `Node.String(UniversalTypes stringType, string value)` | Any character string type (checked against its character set) |
+| `Node.UtcTime(DateTimeOffset value)` | UTCTime (years 1950 to 2049) |
+| `Node.GeneralizedTime(DateTimeOffset value)` | GeneralizedTime |
+
+| Method | Return type | Description |
+|--------|-------------|-------------|
+| `Implicit(Tag tag)` | `Node` | A copy with the tag replaced (`[n] IMPLICIT`). |
+| `Explicit(Tag tag)` | `Node` | A constructed node with the given tag, wrapping this one (`[n] EXPLICIT`). |
 
 | Reader | Return type | ASN.1 type |
 |--------|-------------|------------|

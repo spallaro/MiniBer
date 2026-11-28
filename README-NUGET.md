@@ -1,6 +1,6 @@
 # MiniBer
 
-Versatile **ASN.1** parser for .NET (BER/DER/CER/TLV).
+Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
 ## Overview
 
@@ -10,6 +10,7 @@ Versatile **ASN.1** parser for .NET (BER/DER/CER/TLV).
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules.
 * **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
+* **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.

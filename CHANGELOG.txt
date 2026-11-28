@@ -1,5 +1,15 @@
 Changelog for MiniBer
 
+Version 1.2.0
+- EVO: Encoder.Encode(node or nodes, EncodingRules): BER, DER and CER encoding.
+  - BER: decoded nodes keep their original identifier and length octets, so unmodified data is re-encoded byte for byte.
+  - DER: definite minimal lengths, primitive strings, SET sorted by tag, SET OF sorted by encoding.
+  - CER: indefinite lengths for constructed encodings, strings over 1000 octets split in 1000-octet segments, sorted SETs.
+- EVO: factory methods on Node: Create, Sequence, Set, SetOf, Boolean, Integer, Enumerated, Null, BitString, OctetString, ObjectIdentifier, RelativeObjectIdentifier, Utf8String, PrintableString, IA5String, String, UtcTime, GeneralizedTime; Implicit() and Explicit() tagging.
+- EVO: type rules (SET sorting, string forms and CER segments) also apply to nodes built with Implicit(), e.g. [0] IMPLICIT SET OF.
+- EVO: nodes decoded with DecodeOptions.NoData are re-encoded as tags and declared lengths.
+- EVO: tests re-encode a self-signed X.509 certificate created by .NET, byte for byte.
+
 Version 1.1.0
 - EVO: Tag struct (class and number) and UniversalTypes enum; Node.Tag, Node.IsConstructed.
 - EVO: Nodes.Search(Tag), Search(Classes, int), recursive overloads of every Search, First(), Descendants().
