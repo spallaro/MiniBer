@@ -18,6 +18,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MiniBer\MiniBer.csproj" />
+    <!-- The generator, referenced from source (with the package nothing of this is needed, only AdditionalFiles). -->
+    <ProjectReference Include="..\MiniBer.Generator\MiniBer.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+    <CompilerVisibleProperty Include="MiniBerNamespace" />
+    <CompilerVisibleProperty Include="RootNamespace" />
+    <AdditionalFiles Include="Schemas\*.asn" />
   </ItemGroup>
 
 </Project>

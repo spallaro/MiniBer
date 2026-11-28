@@ -134,6 +134,7 @@ Overloads:
 | `Decode(data)` | Any BER. |
 | `Decode(data, options)` | With `DecodeOptions`: `RequireDer` or `RequireCer` (chapter 6), `NoData` (chapter 7). |
 | `Decode(data, options, maxDepth)` | With a nesting limit other than `Decoder.DefaultMaxDepth` (64, chapter 8). |
+| `Decode(data, options, maxDepth, maxNodes)` | Also with a limit on the number of nodes (chapter 8). |
 
 Indefinite lengths, constructed strings and long tag numbers are all decoded. Invalid data throws `Asn1ParseException` (chapter 8).
 
@@ -280,7 +281,7 @@ The decoder is meant for data from the outside: lengths are checked against the 
 * Nesting: at most `Decoder.DefaultMaxDepth` levels (64); deeper data throws `Asn1ParseException: Maximum nesting depth (64) exceeded`. `Decode(data, options, maxDepth)` changes the limit. The encoder has its own limit, `Encoder.MaxDepth` (1024), for nodes built in code.
 * Lengths: a length beyond the end of the data throws `UnexpectedEndOfStreamException`, without allocating it.
 * ASN.1 module text: types and values can be nested up to 100 levels; deeper text throws `Asn1SchemaException` instead of exhausting the stack.
-* Memory: a decoded node takes about 120 bytes, whatever its size, so data made only of empty values (2 bytes each) takes about 60 times its size once decoded. There is no limit on the number of nodes: limit the size of the data you accept. The decoder copies the data once, and every node refers to that copy: keeping one node keeps all of it.
+* Memory: a decoded node takes about 120 bytes, whatever its size, so data made only of empty values (2 bytes each) takes about 60 times its size once decoded. By default the number of nodes is not limited (`Decoder.NoNodeLimit`): for data from the outside, limit its size, or pass `maxNodes` to `Decode(data, options, maxDepth, maxNodes)`. More nodes throw `Asn1ParseException: Maximum number of nodes (1000) exceeded`. `Asn1Schema.Decode` has the same overload. The decoder copies the data once, and every node refers to that copy: keeping one node keeps all of it.
 * Messages: text taken from the data (an invalid time value, for instance) is cut to 40 characters and to printable ASCII before it goes into an exception message.
 * Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
 
@@ -684,7 +685,7 @@ Order back = Order.Decode(der, DecodeOptions.RequireDer);
 string id = ShopModule.IdShop;                       // "1.2.380.1"
 ```
 
-Required components of reference types (`Customer`, `Items`) start as `null` and must be set: `Items` is not created for you, so write `Items = [...]`, not `Items = { ... }`.
+A required SEQUENCE OF or SET OF (`Items`) starts as an empty list, so `Items = { ... }` and `order.Items.Add(...)` work as well as `Items = [...]`; an OPTIONAL one starts as `null`, which means absent. The other required components of reference types (`Customer`) start as `null` and must be set.
 
 | ASN.1 | C# |
 |-------|----|
@@ -789,13 +790,15 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 ### Object MiniBer.Decoder
 | Method | Return type | Description |
 |--------|-------------|-------------|
-| `Decode(byte[] data, DecodeOptions decodeOptions, int maxDepth)` | `Nodes` | Decodes `data`, limiting nesting to `maxDepth` levels. |
+| `Decode(byte[] data, DecodeOptions decodeOptions, int maxDepth, int maxNodes)` | `Nodes` | Decodes `data`, limiting nesting to `maxDepth` levels and the nodes, inner ones included, to `maxNodes`. |
+| `Decode(byte[] data, DecodeOptions decodeOptions, int maxDepth)` | `Nodes` | Same as `Decode(data, decodeOptions, maxDepth, NoNodeLimit)`. |
 | `Decode(byte[] data, DecodeOptions decodeOptions)` | `Nodes` | Same as `Decode(data, decodeOptions, DefaultMaxDepth)`. |
 | `Decode(byte[] data)`                              | `Nodes` | Same as `Decode(data, DecodeOptions.None)`. |
 
 | Field | Value | Description |
 |-------|-------|-------------|
 | `DefaultMaxDepth` | `64` | Default maximum nesting level. |
+| `NoNodeLimit` | `int.MaxValue` | The `maxNodes` of no limit: the default. |
 
 ### Enum MiniBer.DecodeOptions
 | Value | Description |
@@ -943,6 +946,7 @@ A `List<Node>`, with:
 | `GetModule(string name)` | `Asn1Module?` | A module by name. |
 | `Decode(byte[] data, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Decodes data as a value of the type. |
 | `Decode(byte[] data, Asn1Type type, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Same, with the type. |
+| `Decode(byte[] data, string typeName or Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes, definedBy = null)` | `Asn1Element` | Same, with the limits of `Decoder.Decode`. |
 | `Decode(Node node, Asn1Type type, definedBy = null)` | `Asn1Element` | Decodes an already decoded node. |
 | `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
 | `Encode(Asn1Type type, object? value, EncodingRules rules = Der)` | `byte[]` | Same, with the type. |
@@ -956,6 +960,10 @@ A `List<Node>`, with:
 `Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `IsExtensible`, `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
 
 Values for `Encode`: `Asn1Choice(string alternative, object? value)` for a CHOICE, `Asn1Null.Value` for NULL, `Asn1Fields` (a `Dictionary<string, object?>` with `UnknownExtensions`) for a SEQUENCE or SET with components of later versions.
+
+## Examples and tests
+
+`MiniBer.Examples` is a console program with one example per chapter of the guide (`dotnet run --project MiniBer.Examples -f net8.0`). `MiniBer.UnitTests` holds the tests (`dotnet test MiniBer.sln`); a GitHub Actions workflow (`.github/workflows/tests.yml`) builds the solution and runs them on Windows at every push and pull request.
 
 ## Building the package
 

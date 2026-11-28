@@ -5,5 +5,6 @@ MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
     Level ::= ENUMERATED { low(0), high(1) }
     Grade ::= ENUMERATED { a(0), b(1), ... }
     Pick ::= CHOICE { none NULL, some INTEGER }
+    Basket ::= SEQUENCE { items SEQUENCE OF INTEGER, notes SEQUENCE OF UTF8String OPTIONAL }
     maxWide INTEGER ::= 5000000000
 END

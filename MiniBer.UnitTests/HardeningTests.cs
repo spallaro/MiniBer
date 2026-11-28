@@ -629,5 +629,74 @@ namespace MiniBer.UnitTests
             Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(node, EncodingRules.Ber));
             Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(Node.Sequence(Node.Null(), node)));
         }
+
+        // ---------------------------------------------------------------
+        // Limit on the number of nodes.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Decode_MaxNodes_CountsInnerNodes()
+        {
+            // SEQUENCE { NULL, SEQUENCE { NULL, NULL } }, NULL: 6 nodes.
+            var data = Hex("30 08 05 00 30 04 05 00 05 00 05 00");
+
+            Assert.AreEqual(2, Decoder.Decode(data, DecodeOptions.None, Decoder.DefaultMaxDepth, maxNodes: 6).Count);
+            Assert.AreEqual(2, Decoder.Decode(data, DecodeOptions.None, Decoder.DefaultMaxDepth, Decoder.NoNodeLimit).Count);
+
+            var ex = Assert.ThrowsException<Asn1ParseException>(() =>
+                Decoder.Decode(data, DecodeOptions.None, Decoder.DefaultMaxDepth, maxNodes: 5));
+            StringAssert.Contains(ex.Message, "Maximum number of nodes (5) exceeded (offset 10)");
+
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() =>
+                Decoder.Decode(data, DecodeOptions.None, Decoder.DefaultMaxDepth, maxNodes: 0));
+        }
+
+        [TestMethod]
+        public void Decode_MaxNodes_BoundsDataMadeOfEmptyValues()
+        {
+            var data = new byte[2000000]; // one million NULLs
+            for (int i = 0; i < data.Length; i += 2) data[i] = 0x05;
+
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Decoder.Decode(data, DecodeOptions.None, Decoder.DefaultMaxDepth, maxNodes: 10000));
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Decoder.Decode(data, DecodeOptions.RequireDer, Decoder.DefaultMaxDepth, maxNodes: 10000));
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Decoder.Decode(data, DecodeOptions.NoData, Decoder.DefaultMaxDepth, maxNodes: 10000));
+        }
+
+        [TestMethod]
+        public void SchemaDecode_WithLimits()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= SEQUENCE OF SEQUENCE OF INTEGER END");
+            var data = Hex("30 0A 30 03 02 01 01 30 03 02 01 02"); // 5 nodes, 3 levels
+
+            Assert.AreEqual(2, schema.Decode(data, "T", DecodeOptions.RequireDer, maxDepth: 3, maxNodes: 5).Items.Count);
+            Assert.AreEqual(2, schema.Decode(data, schema.GetType("T"), DecodeOptions.None, 3, 5).Items.Count);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "T", DecodeOptions.None, maxDepth: 3, maxNodes: 4));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "T", DecodeOptions.None, maxDepth: 2, maxNodes: 5));
+        }
+
+        // ---------------------------------------------------------------
+        // Generated classes: required lists.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Generated_RequiredList_StartsEmpty()
+        {
+            // Basket ::= SEQUENCE { items SEQUENCE OF INTEGER, notes SEQUENCE OF UTF8String OPTIONAL }
+            var basket = new Basket();
+            Assert.IsNotNull(basket.Items);
+            Assert.AreEqual(0, basket.Items.Count);
+            Assert.IsNull(basket.Notes); // an optional list stays absent
+
+            Assert.AreEqual("30 02 A0 00", Hex(basket.Encode()));
+
+            var filled = new Basket { Items = { 1, 2 } };
+            filled.Items.Add(3);
+            var back = Basket.Decode(filled.Encode(), DecodeOptions.RequireDer);
+            CollectionAssert.AreEqual(new List<BigInteger> { 1, 2, 3 }, back.Items);
+            Assert.IsNull(back.Notes);
+        }
     }
 }

@@ -41,12 +41,39 @@ namespace MiniBer
         public static Nodes Decode(
             byte[]? data,
             DecodeOptions decodeOptions,
-            int maxDepth) =>
+            int maxDepth) => Decode(
+                data: data,
+                decodeOptions: decodeOptions,
+                maxDepth: maxDepth,
+                maxNodes: NoNodeLimit);
+
+        /// <summary>
+        /// Decodes provided data.
+        /// </summary>
+        /// <param name="data">The data to be decoded.</param>
+        /// <param name="decodeOptions">Options for the decode process.</param>
+        /// <param name="maxDepth">Maximum nesting level of the nodes (top-level nodes are level 1).</param>
+        /// <param name="maxNodes">Maximum number of nodes, inner nodes included. Data with more throws
+        /// Asn1ParseException. A node takes about 120 bytes whatever its size, so data made of very
+        /// many empty values takes much more memory than its size: this bounds it. NoNodeLimit for
+        /// no limit.</param>
+        /// <returns>The decoded nodes.</returns>
+        public static Nodes Decode(
+            byte[]? data,
+            DecodeOptions decodeOptions,
+            int maxDepth,
+            int maxNodes) =>
             TlvReader.Read(
                 data: data,
                 baseOffset: 0,
                 decodeOptions: decodeOptions,
-                maxDepth: maxDepth);
+                maxDepth: maxDepth,
+                maxNodes: maxNodes);
+
+        /// <summary>
+        /// The value of maxNodes for no limit on the number of nodes: the default.
+        /// </summary>
+        public static readonly int NoNodeLimit = int.MaxValue;
 
         /// <summary>
         /// Default maximum nesting level used by Decode() and Node.TryParseSubNodes().

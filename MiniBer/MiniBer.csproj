@@ -41,7 +41,7 @@
     <Description>Versatile ASN.1 parser and encoder for .NET (BER/DER/CER/TLV).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
     <Version>2.1.0</Version>
-    <PackageProjectUrl></PackageProjectUrl>
+    <PackageProjectUrl>https://github.com/spallaro/MiniBer</PackageProjectUrl>
     <RepositoryUrl>https://github.com/spallaro/MiniBer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>tlv;ber;der;cer;asn;asn1;asn.1</PackageTags>

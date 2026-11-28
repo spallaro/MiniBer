@@ -25,11 +25,16 @@ namespace MiniBer
             byte[]? data,
             int baseOffset,
             DecodeOptions decodeOptions,
-            int maxDepth)
+            int maxDepth,
+            int maxNodes = int.MaxValue)
         {
             if (maxDepth < 1)
             {
                 throw new ArgumentOutOfRangeException(nameof(maxDepth), "Maximum depth must be at least 1.");
+            }
+            if (maxNodes < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxNodes), "Maximum number of nodes must be at least 1.");
             }
             StrictRules.FromOptions(decodeOptions); // conflicting options throw, also on empty data
 
@@ -43,7 +48,7 @@ namespace MiniBer
             // nested nodes then share it, and Node.Contents copies only its own range on request.
             data = (byte[])data.Clone();
 
-            var reader = new Context(data, baseOffset, decodeOptions, maxDepth);
+            var reader = new Context(data, baseOffset, decodeOptions, maxDepth, maxNodes);
             int pos = 0;
             ReadAll(reader, ref pos, data.Length, depth: 1, nodes);
             return nodes;
@@ -53,8 +58,11 @@ namespace MiniBer
             byte[] data,
             int baseOffset,
             DecodeOptions decodeOptions,
-            int maxDepth)
+            int maxDepth,
+            int maxNodes)
         {
+            public readonly int MaxNodes = maxNodes;
+            public int NodeCount;
             public readonly byte[] Data = data;
             public readonly int BaseOffset = baseOffset;
             public readonly bool NoData = decodeOptions.HasFlag(DecodeOptions.NoData);
@@ -88,6 +96,12 @@ namespace MiniBer
             int depth)
         {
             var data = ctx.Data;
+            if (ctx.NodeCount >= ctx.MaxNodes)
+            {
+                throw new Asn1ParseException(
+                    $"Maximum number of nodes ({ctx.MaxNodes}) exceeded (offset {ctx.BaseOffset + pos}).");
+            }
+            ctx.NodeCount++;
             var node = new Node
             {
                 Offset = ctx.BaseOffset + pos

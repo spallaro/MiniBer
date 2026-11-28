@@ -1,0 +1,16 @@
+-- The module used by the guide in README.md (chapters 11 to 14).
+Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Order ::= SEQUENCE {
+        id        INTEGER (0..4294967295),
+        customer  UTF8String,
+        express   BOOLEAN DEFAULT FALSE,
+        status    Status,
+        items     SEQUENCE OF Item,
+        payment   Payment OPTIONAL,
+        ...
+    }
+    Item ::= SEQUENCE { code PrintableString, quantity INTEGER (1..1000) }
+    Status ::= ENUMERATED { received(0), shipped(1), delivered(2) }
+    Payment ::= CHOICE { card OCTET STRING, cash NULL }
+    id-shop OBJECT IDENTIFIER ::= { iso member-body 380 1 }
+END

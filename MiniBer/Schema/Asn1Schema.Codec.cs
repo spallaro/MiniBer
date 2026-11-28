@@ -34,13 +34,29 @@ namespace MiniBer.Schema
         /// </summary>
         /// <exception cref="Asn1ParseException">The data is not a valid value of the type.</exception>
         public Asn1Element Decode(byte[] data, Asn1Type type, DecodeOptions options = DecodeOptions.None,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(data, type, options, Decoder.DefaultMaxDepth, Decoder.NoNodeLimit, definedBy);
+
+        /// <summary>
+        /// Decodes data as a value of the given type, with limits on the nesting and on the number
+        /// of nodes of the data (see Decoder.Decode).
+        /// </summary>
+        public Asn1Element Decode(byte[] data, string typeName, DecodeOptions options, int maxDepth, int maxNodes,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(data, GetType(typeName), options, maxDepth, maxNodes, definedBy);
+
+        /// <summary>
+        /// Decodes data as a value of the given type, with limits on the nesting and on the number
+        /// of nodes of the data (see Decoder.Decode).
+        /// </summary>
+        public Asn1Element Decode(byte[] data, Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes,
             IReadOnlyDictionary<string, Asn1Type>? definedBy = null)
         {
             if (type == null)
             {
                 throw new ArgumentNullException(nameof(type));
             }
-            var nodes = Decoder.Decode(data, options);
+            var nodes = Decoder.Decode(data, options, maxDepth, maxNodes);
             if (nodes.Count != 1)
             {
                 throw new Asn1ParseException(nodes.Count == 0

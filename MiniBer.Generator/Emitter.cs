@@ -609,7 +609,12 @@ namespace MiniBer.Generator
             foreach (var m in decl.Members)
             {
                 var type = m.Optional ? m.Type.Nullable : m.Type.Name;
-                var init = m.DefaultLiteral != null ? $" = {m.DefaultLiteral};" : (!m.Optional && !m.Type.IsValueType ? " = default!;" : "");
+                // A required SEQUENCE OF or SET OF starts as an empty list, so that it can be filled
+                // (Items.Add, or a collection initializer) without creating it first.
+                var init = m.DefaultLiteral != null ? $" = {m.DefaultLiteral};"
+                    : !m.Optional && m.Type.Kind == ValueKind.List ? $" = new {m.Type.Name}();"
+                    : !m.Optional && !m.Type.IsValueType ? " = default!;"
+                    : "";
                 w.Line($"/// <summary>{Summary(m.Asn1Name)}{(m.Optional ? " (optional)" : "")}{(m.DefaultLiteral != null ? " (has a DEFAULT)" : "")}</summary>");
                 w.Line($"public {type} {m.CsName} {{ get; set; }}{init}");
                 w.Line();
