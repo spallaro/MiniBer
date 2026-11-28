@@ -1,0 +1,550 @@
+﻿/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+using System.Numerics;
+using System.Text;
+
+namespace MiniBer.Schema
+{
+    /// <summary>
+    /// The tagging environment of a module (X.680 13.1).
+    /// </summary>
+    public enum Asn1TagDefault
+    {
+        Explicit,
+        Implicit,
+        Automatic
+    }
+
+    /// <summary>
+    /// How a tag is applied (X.680 31.2).
+    /// </summary>
+    public enum Asn1TagMode
+    {
+        /// <summary>The tag wraps the encoding of the inner type ([n] EXPLICIT).</summary>
+        Explicit,
+        /// <summary>The tag replaces the tag of the inner type ([n] IMPLICIT).</summary>
+        Implicit
+    }
+
+    /// <summary>
+    /// The kind of an ASN.1 type.
+    /// </summary>
+    public enum Asn1TypeKind
+    {
+        Boolean,
+        Integer,
+        Enumerated,
+        Real,
+        Null,
+        BitString,
+        OctetString,
+        ObjectIdentifier,
+        RelativeOid,
+        /// <summary>A restricted character string: UniversalType says which one.</summary>
+        CharacterString,
+        /// <summary>UTCTime, GeneralizedTime and the X.680 time types: UniversalType says which one.</summary>
+        Time,
+        Sequence,
+        Set,
+        SequenceOf,
+        SetOf,
+        Choice,
+        /// <summary>ANY or ANY DEFINED BY (1988 syntax).</summary>
+        Any,
+        /// <summary>
+        /// A type MiniBer can't describe (information object class fields, parameterized
+        /// references, INSTANCE OF): its values are kept as plain nodes.
+        /// </summary>
+        OpenType,
+        /// <summary>EXTERNAL, EMBEDDED PDV, CHARACTER STRING.</summary>
+        Other,
+        /// <summary>A reference to a type defined elsewhere: see ReferenceName and Resolve().</summary>
+        Reference
+    }
+
+    /// <summary>
+    /// The kind of an ASN.1 value in module text.
+    /// </summary>
+    public enum Asn1ValueKind
+    {
+        Integer,
+        Boolean,
+        Null,
+        /// <summary>"text"</summary>
+        String,
+        /// <summary>'0101'B</summary>
+        BinaryString,
+        /// <summary>'0AFF'H</summary>
+        HexString,
+        /// <summary>A name: a value reference, a named number, an enumeration item; Number is set for name(number).</summary>
+        Identifier,
+        /// <summary>{ ... }: OBJECT IDENTIFIER, SEQUENCE, SET, BIT STRING named bits... Elements has the contents.</summary>
+        Braces,
+        /// <summary>name : value, a CHOICE value.</summary>
+        Choice,
+        /// <summary>MIN, MAX, PLUS-INFINITY, MINUS-INFINITY.</summary>
+        Special
+    }
+
+    /// <summary>
+    /// A warning about a module: a construct MiniBer doesn't support, an import from a module
+    /// that was not given. Parsing goes on: unsupported types become Asn1TypeKind.OpenType.
+    /// </summary>
+    public sealed class Asn1Diagnostic
+    {
+        internal Asn1Diagnostic(string message, string? moduleName, int line, int column)
+        {
+            Message = message;
+            ModuleName = moduleName;
+            Line = line;
+            Column = column;
+        }
+
+        public string Message { get; }
+        public string? ModuleName { get; }
+        public int Line { get; }
+        public int Column { get; }
+
+        public override string ToString() =>
+            ModuleName == null
+                ? $"{Message} (line {Line}, column {Column})"
+                : $"{Message} (module {ModuleName}, line {Line}, column {Column})";
+    }
+
+    /// <summary>
+    /// A name and number: INTEGER named numbers, ENUMERATED items, BIT STRING named bits.
+    /// </summary>
+    public sealed class Asn1NamedNumber
+    {
+        internal Asn1NamedNumber(string name, Asn1Value? value, bool isExtension)
+        {
+            Name = name;
+            Value = value;
+            IsExtensionAddition = isExtension;
+        }
+
+        public string Name { get; }
+
+        /// <summary>
+        /// The number, once resolved (ENUMERATED items without a number are numbered automatically).
+        /// </summary>
+        public BigInteger Number { get; internal set; }
+
+        /// <summary>
+        /// The value as written (a number, or a value reference), null if not written.
+        /// </summary>
+        public Asn1Value? Value { get; }
+
+        /// <summary>
+        /// True for ENUMERATED items after the extension marker.
+        /// </summary>
+        public bool IsExtensionAddition { get; }
+
+        public override string ToString() => $"{Name}({Number})";
+    }
+
+    /// <summary>
+    /// A component of a SEQUENCE or SET, or an alternative of a CHOICE.
+    /// </summary>
+    public sealed class Asn1Component
+    {
+        internal Asn1Component(string name, Asn1Type type, bool optional, Asn1Value? defaultValue, bool isExtension, int line, int column)
+        {
+            Name = name;
+            Type = type;
+            IsOptional = optional;
+            DefaultValue = defaultValue;
+            IsExtensionAddition = isExtension;
+            Line = line;
+            Column = column;
+        }
+
+        public string Name { get; }
+
+        public Asn1Type Type { get; internal set; }
+
+        /// <summary>
+        /// OPTIONAL.
+        /// </summary>
+        public bool IsOptional { get; }
+
+        /// <summary>
+        /// DEFAULT value, or null.
+        /// </summary>
+        public Asn1Value? DefaultValue { get; }
+
+        /// <summary>
+        /// True for components after the extension marker "...".
+        /// </summary>
+        public bool IsExtensionAddition { get; }
+
+        /// <summary>
+        /// True if the component can be absent: OPTIONAL, DEFAULT, or an extension addition.
+        /// </summary>
+        public bool CanBeAbsent => IsOptional || DefaultValue != null || IsExtensionAddition;
+
+        public int Line { get; }
+        public int Column { get; }
+
+        /// <summary>
+        /// For COMPONENTS OF: the type whose components are included (replaced by them during resolution).
+        /// </summary>
+        internal Asn1Type? ComponentsOf { get; set; }
+
+        internal Asn1Component With(Asn1Type type, bool isExtension) =>
+            new(Name, type, IsOptional, DefaultValue, isExtension, Line, Column);
+
+        public override string ToString()
+        {
+            var sb = new StringBuilder($"{Name} {Type}");
+            if (IsOptional) sb.Append(" OPTIONAL");
+            if (DefaultValue != null) sb.Append(" DEFAULT ").Append(DefaultValue);
+            return sb.ToString();
+        }
+    }
+
+    /// <summary>
+    /// A value written in module text: DEFAULT values and value assignments.
+    /// </summary>
+    public sealed class Asn1Value
+    {
+        internal Asn1Value(Asn1ValueKind kind, string text, int line, int column)
+        {
+            Kind = kind;
+            Text = text;
+            Line = line;
+            Column = column;
+        }
+
+        public Asn1ValueKind Kind { get; }
+
+        /// <summary>
+        /// The value as written: the number, the name, the string without quotes, the digits of a
+        /// binary or hexadecimal string.
+        /// </summary>
+        public string Text { get; }
+
+        /// <summary>
+        /// The integer value: of a number, of name(number), or of a value reference to an INTEGER once resolved.
+        /// </summary>
+        public BigInteger? Number { get; internal set; }
+
+        /// <summary>
+        /// For name(number) in braces: the number as written.
+        /// </summary>
+        internal BigInteger? WrittenNumber { get; set; }
+
+        /// <summary>
+        /// The dotted OBJECT IDENTIFIER (or RELATIVE-OID), once resolved.
+        /// </summary>
+        public string? ObjectIdentifier { get; internal set; }
+
+        /// <summary>
+        /// For Braces: the values inside, in order (commas are not kept). For Choice: the chosen value.
+        /// </summary>
+        public IReadOnlyList<Asn1Value> Elements { get; internal set; } = [];
+
+        public int Line { get; }
+        public int Column { get; }
+
+        public override string ToString() => Kind switch
+        {
+            Asn1ValueKind.String => $"\"{Text}\"",
+            Asn1ValueKind.BinaryString => $"'{Text}'B",
+            Asn1ValueKind.HexString => $"'{Text}'H",
+            Asn1ValueKind.Identifier when WrittenNumber != null => $"{Text}({WrittenNumber})",
+            Asn1ValueKind.Braces => "{ " + string.Join(" ", Elements) + " }",
+            Asn1ValueKind.Choice => $"{Text} : {Elements[0]}",
+            _ => Text,
+        };
+    }
+
+    /// <summary>
+    /// A value assignment: name Type ::= value.
+    /// </summary>
+    public sealed class Asn1ValueAssignment
+    {
+        internal Asn1ValueAssignment(string name, Asn1Type type, Asn1Value value, Asn1Module module)
+        {
+            Name = name;
+            Type = type;
+            Value = value;
+            Module = module;
+        }
+
+        public string Name { get; }
+        public Asn1Type Type { get; }
+        public Asn1Value Value { get; }
+        public Asn1Module Module { get; }
+
+        public override string ToString() => $"{Name} {Type} ::= {Value}";
+    }
+
+    /// <summary>
+    /// An ASN.1 module: its type and value assignments.
+    /// </summary>
+    public sealed class Asn1Module
+    {
+        internal Asn1Module(string name, int line, int column)
+        {
+            Name = name;
+            Line = line;
+            Column = column;
+        }
+
+        public string Name { get; }
+
+        /// <summary>
+        /// The module identifier (DefinitiveIdentification), dotted, if given and resolvable.
+        /// </summary>
+        public string? ObjectIdentifier { get; internal set; }
+
+        public Asn1TagDefault TagDefault { get; internal set; } = Asn1TagDefault.Explicit;
+
+        /// <summary>
+        /// EXTENSIBILITY IMPLIED: every SEQUENCE, SET, CHOICE and ENUMERATED is extensible.
+        /// </summary>
+        public bool ExtensibilityImplied { get; internal set; }
+
+        /// <summary>
+        /// Type assignments, by name, in text order.
+        /// </summary>
+        public IReadOnlyDictionary<string, Asn1Type> Types => types;
+
+        /// <summary>
+        /// Value assignments, by name.
+        /// </summary>
+        public IReadOnlyDictionary<string, Asn1ValueAssignment> Values => values;
+
+        /// <summary>
+        /// Imported symbols, with the name of the module they come from.
+        /// </summary>
+        public IReadOnlyDictionary<string, string> Imports => imports;
+
+        public int Line { get; }
+        public int Column { get; }
+
+        /// <summary>
+        /// The module identifier as written, resolved into ObjectIdentifier.
+        /// </summary>
+        internal Asn1Value? HeaderOid { get; set; }
+
+        internal readonly Dictionary<string, Asn1Type> types = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1ValueAssignment> values = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, string> imports = new(StringComparer.Ordinal);
+
+        /// <summary>
+        /// Names of skipped assignments (classes, object sets, parameterized assignments, MACROs):
+        /// references to them become open types instead of errors.
+        /// </summary>
+        internal readonly HashSet<string> unsupportedNames = new(StringComparer.Ordinal);
+        internal readonly List<(string Module, int Line, int Column)> importedModules = [];
+
+        public override string ToString() => Name;
+    }
+
+    /// <summary>
+    /// An ASN.1 type, as written in a module.
+    /// </summary>
+    /// <remarks>
+    /// Tag and TagMode describe the tag written on this type (after automatic tagging). A Reference
+    /// keeps its own tag; Resolve() gives the referenced definition. Use Asn1Schema to get types.
+    /// </remarks>
+    public sealed class Asn1Type
+    {
+        internal Asn1Type(Asn1TypeKind kind, Asn1Module module, int line, int column)
+        {
+            Kind = kind;
+            Module = module;
+            Line = line;
+            Column = column;
+        }
+
+        public Asn1TypeKind Kind { get; }
+
+        /// <summary>
+        /// The module where the type is written.
+        /// </summary>
+        public Asn1Module Module { get; }
+
+        /// <summary>
+        /// The name, for types defined by a type assignment (Name ::= ...); null for inner types.
+        /// </summary>
+        public string? Name { get; internal set; }
+
+        /// <summary>
+        /// The universal type, for built-in types (e.g. Utf8String for a CharacterString,
+        /// UtcTime for a Time, Sequence for a SEQUENCE). Null for CHOICE, ANY, open types and references.
+        /// </summary>
+        public UniversalTypes? UniversalType { get; internal set; }
+
+        /// <summary>
+        /// The tag written on this type ([APPLICATION 1], [0]...), or null.
+        /// </summary>
+        public Tag? Tag { get; internal set; }
+
+        /// <summary>
+        /// The mode of Tag, as resolved from the text (IMPLICIT/EXPLICIT) and the module's tag default.
+        /// Null if the type has no tag.
+        /// </summary>
+        public Asn1TagMode? TagMode { get; internal set; }
+
+        /// <summary>
+        /// The mode written in the text, if any.
+        /// </summary>
+        internal Asn1TagMode? WrittenTagMode { get; set; }
+
+        /// <summary>
+        /// Components of a SEQUENCE or SET, alternatives of a CHOICE (COMPONENTS OF already expanded).
+        /// </summary>
+        public IReadOnlyList<Asn1Component> Components { get; internal set; } = [];
+
+        /// <summary>
+        /// True if SEQUENCE, SET, CHOICE or ENUMERATED has the extension marker "...".
+        /// </summary>
+        public bool IsExtensible { get; internal set; }
+
+        /// <summary>
+        /// The element type of SEQUENCE OF and SET OF.
+        /// </summary>
+        public Asn1Type? ElementType { get; internal set; }
+
+        /// <summary>
+        /// The element name of SEQUENCE OF and SET OF, if written (SEQUENCE OF name Type).
+        /// </summary>
+        public string? ElementName { get; internal set; }
+
+        /// <summary>
+        /// Named numbers of INTEGER, items of ENUMERATED, named bits of BIT STRING.
+        /// </summary>
+        public IReadOnlyList<Asn1NamedNumber> NamedNumbers { get; internal set; } = [];
+
+        /// <summary>
+        /// For ANY DEFINED BY: the name of the component that identifies the type.
+        /// </summary>
+        public string? DefinedBy { get; internal set; }
+
+        /// <summary>
+        /// For references: the name of the referenced type.
+        /// </summary>
+        public string? ReferenceName { get; internal set; }
+
+        /// <summary>
+        /// For references written as Module.Type: the module name.
+        /// </summary>
+        public string? ReferenceModule { get; internal set; }
+
+        /// <summary>
+        /// For references, after resolution: the referenced type. Null if it comes from a module that
+        /// was not given (see Asn1Schema.Diagnostics).
+        /// </summary>
+        public Asn1Type? Target { get; internal set; }
+
+        /// <summary>
+        /// The constraint text, if any (e.g. "SIZE (1..MAX)"), not interpreted.
+        /// </summary>
+        public string? Constraint { get; internal set; }
+
+        public int Line { get; }
+        public int Column { get; }
+
+        internal List<Asn1Component> ParsedComponents { get; } = [];
+
+        /// <summary>
+        /// The definition behind references: follows Target until a type that is not a reference.
+        /// Returns null if a reference can't be resolved (import from a module not given).
+        /// Tags of the references followed are not part of the result: see Tag on each type.
+        /// </summary>
+        public Asn1Type? Resolve()
+        {
+            var t = this;
+            for (int guard = 0; t != null && t.Kind == Asn1TypeKind.Reference; guard++)
+            {
+                if (guard > 1000) return null;
+                t = t.Target;
+            }
+            return t;
+        }
+
+        internal Asn1Type Clone() => (Asn1Type)MemberwiseClone();
+
+        public override string ToString()
+        {
+            var sb = new StringBuilder();
+            if (Tag is Tag tag)
+            {
+                sb.Append(tag).Append(' ');
+                if (TagMode != null) sb.Append(TagMode == Asn1TagMode.Explicit ? "EXPLICIT " : "IMPLICIT ");
+            }
+            switch (Kind)
+            {
+                case Asn1TypeKind.Reference:
+                    sb.Append(ReferenceModule != null ? $"{ReferenceModule}.{ReferenceName}" : ReferenceName);
+                    break;
+                case Asn1TypeKind.Sequence:
+                case Asn1TypeKind.Set:
+                case Asn1TypeKind.Choice:
+                    sb.Append(Kind == Asn1TypeKind.Sequence ? "SEQUENCE" : Kind == Asn1TypeKind.Set ? "SET" : "CHOICE");
+                    sb.Append(" { ").Append(string.Join(", ", Components.Select(c => c.ToString())));
+                    if (IsExtensible) sb.Append(Components.Count > 0 ? ", ..." : "...");
+                    sb.Append(" }");
+                    break;
+                case Asn1TypeKind.SequenceOf:
+                case Asn1TypeKind.SetOf:
+                    sb.Append(Kind == Asn1TypeKind.SequenceOf ? "SEQUENCE OF " : "SET OF ");
+                    if (ElementName != null) sb.Append(ElementName).Append(' ');
+                    sb.Append(ElementType);
+                    break;
+                case Asn1TypeKind.Any:
+                    sb.Append(DefinedBy != null ? $"ANY DEFINED BY {DefinedBy}" : "ANY");
+                    break;
+                case Asn1TypeKind.OpenType:
+                    sb.Append("open type");
+                    break;
+                default:
+                    sb.Append(KeywordFor(Kind, UniversalType));
+                    if (NamedNumbers.Count > 0)
+                    {
+                        sb.Append(" { ").Append(string.Join(", ", NamedNumbers)).Append(" }");
+                    }
+                    break;
+            }
+            return sb.ToString();
+        }
+
+        private static string KeywordFor(Asn1TypeKind kind, UniversalTypes? type) => kind switch
+        {
+            Asn1TypeKind.Boolean => "BOOLEAN",
+            Asn1TypeKind.Integer => "INTEGER",
+            Asn1TypeKind.Enumerated => "ENUMERATED",
+            Asn1TypeKind.Real => "REAL",
+            Asn1TypeKind.Null => "NULL",
+            Asn1TypeKind.BitString => "BIT STRING",
+            Asn1TypeKind.OctetString => "OCTET STRING",
+            Asn1TypeKind.ObjectIdentifier => "OBJECT IDENTIFIER",
+            Asn1TypeKind.RelativeOid => "RELATIVE-OID",
+            _ => type switch
+            {
+                UniversalTypes.Utf8String => "UTF8String",
+                UniversalTypes.IA5String => "IA5String",
+                UniversalTypes.BmpString => "BMPString",
+                UniversalTypes.UtcTime => "UTCTime",
+                UniversalTypes.External => "EXTERNAL",
+                UniversalTypes.EmbeddedPdv => "EMBEDDED PDV",
+                UniversalTypes.CharacterString => "CHARACTER STRING",
+                UniversalTypes.TimeOfDay => "TIME-OF-DAY",
+                UniversalTypes.DateTime => "DATE-TIME",
+                UniversalTypes.Date => "DATE",
+                UniversalTypes.Duration => "DURATION",
+                UniversalTypes.Time => "TIME",
+                UniversalTypes.T61String => "TeletexString",
+                UniversalTypes.ObjectDescriptor => "ObjectDescriptor",
+                null => kind.ToString(),
+                _ => type.ToString()!,
+            },
+        };
+    }
+}

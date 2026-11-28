@@ -1,0 +1,930 @@
+﻿/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+using System.Globalization;
+using System.Numerics;
+using System.Text;
+
+namespace MiniBer.Schema
+{
+    /// <summary>
+    /// Recursive-descent parser of ASN.1 modules (X.680), 1988 syntax included (ANY DEFINED BY).
+    /// </summary>
+    /// <remarks>
+    /// Information object classes, object sets, parameterized assignments and MACROs are skipped
+    /// with a diagnostic. Inside types, class field references (CLASS.&amp;field), parameterized
+    /// references, INSTANCE OF and selection types become open types, with a diagnostic.
+    /// References are resolved afterwards by Asn1Schema.
+    /// </remarks>
+    internal sealed class Asn1Parser
+    {
+        private readonly List<Asn1Token> tokens;
+        private readonly List<Asn1Diagnostic> diagnostics;
+        private int pos;
+        private Asn1Module? module;
+
+        /// <summary>
+        /// An assignment that can't be parsed as a whole: it is skipped with a diagnostic.
+        /// </summary>
+        private sealed class UnsupportedAssignment(string message) : Exception(message);
+
+        private Asn1Parser(List<Asn1Token> tokens, List<Asn1Diagnostic> diagnostics)
+        {
+            this.tokens = tokens;
+            this.diagnostics = diagnostics;
+        }
+
+        internal static List<Asn1Module> Parse(string text, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(Asn1Lexer.Tokenize(text), diagnostics);
+            var modules = new List<Asn1Module>();
+            while (parser.Peek().Kind != Asn1TokenKind.EndOfText)
+            {
+                modules.Add(parser.ParseModule());
+            }
+            if (modules.Count == 0)
+            {
+                throw parser.Error("No ASN.1 module found.", parser.Peek());
+            }
+            return modules;
+        }
+
+        // ---------------------------------------------------------------
+        // Tokens.
+        // ---------------------------------------------------------------
+
+        private Asn1Token Peek(int ahead = 0) => tokens[Math.Min(pos + ahead, tokens.Count - 1)];
+
+        private Asn1Token Next()
+        {
+            var t = tokens[pos];
+            if (t.Kind != Asn1TokenKind.EndOfText) pos++;
+            return t;
+        }
+
+        private bool Accept(string text)
+        {
+            if (Peek().Is(text))
+            {
+                pos++;
+                return true;
+            }
+            return false;
+        }
+
+        private Asn1Token Expect(string text)
+        {
+            var t = Peek();
+            if (!t.Is(text))
+            {
+                throw Error($"Expected \"{text}\", found {t}.", t);
+            }
+            return Next();
+        }
+
+        private Asn1Token ExpectIdentifier(string what)
+        {
+            var t = Peek();
+            if (t.Kind != Asn1TokenKind.Identifier)
+            {
+                throw Error($"Expected {what}, found {t}.", t);
+            }
+            return Next();
+        }
+
+        private Asn1SchemaException Error(string message, Asn1Token at) =>
+            new(message, module?.Name, at.Line, at.Column);
+
+        private void Warn(string message, Asn1Token at) =>
+            diagnostics.Add(new Asn1Diagnostic(message, module?.Name, at.Line, at.Column));
+
+        // ---------------------------------------------------------------
+        // Modules.
+        // ---------------------------------------------------------------
+
+        private Asn1Module ParseModule()
+        {
+            var nameToken = ExpectIdentifier("a module name");
+            if (!nameToken.IsTypeReference)
+            {
+                throw Error($"Module names start with an upper-case letter: {nameToken}.", nameToken);
+            }
+            module = new Asn1Module(nameToken.Text, nameToken.Line, nameToken.Column);
+
+            if (Peek().Is("{"))
+            {
+                module.HeaderOid = ParseBraces();
+            }
+            if (Peek().Kind == Asn1TokenKind.CString)
+            {
+                Next(); // IRI value of the module
+            }
+
+            Expect("DEFINITIONS");
+            if (Peek().Kind == Asn1TokenKind.Identifier && Peek(1).Is("INSTRUCTIONS"))
+            {
+                pos += 2; // encoding reference default, e.g. XER INSTRUCTIONS
+            }
+            if (Accept("EXPLICIT"))
+            {
+                Expect("TAGS");
+                module.TagDefault = Asn1TagDefault.Explicit;
+            }
+            else if (Accept("IMPLICIT"))
+            {
+                Expect("TAGS");
+                module.TagDefault = Asn1TagDefault.Implicit;
+            }
+            else if (Accept("AUTOMATIC"))
+            {
+                Expect("TAGS");
+                module.TagDefault = Asn1TagDefault.Automatic;
+            }
+            if (Accept("EXTENSIBILITY"))
+            {
+                Expect("IMPLIED");
+                module.ExtensibilityImplied = true;
+            }
+            Expect("::=");
+            Expect("BEGIN");
+
+            if (Accept("EXPORTS"))
+            {
+                while (!Accept(";"))
+                {
+                    if (Peek().Kind == Asn1TokenKind.EndOfText || Peek().Is("END"))
+                    {
+                        throw Error("Expected \";\" at the end of EXPORTS.", Peek());
+                    }
+                    Next();
+                }
+            }
+            if (Accept("IMPORTS"))
+            {
+                ParseImports();
+            }
+
+            while (!Peek().Is("END"))
+            {
+                if (Peek().Kind == Asn1TokenKind.EndOfText)
+                {
+                    throw Error($"Module {module.Name} has no END.", Peek());
+                }
+                ParseAssignment();
+            }
+            Expect("END");
+
+            var parsed = module;
+            module = null;
+            return parsed;
+        }
+
+        private void ParseImports()
+        {
+            while (!Accept(";"))
+            {
+                var symbols = new List<Asn1Token>();
+                do
+                {
+                    var symbol = ExpectIdentifier("an imported symbol");
+                    if (Peek().Is("{") && Peek(1).Is("}"))
+                    {
+                        pos += 2; // parameterized reference: Name{}
+                    }
+                    symbols.Add(symbol);
+                } while (Accept(","));
+
+                Expect("FROM");
+                var from = ExpectIdentifier("a module name");
+
+                // AssignedIdentifier: an OID, or a value reference not followed by "," or FROM (X.680 13.13).
+                if (Peek().Is("{"))
+                {
+                    ParseBraces();
+                }
+                else if (Peek().IsValueReference && !Peek(1).Is(",") && !Peek(1).Is("FROM"))
+                {
+                    Next();
+                }
+                if (Peek().Is("WITH") && (Peek(1).Is("SUCCESSORS") || Peek(1).Is("DESCENDANTS")))
+                {
+                    pos += 2;
+                }
+
+                module!.importedModules.Add((from.Text, from.Line, from.Column));
+                foreach (var symbol in symbols)
+                {
+                    module.imports[symbol.Text] = from.Text;
+                }
+
+                if (Peek().Kind == Asn1TokenKind.EndOfText || Peek().Is("END"))
+                {
+                    throw Error("Expected \";\" at the end of IMPORTS.", Peek());
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Assignments.
+        // ---------------------------------------------------------------
+
+        private void ParseAssignment()
+        {
+            int start = pos;
+            var first = Peek();
+            try
+            {
+                if (first.IsTypeReference)
+                {
+                    if (Peek(1).Is("::="))
+                    {
+                        pos += 2;
+                        if (Peek().Is("CLASS"))
+                        {
+                            throw new UnsupportedAssignment($"Information object class {first.Text} is not supported: skipped.");
+                        }
+                        var type = ParseType();
+                        type.Name = first.Text;
+                        AddType(first, type);
+                        return;
+                    }
+                    if (Peek(1).Is("MACRO"))
+                    {
+                        SkipMacro(first);
+                        return;
+                    }
+                    if (Peek(1).Is("{"))
+                    {
+                        throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
+                    }
+                    if (Peek(1).IsTypeReference && Peek(2).Is("::="))
+                    {
+                        throw new UnsupportedAssignment($"Information object (set) {first.Text} is not supported: skipped.");
+                    }
+                    throw Error($"Expected \"::=\" after {first}, found {Peek(1)}.", Peek(1));
+                }
+
+                if (first.IsValueReference)
+                {
+                    if (Peek(1).Is("{"))
+                    {
+                        throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
+                    }
+                    Next();
+                    var type = ParseType();
+                    Expect("::=");
+                    var value = ParseValue();
+                    if (module!.values.ContainsKey(first.Text))
+                    {
+                        throw Error($"Value {first.Text} is defined twice.", first);
+                    }
+                    module.values[first.Text] = new Asn1ValueAssignment(first.Text, type, value, module);
+                    return;
+                }
+
+                throw Error($"Expected an assignment, found {first}.", first);
+            }
+            catch (UnsupportedAssignment unsupported)
+            {
+                Warn(unsupported.Message, first);
+                module!.unsupportedNames.Add(first.Text);
+                SkipToNextAssignment(start);
+            }
+        }
+
+        private void AddType(Asn1Token name, Asn1Type type)
+        {
+            if (module!.types.ContainsKey(name.Text))
+            {
+                throw Error($"Type {name.Text} is defined twice.", name);
+            }
+            module.types[name.Text] = type;
+        }
+
+        private void SkipMacro(Asn1Token name)
+        {
+            Warn($"MACRO {name.Text} is not supported: skipped.", name);
+            module!.unsupportedNames.Add(name.Text);
+            pos += 2;
+            Expect("::=");
+            Expect("BEGIN");
+            while (!Peek().Is("END"))
+            {
+                if (Peek().Kind == Asn1TokenKind.EndOfText)
+                {
+                    throw Error($"MACRO {name.Text} has no END.", name);
+                }
+                Next();
+            }
+            Next();
+        }
+
+        /// <summary>
+        /// Moves to the next assignment after the one starting at <paramref name="start"/>: the first
+        /// token of the line holding the next "::=" at nesting level 0, or the END of the module.
+        /// </summary>
+        private void SkipToNextAssignment(int start)
+        {
+            int depth = 0;
+            int ownAssignment = -1;
+            for (int i = start; i < tokens.Count; i++)
+            {
+                var t = tokens[i];
+                if (t.Kind == Asn1TokenKind.EndOfText)
+                {
+                    pos = i;
+                    return;
+                }
+                if (t.Is("{") || t.Is("(") || t.Is("[")) depth++;
+                else if (t.Is("}") || t.Is(")") || t.Is("]")) depth = Math.Max(0, depth - 1);
+                else if (depth == 0 && t.Is("END") && ownAssignment >= 0)
+                {
+                    pos = i;
+                    return;
+                }
+                else if (depth == 0 && t.Is("::="))
+                {
+                    if (ownAssignment < 0)
+                    {
+                        ownAssignment = i;
+                        continue;
+                    }
+                    // Back to the start of the left side: over a parameter list, then to the line start,
+                    // never before the end of the assignment being skipped.
+                    int k = i - 1;
+                    if (tokens[k].Is("}"))
+                    {
+                        int braces = 0;
+                        for (; k > ownAssignment; k--)
+                        {
+                            if (tokens[k].Is("}")) braces++;
+                            else if (tokens[k].Is("{") && --braces == 0) break;
+                        }
+                        k--;
+                    }
+                    int lineStart = k;
+                    while (lineStart > ownAssignment + 1 && !tokens[lineStart].FirstOnLine) lineStart--;
+                    if (tokens[lineStart].FirstOnLine && lineStart > ownAssignment)
+                    {
+                        pos = lineStart;
+                    }
+                    else
+                    {
+                        // Same line as the skipped assignment: "name Type ::=" or "Name ::=".
+                        pos = k > ownAssignment + 1 && tokens[k].IsTypeReference && tokens[k - 1].Kind == Asn1TokenKind.Identifier ? k - 1 : k;
+                    }
+                    return;
+                }
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Types.
+        // ---------------------------------------------------------------
+
+        private Asn1Type NewType(Asn1TypeKind kind, Asn1Token at, UniversalTypes? universal = null) =>
+            new(kind, module!, at.Line, at.Column) { UniversalType = universal };
+
+        private Asn1Type ParseType()
+        {
+            var start = Peek();
+            if (start.Is("["))
+            {
+                var tag = ParseTag();
+                Asn1TagMode? mode = null;
+                if (Accept("IMPLICIT")) mode = Asn1TagMode.Implicit;
+                else if (Accept("EXPLICIT")) mode = Asn1TagMode.Explicit;
+
+                var inner = ParseType();
+                if (inner.Tag != null)
+                {
+                    // [1] [2] T: our model keeps one tag per type, so wrap the inner type in a reference.
+                    var wrapper = NewType(Asn1TypeKind.Reference, start);
+                    wrapper.ReferenceName = inner.ToString();
+                    wrapper.Target = inner;
+                    inner = wrapper;
+                }
+                inner.Tag = tag;
+                inner.WrittenTagMode = mode;
+                return inner;
+            }
+
+            var type = ParseUntaggedType();
+            while (Peek().Is("("))
+            {
+                var constraint = ParseConstraintText();
+                type.Constraint = type.Constraint == null ? constraint : $"{type.Constraint} {constraint}";
+            }
+            return type;
+        }
+
+        private Tag ParseTag()
+        {
+            Expect("[");
+            var tagClass = Classes.ContextSpecific;
+            if (Accept("UNIVERSAL")) tagClass = Classes.Universal;
+            else if (Accept("APPLICATION")) tagClass = Classes.Application;
+            else if (Accept("PRIVATE")) tagClass = Classes.Private;
+
+            var number = Peek();
+            int value;
+            if (number.Kind == Asn1TokenKind.Number &&
+                int.TryParse(number.Text, NumberStyles.None, CultureInfo.InvariantCulture, out value))
+            {
+                Next();
+            }
+            else if (number.IsValueReference)
+            {
+                Next();
+                if (!(module!.values.TryGetValue(number.Text, out var assignment) &&
+                      assignment.Value.Kind == Asn1ValueKind.Integer &&
+                      assignment.Value.Number is BigInteger n && n >= 0 && n <= int.MaxValue))
+                {
+                    throw Error($"Tag number {number.Text} must be an INTEGER value defined before it.", number);
+                }
+                value = (int)n;
+            }
+            else
+            {
+                throw Error($"Expected a tag number, found {number}.", number);
+            }
+            Expect("]");
+            return new Tag(tagClass, value);
+        }
+
+        private Asn1Type ParseUntaggedType()
+        {
+            var t = Peek();
+            if (t.Kind != Asn1TokenKind.Identifier)
+            {
+                throw Error($"Expected a type, found {t}.", t);
+            }
+
+            switch (t.Text)
+            {
+                case "BOOLEAN": Next(); return NewType(Asn1TypeKind.Boolean, t, UniversalTypes.Boolean);
+                case "NULL": Next(); return NewType(Asn1TypeKind.Null, t, UniversalTypes.Null);
+                case "REAL": Next(); return NewType(Asn1TypeKind.Real, t, UniversalTypes.Real);
+                case "EXTERNAL": Next(); return NewType(Asn1TypeKind.Other, t, UniversalTypes.External);
+                case "RELATIVE-OID": Next(); return NewType(Asn1TypeKind.RelativeOid, t, UniversalTypes.RelativeOid);
+                case "OID-IRI": Next(); return NewType(Asn1TypeKind.Other, t, UniversalTypes.OidIri);
+                case "RELATIVE-OID-IRI": Next(); return NewType(Asn1TypeKind.Other, t, UniversalTypes.RelativeOidIri);
+
+                case "INTEGER":
+                {
+                    Next();
+                    var type = NewType(Asn1TypeKind.Integer, t, UniversalTypes.Integer);
+                    if (Peek().Is("{")) type.NamedNumbers = ParseNamedNumbers(enumerated: false, type);
+                    return type;
+                }
+                case "ENUMERATED":
+                {
+                    Next();
+                    var type = NewType(Asn1TypeKind.Enumerated, t, UniversalTypes.Enumerated);
+                    type.NamedNumbers = ParseNamedNumbers(enumerated: true, type);
+                    return type;
+                }
+                case "BIT":
+                {
+                    Next();
+                    Expect("STRING");
+                    var type = NewType(Asn1TypeKind.BitString, t, UniversalTypes.BitString);
+                    if (Peek().Is("{")) type.NamedNumbers = ParseNamedNumbers(enumerated: false, type);
+                    return type;
+                }
+                case "OCTET":
+                    Next();
+                    Expect("STRING");
+                    return NewType(Asn1TypeKind.OctetString, t, UniversalTypes.OctetString);
+                case "OBJECT":
+                    Next();
+                    Expect("IDENTIFIER");
+                    return NewType(Asn1TypeKind.ObjectIdentifier, t, UniversalTypes.ObjectIdentifier);
+                case "EMBEDDED":
+                    Next();
+                    Expect("PDV");
+                    return NewType(Asn1TypeKind.Other, t, UniversalTypes.EmbeddedPdv);
+                case "CHARACTER":
+                    Next();
+                    Expect("STRING");
+                    return NewType(Asn1TypeKind.Other, t, UniversalTypes.CharacterString);
+
+                case "SEQUENCE":
+                case "SET":
+                {
+                    Next();
+                    bool sequence = t.Text == "SEQUENCE";
+                    if (Peek().Is("{"))
+                    {
+                        var type = NewType(sequence ? Asn1TypeKind.Sequence : Asn1TypeKind.Set, t,
+                            sequence ? UniversalTypes.Sequence : UniversalTypes.Set);
+                        ParseComponents(type, choice: false);
+                        return type;
+                    }
+
+                    // SEQUENCE OF, SEQUENCE SIZE (...) OF, SEQUENCE (SIZE (...)) OF.
+                    string? constraint = null;
+                    if (Accept("SIZE")) constraint = "SIZE " + ParseConstraintText();
+                    else if (Peek().Is("(")) constraint = ParseConstraintText();
+                    Expect("OF");
+                    var of = NewType(sequence ? Asn1TypeKind.SequenceOf : Asn1TypeKind.SetOf, t,
+                        sequence ? UniversalTypes.Sequence : UniversalTypes.Set);
+                    of.Constraint = constraint;
+                    if (Peek().IsValueReference)
+                    {
+                        of.ElementName = Next().Text;
+                    }
+                    of.ElementType = ParseType();
+                    return of;
+                }
+
+                case "CHOICE":
+                {
+                    Next();
+                    var type = NewType(Asn1TypeKind.Choice, t);
+                    ParseComponents(type, choice: true);
+                    return type;
+                }
+
+                case "ANY":
+                {
+                    Next();
+                    var type = NewType(Asn1TypeKind.Any, t);
+                    if (Accept("DEFINED"))
+                    {
+                        Expect("BY");
+                        type.DefinedBy = ExpectIdentifier("a component name").Text;
+                    }
+                    return type;
+                }
+
+                case "INSTANCE":
+                {
+                    Next();
+                    Expect("OF");
+                    ParseUntaggedType();
+                    while (Peek().Is("(")) ParseConstraintText();
+                    Warn("INSTANCE OF is not supported: its values are kept as plain nodes.", t);
+                    return NewType(Asn1TypeKind.OpenType, t);
+                }
+
+                case "CLASS":
+                    throw new UnsupportedAssignment("Information object classes are not supported: skipped.");
+            }
+
+            if (t.IsValueReference && Peek(1).Is("<"))
+            {
+                // Selection type: identifier < Type.
+                Next();
+                Next();
+                ParseType();
+                Warn("Selection types are not supported: their values are kept as plain nodes.", t);
+                return NewType(Asn1TypeKind.OpenType, t);
+            }
+
+            if (!t.IsTypeReference)
+            {
+                throw Error($"Expected a type, found {t}.", t);
+            }
+            Next();
+
+            // CLASS.&field, CLASS.&field.&field...
+            if (Peek().Is(".") && Peek(1).Is("&"))
+            {
+                while (Peek().Is(".") && Peek(1).Is("&"))
+                {
+                    pos += 2;
+                    ExpectIdentifier("a field name");
+                }
+                Warn($"Information object class field {t.Text}.& is not supported: its values are kept as plain nodes.", t);
+                return NewType(Asn1TypeKind.OpenType, t);
+            }
+
+            var reference = NewType(Asn1TypeKind.Reference, t);
+            reference.ReferenceName = t.Text;
+            if (Peek().Is(".") && Peek(1).IsTypeReference)
+            {
+                // Module.Type
+                Next();
+                reference.ReferenceModule = t.Text;
+                reference.ReferenceName = Next().Text;
+            }
+            if (Peek().Is("{"))
+            {
+                SkipBalanced("{", "}");
+                Warn($"Parameterized type {reference.ReferenceName}{{...}} is not supported: its values are kept as plain nodes.", t);
+                return NewType(Asn1TypeKind.OpenType, t);
+            }
+            return reference;
+        }
+
+        private void ParseComponents(Asn1Type type, bool choice)
+        {
+            Expect("{");
+            if (Accept("}"))
+            {
+                return;
+            }
+
+            int markers = 0;
+            while (true)
+            {
+                var t = Peek();
+                if (t.Is("..."))
+                {
+                    Next();
+                    markers++;
+                    type.IsExtensible = true;
+                    if (Accept("!")) SkipExceptionSpec();
+                }
+                else if (t.Is("[["))
+                {
+                    Next();
+                    if (Peek().Kind == Asn1TokenKind.Number && Peek(1).Is(":")) pos += 2; // version
+                    while (true)
+                    {
+                        type.ParsedComponents.Add(ParseComponent(choice, isExtension: true));
+                        if (!Accept(",")) break;
+                    }
+                    Expect("]]");
+                }
+                else
+                {
+                    type.ParsedComponents.Add(ParseComponent(choice, isExtension: markers == 1));
+                }
+
+                if (Accept(",")) continue;
+                Expect("}");
+                return;
+            }
+        }
+
+        private Asn1Component ParseComponent(bool choice, bool isExtension)
+        {
+            var t = Peek();
+            if (!choice && t.Is("COMPONENTS"))
+            {
+                Next();
+                Expect("OF");
+                var of = ParseType();
+                return new Asn1Component("", of, false, null, isExtension, t.Line, t.Column) { ComponentsOf = of };
+            }
+
+            // 1988 syntax allowed components without a name: SEQUENCE { INTEGER, BOOLEAN }.
+            string name = "";
+            if (t.IsValueReference && !Peek(1).Is("<"))
+            {
+                name = Next().Text;
+            }
+            var type = ParseType();
+
+            bool optional = false;
+            Asn1Value? defaultValue = null;
+            if (!choice)
+            {
+                if (Accept("OPTIONAL")) optional = true;
+                else if (Accept("DEFAULT")) defaultValue = ParseValue();
+            }
+            return new Asn1Component(name, type, optional, defaultValue, isExtension, t.Line, t.Column);
+        }
+
+        private List<Asn1NamedNumber> ParseNamedNumbers(bool enumerated, Asn1Type type)
+        {
+            var list = new List<Asn1NamedNumber>();
+            Expect("{");
+            int markers = 0;
+            while (true)
+            {
+                var t = Peek();
+                if (enumerated && t.Is("..."))
+                {
+                    Next();
+                    markers++;
+                    type.IsExtensible = true;
+                    if (Accept("!")) SkipExceptionSpec();
+                }
+                else
+                {
+                    var name = ExpectIdentifier("a name");
+                    Asn1Value? value = null;
+                    if (Accept("("))
+                    {
+                        value = ParseSignedNumberOrReference();
+                        Expect(")");
+                    }
+                    else if (!enumerated)
+                    {
+                        throw Error($"Expected \"(\" and a number after {name}.", Peek());
+                    }
+                    list.Add(new Asn1NamedNumber(name.Text, value, isExtension: markers == 1));
+                }
+                if (Accept(",")) continue;
+                Expect("}");
+                return list;
+            }
+        }
+
+        private Asn1Value ParseSignedNumberOrReference()
+        {
+            var t = Peek();
+            if (t.Is("-") && Peek(1).Kind == Asn1TokenKind.Number)
+            {
+                Next();
+                var n = Next();
+                return new Asn1Value(Asn1ValueKind.Integer, "-" + n.Text, t.Line, t.Column)
+                {
+                    Number = -BigInteger.Parse(n.Text, CultureInfo.InvariantCulture)
+                };
+            }
+            if (t.Kind == Asn1TokenKind.Number)
+            {
+                Next();
+                return new Asn1Value(Asn1ValueKind.Integer, t.Text, t.Line, t.Column)
+                {
+                    Number = BigInteger.Parse(t.Text, CultureInfo.InvariantCulture)
+                };
+            }
+            if (t.IsValueReference)
+            {
+                Next();
+                return new Asn1Value(Asn1ValueKind.Identifier, t.Text, t.Line, t.Column);
+            }
+            throw Error($"Expected a number, found {t}.", t);
+        }
+
+        /// <summary>
+        /// "(" ... ")" with nested parentheses, returned as text (tokens separated by spaces).
+        /// </summary>
+        private string ParseConstraintText()
+        {
+            var open = Expect("(");
+            var sb = new StringBuilder("(");
+            int depth = 1;
+            var previous = open;
+            while (depth > 0)
+            {
+                var t = Next();
+                if (t.Kind == Asn1TokenKind.EndOfText)
+                {
+                    throw Error("Constraint not closed.", open);
+                }
+                if (t.Is("(")) depth++;
+                else if (t.Is(")")) depth--;
+
+                // Spaces between tokens, except: after "(", before ")" and ",", around "..",
+                // after a unary minus.
+                bool unaryMinus = previous.Is("-") && sb.Length >= 2 &&
+                    (sb[sb.Length - 2] == '(' || sb[sb.Length - 2] == '.' || sb[sb.Length - 2] == ' ');
+                bool space = !previous.Is("(") && !t.Is(")") && !t.Is(",") &&
+                             !t.Is("..") && !previous.Is("..") && !unaryMinus;
+                if (space) sb.Append(' ');
+                sb.Append(t.Kind switch
+                {
+                    Asn1TokenKind.CString => $"\"{t.Text}\"",
+                    Asn1TokenKind.BString => $"'{t.Text}'B",
+                    Asn1TokenKind.HString => $"'{t.Text}'H",
+                    _ => t.Text,
+                });
+                previous = t;
+            }
+            return sb.ToString();
+        }
+
+        private void SkipBalanced(string open, string close)
+        {
+            var start = Expect(open);
+            int depth = 1;
+            while (depth > 0)
+            {
+                var t = Next();
+                if (t.Kind == Asn1TokenKind.EndOfText) throw Error($"\"{open}\" not closed.", start);
+                if (t.Is(open)) depth++;
+                else if (t.Is(close)) depth--;
+            }
+        }
+
+        /// <summary>
+        /// Exception specification after "!": skipped up to the next "," or "}" at the same level.
+        /// </summary>
+        private void SkipExceptionSpec()
+        {
+            int depth = 0;
+            while (true)
+            {
+                var t = Peek();
+                if (t.Kind == Asn1TokenKind.EndOfText) return;
+                if (depth == 0 && (t.Is(",") || t.Is("}"))) return;
+                if (t.Is("{") || t.Is("(")) depth++;
+                else if (t.Is("}") || t.Is(")")) depth--;
+                Next();
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Values.
+        // ---------------------------------------------------------------
+
+        private Asn1Value ParseValue()
+        {
+            var t = Peek();
+            switch (t.Kind)
+            {
+                case Asn1TokenKind.Number:
+                case Asn1TokenKind.Symbol when t.Is("-") && Peek(1).Kind == Asn1TokenKind.Number:
+                    return ParseSignedNumberOrReference();
+                case Asn1TokenKind.CString:
+                    Next();
+                    return new Asn1Value(Asn1ValueKind.String, t.Text, t.Line, t.Column);
+                case Asn1TokenKind.BString:
+                    Next();
+                    return new Asn1Value(Asn1ValueKind.BinaryString, t.Text, t.Line, t.Column);
+                case Asn1TokenKind.HString:
+                    Next();
+                    return new Asn1Value(Asn1ValueKind.HexString, t.Text, t.Line, t.Column);
+                case Asn1TokenKind.Symbol when t.Is("{"):
+                    return ParseBraces();
+                case Asn1TokenKind.Identifier:
+                    Next();
+                    switch (t.Text)
+                    {
+                        case "TRUE":
+                        case "FALSE":
+                            return new Asn1Value(Asn1ValueKind.Boolean, t.Text, t.Line, t.Column);
+                        case "NULL":
+                            return new Asn1Value(Asn1ValueKind.Null, t.Text, t.Line, t.Column);
+                        case "MIN":
+                        case "MAX":
+                        case "PLUS-INFINITY":
+                        case "MINUS-INFINITY":
+                            return new Asn1Value(Asn1ValueKind.Special, t.Text, t.Line, t.Column);
+                    }
+                    if (Peek().Is(":"))
+                    {
+                        Next();
+                        var chosen = ParseValue();
+                        return new Asn1Value(Asn1ValueKind.Choice, t.Text, t.Line, t.Column) { Elements = [chosen] };
+                    }
+                    if (t.IsTypeReference && Peek().Is(".") && Peek(1).IsValueReference)
+                    {
+                        Next();
+                        var name = Next();
+                        return new Asn1Value(Asn1ValueKind.Identifier, $"{t.Text}.{name.Text}", t.Line, t.Column);
+                    }
+                    return new Asn1Value(Asn1ValueKind.Identifier, t.Text, t.Line, t.Column);
+            }
+            throw Error($"Expected a value, found {t}.", t);
+        }
+
+        /// <summary>
+        /// { ... }: OBJECT IDENTIFIER components (numbers, name(number), references), named values,
+        /// bit names, nested braces. Unknown symbols (object sets) are kept as Special values.
+        /// </summary>
+        private Asn1Value ParseBraces()
+        {
+            var open = Expect("{");
+            var elements = new List<Asn1Value>();
+            while (!Accept("}"))
+            {
+                var t = Peek();
+                if (t.Kind == Asn1TokenKind.EndOfText)
+                {
+                    throw Error("\"{\" not closed.", open);
+                }
+                if (Accept(",")) continue;
+
+                if (t.Kind == Asn1TokenKind.Identifier && Peek(1).Is("(") &&
+                    (Peek(2).Kind == Asn1TokenKind.Number || Peek(2).IsValueReference) && Peek(3).Is(")"))
+                {
+                    // name(number) in an OBJECT IDENTIFIER.
+                    Next();
+                    Next();
+                    var n = Next();
+                    Next();
+                    var value = new Asn1Value(Asn1ValueKind.Identifier, t.Text, t.Line, t.Column);
+                    if (n.Kind == Asn1TokenKind.Number)
+                    {
+                        value.WrittenNumber = BigInteger.Parse(n.Text, CultureInfo.InvariantCulture);
+                        value.Number = value.WrittenNumber;
+                    }
+                    else
+                    {
+                        value.Elements = [new Asn1Value(Asn1ValueKind.Identifier, n.Text, n.Line, n.Column)];
+                    }
+                    elements.Add(value);
+                    continue;
+                }
+
+                if (t.Kind == Asn1TokenKind.Symbol && !t.Is("{") && !(t.Is("-") && Peek(1).Kind == Asn1TokenKind.Number))
+                {
+                    Next();
+                    elements.Add(new Asn1Value(Asn1ValueKind.Special, t.Text, t.Line, t.Column));
+                    continue;
+                }
+                elements.Add(ParseValue());
+            }
+            return new Asn1Value(Asn1ValueKind.Braces, "", open.Line, open.Column) { Elements = elements };
+        }
+    }
+}

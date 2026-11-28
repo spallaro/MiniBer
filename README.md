@@ -15,6 +15,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
 * **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
+* **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a navigable schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.
@@ -201,6 +202,41 @@ Notes:
 * Built constructed nodes keep a copy of their DER contents in `Contents`, computed when they are created.
 
 
+### ASN.1 modules
+
+`MiniBer.Schema.Asn1Schema` reads ASN.1 module text (X.680) and resolves it: references and imports between the given modules, `COMPONENTS OF`, tags (`EXPLICIT`, `IMPLICIT` and `AUTOMATIC TAGS`), `OBJECT IDENTIFIER` and `INTEGER` values.
+
+```csharp
+using MiniBer.Schema;
+
+Asn1Schema schema = Asn1Schema.Parse(
+    File.ReadAllText("PKIX1Explicit88.asn"),
+    File.ReadAllText("PKIX1Implicit88.asn"));
+
+Asn1Type tbs = schema.GetType("TBSCertificate");
+foreach (Asn1Component c in tbs.Components)
+{
+    Console.WriteLine(c); // version [0] EXPLICIT Version DEFAULT v1, serialNumber CertificateSerialNumber, ...
+}
+
+string oid = schema.GetValue("id-ce-subjectKeyIdentifier").Value.ObjectIdentifier; // "2.5.29.14"
+```
+
+Supported:
+
+* Types: BOOLEAN, INTEGER (named numbers), ENUMERATED, REAL, NULL, BIT STRING (named bits), OCTET STRING, OBJECT IDENTIFIER, RELATIVE-OID, character strings, time types, SEQUENCE, SET, SEQUENCE OF, SET OF, CHOICE, ANY and ANY DEFINED BY (1988), EXTERNAL, EMBEDDED PDV.
+* OPTIONAL, DEFAULT, extension markers `...` and `[[ ]]` groups, `COMPONENTS OF`, `EXTENSIBILITY IMPLIED`.
+* Tags: `[n]`, `[APPLICATION n]`, `[UNIVERSAL n]`, `[PRIVATE n]` with `EXPLICIT`/`IMPLICIT`, module default `EXPLICIT`/`IMPLICIT`/`AUTOMATIC TAGS` (tags on untagged CHOICE and ANY stay explicit, X.680 31.2.7).
+* `IMPORTS` between the given modules, `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
+* Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
+* Constraints are kept as text (`Asn1Type.Constraint`), not checked.
+
+Not supported, reported in `Asn1Schema.Diagnostics` without failing: information object classes and object sets (X.681), constraints with table references (X.682), parameterization (X.683), MACRO. Types depending on them (`CLASS.&field`, `Type{...}`, `INSTANCE OF`) become `Asn1TypeKind.OpenType`. Information objects (values of a class, e.g. `rsa ALGORITHM ::= {...}`, also of `TYPE-IDENTIFIER`) are skipped. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
+
+Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, with module, line and column.
+
+The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP).
+
 ## API Reference
 
 ### Object MiniBer.Decoder
@@ -221,6 +257,18 @@ Notes:
 | `NoData`     | The data has tags and lengths only, without contents (e.g. EMV data object lists). |
 | `RequireDer` | Data must be valid DER. |
 | `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
+
+### Object MiniBer.Schema.Asn1Schema
+| Member | Type | Description |
+|--------|------|-------------|
+| `Parse(params string[] texts)` | `Asn1Schema` | Parses and resolves modules (one or more per text). |
+| `Modules` | `IReadOnlyList<Asn1Module>` | The modules, with `Types`, `Values`, `Imports`, `TagDefault`, `ObjectIdentifier`. |
+| `Diagnostics` | `IReadOnlyList<Asn1Diagnostic>` | Unsupported constructs, imports from missing modules. |
+| `GetType(string name)`, `TryGetType(...)` | `Asn1Type` | A type by `Name` or `Module.Name`. |
+| `GetValue(string name)`, `TryGetValue(...)` | `Asn1ValueAssignment` | A value by `name` or `Module.name`. |
+| `GetModule(string name)` | `Asn1Module?` | A module by name. |
+
+`Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
 
 ### Object MiniBer.Encoder
 | Method | Return type | Description |
