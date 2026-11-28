@@ -1,6 +1,7 @@
--- Extracted from RFC 4511 (https://www.rfc-editor.org/rfc/rfc4511.txt), page headers and footers removed.
--- Code Components of IETF documents are available under the Simplified (Revised) BSD License,
--- see the IETF Trust Legal Provisions (https://trustee.ietf.org/license-info).
+-- Extracted unmodified from RFC 4511 (https://www.rfc-editor.org/rfc/rfc4511.txt),
+-- only the page headers and footers removed.
+--
+-- The notice of RFC 3978 section 5.6(a) is in the module itself, below.
 
 Lightweight-Directory-Access-Protocol-V3 {1 3 6 1 1 18}
 -- Copyright (C) The Internet Society (2006).  This version of

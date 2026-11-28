@@ -1,6 +1,8 @@
--- Extracted from RFC 4120 (https://www.rfc-editor.org/rfc/rfc4120.txt), page headers and footers removed.
--- Code Components of IETF documents are available under the Simplified (Revised) BSD License,
--- see the IETF Trust Legal Provisions (https://trustee.ietf.org/license-info).
+-- Extracted unmodified from RFC 4120 (https://www.rfc-editor.org/rfc/rfc4120.txt),
+-- only the page headers and footers removed.
+--
+-- Copyright (C) The Internet Society (2005).  This version of this ASN.1 module is part of
+-- RFC 4120; see the RFC itself for full legal notices.
 
 KerberosV5Spec2 {
         iso(1) identified-organization(3) dod(6) internet(1)

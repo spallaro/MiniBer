@@ -237,7 +237,7 @@ Not supported, reported in `Asn1Schema.Diagnostics` without failing: information
 
 Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, with module, line and column.
 
-The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP).
+The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP). These modules are test data only, not part of the package, and keep the notices of their RFCs: see [MiniBer.UnitTests/Asn1Modules/README.md](MiniBer.UnitTests/Asn1Modules/README.md).
 
 ### Decoding and encoding with a schema
 

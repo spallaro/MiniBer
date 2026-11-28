@@ -5,6 +5,7 @@ Version 1.6.0
 - EVO: ASN.1 errors and unsupported constructs are reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
 - EVO: Asn1Fields (SEQUENCE/SET values with unknown extensions) and Asn1Null, for Asn1Schema.Encode and the generated classes.
 - EVO: tests on the classes generated from the RFC modules (X.509, CMS, LDAP, Kerberos, SNMP).
+- FIX: notices of the RFC test modules follow the copyright policy of each RFC (RFC 2026, BCP 78, IETF Trust Legal Provisions), see MiniBer.UnitTests/Asn1Modules/README.md.
 
 Version 1.5.0
 - EVO: Asn1Schema.Decode(data or node, type): decodes data as a value of a schema type into an Asn1Element tree (named fields, typed values, CHOICE alternatives, DEFAULT values, ANY DEFINED BY with a table of types, unknown extensions kept); errors name the path of the value.
