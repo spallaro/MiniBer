@@ -50,9 +50,12 @@ namespace MiniBer
         public int Length { get; set; }
 
         /// <summary>
-        /// Determines if Lenght is indefinitive.
+        /// Determines if Length was encoded in the indefinite form (first length octet 0x80).
         /// </summary>
-        public bool IndefinitiveLength { get => Length == 0b10000000; }
+        /// <remarks>
+        /// See X.690 8.1.3.6. When true, Length is the length of the contents, without the end-of-contents octets.
+        /// </remarks>
+        public bool IndefinitiveLength { get; internal set; }
 
         /// <summary>
         /// The original length octects.
@@ -95,8 +98,8 @@ namespace MiniBer
             try
             {
                 Nodes = new Nodes(
-                    data: Contents, 
-                    offset: Offset, 
+                    data: Contents,
+                    offset: Offset + (IdentifierOctets?.Count ?? 0) + (LengthOctects?.Count ?? 0),
                     decodeOptions: decodeOptions);
                 return true;
             }

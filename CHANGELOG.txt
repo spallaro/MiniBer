@@ -1,5 +1,19 @@
 Changelog for MiniBer
 
+Version 1.0.4
+- FIX: multi-octet tag numbers were summed instead of composed in base 128 (9F 81 01 is tag 129, was 2).
+- FIX: a definite length of 128 (81 80) was taken for an indefinite length.
+- FIX: indefinite-length encodings never decoded: contents are now read as nested TLVs up to the end-of-contents octets (00 00), instead of scanning for the first 00 00 bytes.
+- FIX: indefinite length on a primitive encoding now throws Asn1ParseException.
+- FIX: lengths over int.MaxValue and the reserved length octet 0xFF now throw Asn1ParseException, instead of silently skipping the contents.
+- FIX: SearchPath() returns null for an empty path or an out-of-range index at any level, and can walk into nodes parsed with TryParseSubNodes().
+- FIX: node offsets now include identifier and length octets.
+- FIX: Decoder.Decode() accepts a null array without nullable warnings.
+- FIX: wrong lengths in MiniBer.Examples Example02.
+- BREAKING (behavior): TagNumber of multi-octet tags changes for tags with three or more identifier octets (e.g. DF 81 04 is now 132, was 5). Searches by IdentifierOctets are not affected.
+- EVO: Length of an indefinite-length node is the length of its contents, without the end-of-contents octets.
+- EVO: regression tests, including BER/CER vectors from DATA.md.
+
 Version 1.0.3
 - FIX: removed unused DecodeOptions.SmartDecode.
 - FIX: CHANGELOG file format to txt.

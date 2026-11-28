@@ -13,7 +13,7 @@ namespace MiniBer
         /// <param name="data">The data to be decoded.</param>
         /// <returns>The decoded nodes.</returns>
         public static Nodes Decode(
-            byte[] data) => Decode(
+            byte[]? data) => Decode(
                 data: data,
                 decodeOptions: DecodeOptions.None);
 
@@ -21,10 +21,10 @@ namespace MiniBer
         /// Decodes provided data.
         /// </summary>
         /// <param name="data">The data to be decoded.</param>
-        /// <param name="decodeOptions">Optiomns for the decode process.</param>
+        /// <param name="decodeOptions">Options for the decode process.</param>
         /// <returns>The decoded nodes.</returns>
         public static Nodes Decode(
-            byte[] data,
+            byte[]? data,
             DecodeOptions decodeOptions) =>
             new(
                 data: data,

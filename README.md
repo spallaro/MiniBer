@@ -117,7 +117,7 @@ Found node:
 | `Search(int tagNumber)`                 | `Nodes` | Search all nodes based on `TagNumber` property. |
 | `Search(byte[] identifierOctects)`      | `Nodes` | Search all nodes, based on `IdentifierOctects` property. |
 | `this[params byte[] identifierOctects]` | `Nodes` | Same as `Search(byte[] identifierOctects)`. |
-| `SearchPath(params int[] path)`         | `Node?` | Searches a node on a path of indexes. |
+| `SearchPath(params int[] path)`         | `Node?` | Searches a node on a path of indexes. Returns `null` if the path is empty or an index doesn't exist. |
 
 ### Object MiniBer.Node
 | Property | Type | Description |
@@ -128,7 +128,7 @@ Found node:
 | `ContentType`        | `ContentTypes` | Content type of the node. |
 | `Nodes`              | `Nodes?`       | Inner nodes of the node. |
 | `Length`             | `int`          | The calculated length of the contents. |
-| `IndefinitiveLength` | `bool`         | Determines if `Lenght` is indefinitive. |
+| `IndefinitiveLength` | `bool`         | `true` if the length was encoded in the indefinite form (`0x80`). `Length` is then the length of the contents, without the end-of-contents octets. |
 | `LengthOctects`      | `List<byte>?`  | The original length octects. |
 | `Contents`           | `byte[]?`      | Data contents. |
 
