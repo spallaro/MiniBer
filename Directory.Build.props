@@ -1,0 +1,21 @@
+<!--
+  © 2026 Sebastiano Pallaro
+  Released under the terms of MIT license.
+  Please see LICENSE.md for more details.
+  -->
+<Project>
+  <!-- Source Link and deterministic builds, for every project of the repository.
+       Source Link (included in the .NET 8 SDK and later) writes into the PDBs the GitHub address of every
+       source file at the built commit, so a debugger can step into the sources. -->
+  <PropertyGroup>
+    <Deterministic>true</Deterministic>
+    <!-- The repository address and the commit in the package metadata. -->
+    <PublishRepositoryUrl>true</PublishRepositoryUrl>
+  </PropertyGroup>
+
+  <!-- Release builds (the published package): paths in the PDBs are normalized (/_/), so two builds of
+       the same commit give the same bytes on any machine or folder. Debug builds keep the local paths. -->
+  <PropertyGroup Condition="'$(Configuration)' == 'Release'">
+    <ContinuousIntegrationBuild>true</ContinuousIntegrationBuild>
+  </PropertyGroup>
+</Project>

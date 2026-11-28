@@ -1,5 +1,11 @@
 Changelog for MiniBer
 
+Unreleased
+
+Changed
+- Source Link: the PDBs map the sources to GitHub at the built commit, so a debugger can step into them; the package metadata names the repository and the commit.
+- Deterministic release builds: the same commit gives the same assemblies in any folder and checkout (fixed copyright year, normalized paths, line endings pinned by .gitattributes).
+
 Version 2.0.2
 
 Changed

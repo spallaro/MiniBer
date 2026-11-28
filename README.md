@@ -466,6 +466,8 @@ The package is created by the build (`GeneratePackageOnBuild`): use `dotnet buil
 
 Published packages are strong-name signed (public key token `cf4485e69f785a73`): the release build passes `SignAssembly=true` and the key, which is not in the repository. `InternalsVisibleTo` for the tests applies only to unsigned builds, so the tests always run against an unsigned build.
 
+Release builds are deterministic and carry Source Link (`Directory.Build.props`): the PDBs, embedded in the assemblies, map every source file to its address on GitHub at the built commit, so a debugger can step into the sources, and two builds of the same commit give the same bytes in any folder. The line endings are part of that output, because the sources are embedded too: `.gitattributes` gives every checkout CRLF, whatever `core.autocrlf` says. Build the package from a clean working copy at a pushed commit, otherwise the Source Link addresses point to sources that are not on GitHub.
+
 ## Static analysis
 
 The repository is analyzed with a local SonarQube (project key `MiniBer`), including test coverage. From PowerShell, with an analysis token in `$token`:

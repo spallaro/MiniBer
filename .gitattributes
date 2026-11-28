@@ -1,0 +1,6 @@
+# Same line endings in every checkout, whatever core.autocrlf says: the sources are embedded in the
+# PDBs, so the line endings are part of the build output (deterministic builds).
+* text=auto eol=crlf
+*.png binary
+*.cer binary
+*.snk binary

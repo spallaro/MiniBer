@@ -13,6 +13,8 @@
     <IsRoslynComponent>true</IsRoslynComponent>
     <EnforceExtendedAnalyzerRules>true</EnforceExtendedAnalyzerRules>
     <IsPackable>false</IsPackable>
+    <!-- PDB inside the analyzer assembly, with the Source Link map. -->
+    <DebugType>embedded</DebugType>
     <!-- The ASN.1 parser sources of MiniBer are compiled in: analyzers can't load other assemblies. -->
     <DefineConstants>$(DefineConstants);MINIBER_GENERATOR</DefineConstants>
   </PropertyGroup>
