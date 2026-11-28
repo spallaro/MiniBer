@@ -130,7 +130,7 @@ namespace MiniBer
             }
 
             // 8.6.4: constructed form, segments of primitive BIT STRINGs; only the last one may have unused bits.
-            var segments = PrimitiveSegments();
+            var segments = PrimitiveSegments(UniversalTypes.BitString, null);
             var bytes = new List<byte>();
             int unusedBits = 0;
             for (int i = 0; i < segments.Count; i++)
@@ -165,7 +165,7 @@ namespace MiniBer
         /// <summary>
         /// Reads an OCTET STRING (8.7), primitive or constructed (BER segments, concatenated).
         /// </summary>
-        public byte[] ReadOctetString() => StringContents("OCTET STRING");
+        public byte[] ReadOctetString() => SegmentedContents(EffectiveUniversalType);
 
         /// <summary>
         /// Reads an OBJECT IDENTIFIER (8.19), in dotted notation (e.g. "1.2.840.113549").
@@ -285,7 +285,7 @@ namespace MiniBer
         /// </remarks>
         public string ReadString(UniversalTypes stringType)
         {
-            var c = StringContents(stringType.ToString());
+            var c = SegmentedContents(stringType);
             try
             {
                 switch (stringType)
@@ -467,14 +467,15 @@ namespace MiniBer
         /// <summary>
         /// Contents of a string type: primitive, or constructed with primitive segments (8.7.3, 8.23.6).
         /// </summary>
-        private byte[] StringContents(string typeName)
+        /// <param name="stringType">The string type being read, if known: see PrimitiveSegments.</param>
+        private byte[] SegmentedContents(UniversalTypes? stringType)
         {
             if (!IsConstructed)
             {
                 return Contents ?? [];
             }
             var bytes = new List<byte>();
-            foreach (var segment in PrimitiveSegments())
+            foreach (var segment in PrimitiveSegments(UniversalTypes.OctetString, stringType))
             {
                 bytes.AddRange(segment.Contents ?? []);
             }
@@ -484,11 +485,24 @@ namespace MiniBer
         /// <summary>
         /// Primitive segments of a constructed string, in order (segments can be nested in BER).
         /// </summary>
-        private List<Node> PrimitiveSegments()
+        /// <remarks>
+        /// X.690 8.6.4, 8.7.3: the segments of a BIT STRING are BIT STRINGs, those of an OCTET STRING are
+        /// OCTET STRINGs; character strings are encoded as OCTET STRINGs (8.23.6). Segments carrying the
+        /// tag of the character string type itself are accepted too: some encoders write them, and so did
+        /// this library up to version 2.0.3. Anything else is not a segment.
+        /// </remarks>
+        private List<Node> PrimitiveSegments(UniversalTypes segmentType, UniversalTypes? stringType)
         {
+            var own = stringType is UniversalTypes s && s != UniversalTypes.BitString && Encoder.IsStringType(s)
+                ? Tag.Universal(s)
+                : Tag.Universal(segmentType);
             var ret = new List<Node>();
             foreach (var node in Nodes?.Descendants() ?? [])
             {
+                if (node.Tag != Tag.Universal(segmentType) && node.Tag != own)
+                {
+                    throw node.Error($"{node.Tag} can't be a segment of a constructed {(stringType ?? segmentType).ToString()}");
+                }
                 if (!node.IsConstructed)
                 {
                     ret.Add(node);

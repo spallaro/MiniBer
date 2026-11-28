@@ -414,7 +414,7 @@ namespace MiniBer
             }
         }
 
-        private static bool IsPrintable(char ch) =>
+        internal static bool IsPrintable(char ch) =>
             (ch >= 'A' && ch <= 'Z') ||
             (ch >= 'a' && ch <= 'z') ||
             (ch >= '0' && ch <= '9') ||

@@ -198,6 +198,14 @@ namespace MiniBer.Schema
                     foreach (var value in module.values.Values) Walk(value.Type, Finish);
                 }
 
+                // A CHOICE can't be one of its own alternatives without a tag in between: no data could
+                // tell the levels apart, and decoding would never end.
+                foreach (var module in schema.modules)
+                {
+                    foreach (var type in module.types.Values) Walk(type, CheckChoiceNesting);
+                    foreach (var value in module.values.Values) Walk(value.Type, CheckChoiceNesting);
+                }
+
                 // 4. Values.
                 foreach (var module in schema.modules)
                 {
@@ -454,6 +462,49 @@ namespace MiniBer.Schema
                 {
                     ResolveNamedNumbers(type);
                 }
+            }
+
+            private const int MaxChoiceNesting = 100;
+
+            private readonly HashSet<Asn1Type> checkedChoices = [];
+
+            private void CheckChoiceNesting(Asn1Type type)
+            {
+                if (type.Kind == Asn1TypeKind.Choice)
+                {
+                    CheckChoiceNesting(type, [], type);
+                }
+            }
+
+            /// <summary>
+            /// Follows the alternatives that are untagged CHOICEs (directly or through references).
+            /// </summary>
+            private void CheckChoiceNesting(Asn1Type choice, HashSet<Asn1Type> path, Asn1Type root)
+            {
+                if (checkedChoices.Contains(choice)) return;
+                if (!path.Add(choice))
+                {
+                    throw Error("A CHOICE can't be an alternative of itself without a tag.", root);
+                }
+                if (path.Count > MaxChoiceNesting)
+                {
+                    throw Error($"Untagged CHOICEs nested more than {MaxChoiceNesting} levels.", root);
+                }
+                foreach (var alternative in choice.Components)
+                {
+                    Asn1Type? t = alternative.Type;
+                    for (int guard = 0; t != null && t.Tag == null && guard < 1000; guard++)
+                    {
+                        if (t.Kind == Asn1TypeKind.Choice)
+                        {
+                            CheckChoiceNesting(t, path, root);
+                            break;
+                        }
+                        t = t.Kind == Asn1TypeKind.Reference ? t.Target : null;
+                    }
+                }
+                path.Remove(choice);
+                checkedChoices.Add(choice);
             }
 
             /// <summary>

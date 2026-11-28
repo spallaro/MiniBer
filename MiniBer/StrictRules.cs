@@ -159,6 +159,7 @@ namespace MiniBer
                     if (Encoder.IsStringType(type))
                     {
                         CheckString(node, rules, type);
+                        CheckCharacters(node, rules, type);
                     }
                     break;
             }
@@ -245,6 +246,63 @@ namespace MiniBer
         /// <summary>
         /// 11.2.1: unused bits of a BIT STRING are zero.
         /// </summary>
+        /// <summary>
+        /// The characters of the string types with a fixed character set (X.680 41, X.690 8.23).
+        /// Not a rule of DER or CER alone, but data asked to be strictly valid must not carry
+        /// characters its type can't hold. The other string types (T61String, GeneralString...) depend
+        /// on escape sequences and are not checked.
+        /// </summary>
+        private static void CheckCharacters(Node node, EncodingRules rules, UniversalTypes type)
+        {
+            Func<char, bool>? allowed;
+            switch (type)
+            {
+                case UniversalTypes.Utf8String:
+                case UniversalTypes.UniversalString:
+                    allowed = null; // the reader rejects invalid encodings
+                    break;
+                case UniversalTypes.BmpString:
+                    allowed = ch => !char.IsSurrogate(ch);
+                    break;
+                case UniversalTypes.NumericString:
+                    allowed = ch => (ch >= '0' && ch <= '9') || ch == ' ';
+                    break;
+                case UniversalTypes.PrintableString:
+                    allowed = Node.IsPrintable;
+                    break;
+                case UniversalTypes.IA5String:
+                    allowed = ch => ch <= 0x7F;
+                    break;
+                case UniversalTypes.VisibleString:
+                    allowed = ch => ch >= 0x20 && ch <= 0x7E;
+                    break;
+                default:
+                    return;
+            }
+
+            string text;
+            try
+            {
+                text = node.ReadString(type);
+            }
+            catch (Asn1ParseException)
+            {
+                Fail(node, rules, $"the contents are not a valid {type} (X.690 8.23)");
+                return;
+            }
+            if (allowed == null)
+            {
+                return;
+            }
+            foreach (char ch in text)
+            {
+                if (!allowed(ch))
+                {
+                    Fail(node, rules, $"character 0x{(int)ch:X2} is not allowed in {type} (X.680 41)");
+                }
+            }
+        }
+
         private static void CheckUnusedBits(Node node, EncodingRules rules, byte[] contents)
         {
             if (contents.Length == 0)

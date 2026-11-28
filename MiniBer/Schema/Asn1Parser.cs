@@ -387,7 +387,36 @@ namespace MiniBer.Schema
         private Asn1Type NewType(Asn1TypeKind kind, Asn1Token at, UniversalTypes? universal = null) =>
             new(kind, module!, at.Line, at.Column) { UniversalType = universal };
 
+        /// <summary>
+        /// Maximum nesting of types and of values: the parser is recursive, and deeper text would
+        /// exhaust the stack. Real modules nest a few levels.
+        /// </summary>
+        internal const int MaxNesting = 100;
+
+        private int nesting;
+
+        private void Enter(Asn1Token at)
+        {
+            if (++nesting > MaxNesting)
+            {
+                throw Error($"Types or values nested more than {MaxNesting} levels.", at);
+            }
+        }
+
         private Asn1Type ParseType()
+        {
+            Enter(Peek());
+            try
+            {
+                return ParseTypeCore();
+            }
+            finally
+            {
+                nesting--;
+            }
+        }
+
+        private Asn1Type ParseTypeCore()
         {
             var start = Peek();
             if (start.Is("["))
@@ -828,6 +857,19 @@ namespace MiniBer.Schema
         // ---------------------------------------------------------------
 
         private Asn1Value ParseValue()
+        {
+            Enter(Peek());
+            try
+            {
+                return ParseValueCore();
+            }
+            finally
+            {
+                nesting--;
+            }
+        }
+
+        private Asn1Value ParseValueCore()
         {
             var t = Peek();
             switch (t.Kind)

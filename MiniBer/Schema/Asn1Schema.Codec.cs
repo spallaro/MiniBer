@@ -268,6 +268,13 @@ namespace MiniBer.Schema
                     Guard(path, () => StrictRules.CheckContents(AsUniversal(n, baseType), rules, [], 0));
                 }
 
+                if (t.Kind is Asn1TypeKind.Sequence or Asn1TypeKind.Set or Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf &&
+                    !n.IsConstructed)
+                {
+                    // X.690 8.9.1, 8.10.1, 8.11.1, 8.12.1: always constructed, in every encoding rule.
+                    throw Error(path, $"{t} must use the constructed form", n);
+                }
+
                 switch (t.Kind)
                 {
                     case Asn1TypeKind.Sequence:

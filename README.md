@@ -210,7 +210,7 @@ bool flag = seq[3].ReadBoolean();           // true
 | `ReadEnumerated()` | `int` | |
 | `ReadNull()` | | Checks that the contents are empty. |
 | `ReadBitString()` | `BitString` | Primitive or constructed (BER segments are joined). |
-| `ReadOctetString()` | `byte[]` | Primitive or constructed. |
+| `ReadOctetString()` | `byte[]` | Primitive or constructed. The segments of a constructed string must be OCTET STRINGs (BIT STRINGs for a BIT STRING), or carry the tag of the string type itself: anything else throws. |
 | `ReadObjectIdentifier()`, `ReadRelativeObjectIdentifier()` | `string` | Dotted: `1.2.840.113549`, `8571.3.2`. |
 | `ReadString()` | `string` | By the node's universal tag: UTF8String, PrintableString, IA5String, BMPString, UniversalString... |
 | `ReadString(UniversalTypes type)` | `string` | For implicitly tagged strings: `node.ReadString(UniversalTypes.IA5String)`. |
@@ -254,6 +254,7 @@ Checked rules:
 * BOOLEAN `00` or `FF`; INTEGER and ENUMERATED in the minimum number of octets; NULL empty; OBJECT IDENTIFIER and RELATIVE-OID without empty, truncated or `0x80`-padded subidentifiers; primitive or constructed form of each universal type; no end-of-contents octets out of an indefinite length.
 * Strings: DER: primitive; CER: primitive up to 1000 octets, otherwise 1000-octet primitive segments. BIT STRING unused bits set to zero.
 * UTCTime `YYMMDDHHMMSSZ`; GeneralizedTime `YYYYMMDDHHMMSS[.f]Z`, without trailing zeros in the fraction.
+* Characters: valid UTF-8 for UTF8String; BMPString and UniversalString of the right length, without surrogates in a BMPString; only the allowed characters in NumericString, PrintableString, IA5String and VisibleString (e.g. no `@` in a PrintableString). This is not a rule of DER or CER alone, but strictly valid data can't hold characters its type doesn't allow. Without a strict option these are found only when the value is read (UTF-8, lengths) or not at all (character sets).
 * SET components in tag order or in encoding order. Without the schema, SET and SET OF look the same, so either order is accepted.
 
 Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. `Decoder` doesn't check the rules that need the schema: contents of implicitly tagged values, omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order. `Asn1Schema.Decode` with the same options checks them (chapter 12).
@@ -277,6 +278,7 @@ The decoder is meant for data from the outside: lengths are checked against the 
 
 * Nesting: at most `Decoder.DefaultMaxDepth` levels (64); deeper data throws `Asn1ParseException: Maximum nesting depth (64) exceeded`. `Decode(data, options, maxDepth)` changes the limit. The encoder has its own limit, `Encoder.MaxDepth` (1024), for nodes built in code.
 * Lengths: a length beyond the end of the data throws `UnexpectedEndOfStreamException`, without allocating it.
+* ASN.1 module text: types and values can be nested up to 100 levels; deeper text throws `Asn1SchemaException` instead of exhausting the stack.
 * Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
 
 Exceptions:
@@ -451,7 +453,7 @@ foreach (Asn1Diagnostic d in schema.Diagnostics)
 }
 ```
 
-Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, with module, line and column:
+Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, with module, line and column. So do types or values nested more than 100 levels, and a CHOICE that is one of its own alternatives without a tag in between (`A ::= CHOICE { x A, y INTEGER }`: no data could tell the levels apart):
 
 ```csharp
 Asn1Schema.Parse("M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a Unknown }\nEND");
@@ -502,7 +504,7 @@ What an `Asn1Element` gives:
 
 `Text` also works on time types, giving the encoded text (`20600101000000Z`).
 
-* Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag.
+* Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag. SEQUENCE, SET, SEQUENCE OF and SET OF values must be constructed, also under an implicit tag.
 * OPTIONAL and DEFAULT: an absent OPTIONAL component is not in `Fields` (`this[name]` gives `null`); an absent DEFAULT component is given with its default value and `IsDefault`.
 * Extensions: components and CHOICE alternatives of later versions are kept (`UnknownExtensions`, a `Chosen` with a null `Choice`) and encoded back.
 * Errors name the path of the value, e.g. `Order: component customer ([1] IMPLICIT UTF8String) is missing (offset 0).`
@@ -550,7 +552,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Constraints are not checked, nor are the character sets of PrintableString, IA5String and the like when decoding. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Constraints are not checked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 

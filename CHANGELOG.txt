@@ -1,5 +1,16 @@
 Changelog for MiniBer
 
+Unreleased
+
+Changed
+- Strict decoding (RequireDer, RequireCer) checks the characters of the string types: valid UTF-8, BMPString and UniversalString lengths, no surrogates in a BMPString, the character sets of NumericString, PrintableString, IA5String and VisibleString. With a schema, also under implicit tags. Data with such characters, accepted before, is now rejected in strict mode.
+- Constructed strings: the segments must be OCTET STRINGs (BIT STRINGs for a BIT STRING) or carry the tag of the string type itself. Other values among the segments, read as contents before, throw Asn1ParseException.
+
+Fixed
+- Asn1Schema.Parse: types or values nested very deeply (some hundreds of levels) exhausted the stack and ended the process. Nesting is limited to 100 levels, with an Asn1SchemaException.
+- Asn1Schema.Parse: a CHOICE that is one of its own alternatives without a tag (A ::= CHOICE { x A, y INTEGER }) was accepted, and decoding with it exhausted the stack. It is an Asn1SchemaException.
+- Asn1Schema.Decode: a SEQUENCE, SET, SEQUENCE OF or SET OF in the primitive form was read as empty and its contents ignored, also with RequireDer under an implicit tag. It throws Asn1ParseException.
+
 Version 2.0.3
 
 Changed
