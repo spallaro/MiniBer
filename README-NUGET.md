@@ -10,6 +10,8 @@ Versatile **ASN.1** parser for .NET (BER/DER/CER/TLV).
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules.
 * **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
+* **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
+* **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: works with both modern `.NET 8.0+` applications and legacy `.NET Standard 2.0` projects.
 * **AOT Ready**: works with projects published using AOT (Ahead-Of-Time), supports trimming.
 * **Lightweight**: zero external dependencies.

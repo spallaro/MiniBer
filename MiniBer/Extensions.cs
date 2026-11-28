@@ -20,7 +20,7 @@ namespace MiniBer
         internal static bool IsBitSet(this byte value, int bitNumber) =>
             (value & (1 << bitNumber - 1)) != 0;
 
-        internal static string ToHextString(this List<byte> value) => value.ToArray().ToHexString();
+        internal static string ToHexString(this List<byte> value) => value.ToArray().ToHexString();
 
         internal static string ToHexString(this byte[]? value)
         {

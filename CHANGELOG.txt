@@ -1,5 +1,17 @@
 Changelog for MiniBer
 
+Version 1.1.0
+- EVO: Tag struct (class and number) and UniversalTypes enum; Node.Tag, Node.IsConstructed.
+- EVO: Nodes.Search(Tag), Search(Classes, int), recursive overloads of every Search, First(), Descendants().
+- EVO: typed readers on Node: ReadBoolean, ReadInteger (BigInteger), ReadInt32, ReadInt64, ReadEnumerated, ReadNull, ReadBitString, ReadOctetString, ReadObjectIdentifier, ReadRelativeObjectIdentifier, ReadString, ReadUtcTime, ReadGeneralizedTime. Constructed (BER) strings are concatenated.
+- EVO: nesting limit (Decoder.DefaultMaxDepth = 64, or Decode(data, options, maxDepth)): deeper data throws Asn1ParseException instead of a StackOverflowException.
+- EVO: the input is copied once and nested nodes share it; Node.Contents is copied out on first access (was: a copy per nesting level).
+- EVO: Node.Offset is public.
+- EVO: ReadInt32/ReadInt64 check the size before converting, and OBJECT IDENTIFIER subidentifiers are limited to Node.MaxOidSubidentifierOctets (64): crafted values can't cost quadratic time.
+- EVO: Node.Contents is safe to read from several threads.
+- EVO: IndefiniteLength and LengthOctets replace IndefinitiveLength and LengthOctects, still available as [Obsolete].
+- FIX: removed the lazy parsing of Nodes, which never had any effect (nodes were always parsed at construction).
+
 Version 1.0.4
 - FIX: multi-octet tag numbers were summed instead of composed in base 128 (9F 81 01 is tag 129, was 2).
 - FIX: a definite length of 128 (81 80) was taken for an indefinite length.

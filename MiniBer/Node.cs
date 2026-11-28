@@ -6,7 +6,7 @@
 
 namespace MiniBer
 {
-    public class Node
+    public partial class Node
     {
         /// <summary>
         /// The elaborated tag number.
@@ -15,7 +15,7 @@ namespace MiniBer
         public int TagNumber { get; set; }
 
         /// <summary>
-        /// The original identifier octects.
+        /// The original identifier octets.
         /// </summary>
         /// <remarks>See X.690 8.1.2.</remarks>
         public List<byte>? IdentifierOctets { get; set; }
@@ -27,10 +27,20 @@ namespace MiniBer
         public Classes Class { get; set; }
 
         /// <summary>
+        /// Tag of the node (Class and TagNumber).
+        /// </summary>
+        public Tag Tag => new(Class, TagNumber);
+
+        /// <summary>
         /// Content type of the node.
         /// </summary>
         /// <remarks>See X.690 8.1.2.</remarks>
         public ContentTypes ContentType { get; set; }
+
+        /// <summary>
+        /// True if ContentType is Constructed.
+        /// </summary>
+        public bool IsConstructed => ContentType == ContentTypes.Constructed;
 
         /// <summary>
         /// Inner nodes of the node.
@@ -39,9 +49,9 @@ namespace MiniBer
         public Nodes? Nodes { get; set; }
 
         /// <summary>
-        /// Offset on the original data, from where the node data is available.
+        /// Offset of the node (its first identifier octet) on the original data.
         /// </summary>
-        internal int Offset { get; set; }
+        public int Offset { get; internal set; }
 
         /// <summary>
         /// The calculated length of the contents.
@@ -55,26 +65,89 @@ namespace MiniBer
         /// <remarks>
         /// See X.690 8.1.3.6. When true, Length is the length of the contents, without the end-of-contents octets.
         /// </remarks>
-        public bool IndefinitiveLength { get; internal set; }
+        public bool IndefiniteLength { get; internal set; }
 
         /// <summary>
-        /// The original length octects.
+        /// Same as IndefiniteLength.
+        /// </summary>
+        [Obsolete("Use IndefiniteLength.")]
+        public bool IndefinitiveLength => IndefiniteLength;
+
+        /// <summary>
+        /// The original length octets.
         /// </summary>
         /// <remarks>See X.690 8.1.3.</remarks>
-        public List<byte>? LengthOctects { get; set; }
-        
+        public List<byte>? LengthOctets { get; set; }
+
+        /// <summary>
+        /// Same as LengthOctets.
+        /// </summary>
+        [Obsolete("Use LengthOctets.")]
+        public List<byte>? LengthOctects
+        {
+            get => LengthOctets;
+            set => LengthOctets = value;
+        }
+
+        // Contents are copied from the decoded buffer only when requested.
+        private byte[]? contents;
+        private byte[]? source;
+        private int contentsStart;
+        private int contentsLength;
+
         /// <summary>
         /// Data contents.
         /// </summary>
         /// <remarks>See X.690 8.1.4.</remarks>
-        public byte[]? Contents { get; set; }
+        public byte[]? Contents
+        {
+            get
+            {
+                // Safe for concurrent readers: the copy is filled before being published,
+                // and every reader gets the same array.
+                var current = Volatile.Read(ref contents);
+                if (current != null)
+                {
+                    return current;
+                }
+                var src = source;
+                if (src == null)
+                {
+                    return null;
+                }
+                var copy = new byte[contentsLength];
+                Array.Copy(src, contentsStart, copy, 0, contentsLength);
+                return Interlocked.CompareExchange(ref contents, copy, null) ?? copy;
+            }
+            set
+            {
+                contents = value;
+                source = null;
+            }
+        }
+
+        /// <summary>
+        /// Sets the contents as a range of the decoded buffer, without copying it.
+        /// </summary>
+        internal void SetContents(byte[] data, int start, int length)
+        {
+            contents = null;
+            source = data;
+            contentsStart = start;
+            contentsLength = length;
+        }
+
+        /// <summary>
+        /// Number of identifier and length octets.
+        /// </summary>
+        internal int HeaderLength => (IdentifierOctets?.Count ?? 0) + (LengthOctets?.Count ?? 0);
 
         /// <summary>
         /// Returns a string that represents the current object.
         /// </summary>
         /// <returns>A string that represents the current object.</returns>
         public override string ToString() =>
-            $"0x{TagNumber:X2} ({IdentifierOctets?.ToHextString()}): Class={Class}, ContentType={ContentType}, Length={Length}";
+            $"0x{TagNumber:X2} ({IdentifierOctets?.ToHexString()}): Class={Class}, ContentType={ContentType}, Length={Length}";
 
         /// <summary>
         /// Try parse Contents to the Nodes property. Same as TryParseSubNodes(DecodeOptions.None).
@@ -97,10 +170,11 @@ namespace MiniBer
         {
             try
             {
-                Nodes = new Nodes(
+                Nodes = TlvReader.Read(
                     data: Contents,
-                    offset: Offset + (IdentifierOctets?.Count ?? 0) + (LengthOctects?.Count ?? 0),
-                    decodeOptions: decodeOptions);
+                    baseOffset: Offset + HeaderLength,
+                    decodeOptions: decodeOptions,
+                    maxDepth: Decoder.DefaultMaxDepth);
                 return true;
             }
             catch (Exception ex)

@@ -8,34 +8,71 @@ namespace MiniBer
     /// <summary>
     /// Reads TLV nodes from a byte buffer (X.690 8.1).
     /// </summary>
+    /// <remarks>
+    /// The buffer is copied once: nested nodes are read on that copy, and the contents of a
+    /// node are copied out of it only when Node.Contents is requested.
+    /// </remarks>
     internal static class TlvReader
     {
         /// <summary>
-        /// Reads all the nodes in data[start..end).
+        /// Reads all the nodes in data.
         /// </summary>
-        /// <param name="data">The source buffer.</param>
-        /// <param name="start">First byte to read.</param>
-        /// <param name="end">One past the last byte to read.</param>
-        /// <param name="baseOffset">Absolute offset of data[0] on the original data.</param>
+        /// <param name="data">The source buffer. Null or empty gives an empty collection.</param>
+        /// <param name="baseOffset">Offset of data[0] on the original data.</param>
         /// <param name="decodeOptions">Options for the decode process.</param>
-        /// <param name="nodes">The list that receives the read nodes.</param>
-        internal static void ReadAll(
-            byte[] data,
-            int start,
-            int end,
+        /// <param name="maxDepth">Maximum nesting level of constructed nodes.</param>
+        internal static Nodes Read(
+            byte[]? data,
             int baseOffset,
             DecodeOptions decodeOptions,
+            int maxDepth)
+        {
+            if (maxDepth < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(maxDepth), "Maximum depth must be at least 1.");
+            }
+
+            var nodes = new Nodes();
+            if (data == null || data.Length == 0)
+            {
+                return nodes;
+            }
+
+            // One copy of the whole buffer, so nodes don't depend on the caller's array;
+            // nested nodes then share it, and Node.Contents copies only its own range on request.
+            data = (byte[])data.Clone();
+
+            var reader = new Context(data, baseOffset, decodeOptions, maxDepth);
+            int pos = 0;
+            ReadAll(reader, ref pos, data.Length, depth: 1, nodes);
+            return nodes;
+        }
+
+        private sealed class Context(
+            byte[] data,
+            int baseOffset,
+            DecodeOptions decodeOptions,
+            int maxDepth)
+        {
+            public readonly byte[] Data = data;
+            public readonly int BaseOffset = baseOffset;
+            public readonly bool NoData = decodeOptions.HasFlag(DecodeOptions.NoData);
+            public readonly int MaxDepth = maxDepth;
+        }
+
+        /// <summary>
+        /// Reads all the nodes in data[pos..end).
+        /// </summary>
+        private static void ReadAll(
+            Context ctx,
+            ref int pos,
+            int end,
+            int depth,
             List<Node> nodes)
         {
-            int pos = start;
             while (pos < end)
             {
-                nodes.Add(ReadNode(
-                    data: data,
-                    pos: ref pos,
-                    end: end,
-                    baseOffset: baseOffset,
-                    decodeOptions: decodeOptions));
+                nodes.Add(ReadNode(ctx, ref pos, end, depth));
             }
         }
 
@@ -43,15 +80,15 @@ namespace MiniBer
         /// Reads one node starting at data[pos], advancing pos past it.
         /// </summary>
         private static Node ReadNode(
-            byte[] data,
+            Context ctx,
             ref int pos,
             int end,
-            int baseOffset,
-            DecodeOptions decodeOptions)
+            int depth)
         {
+            var data = ctx.Data;
             var node = new Node
             {
-                Offset = baseOffset + pos
+                Offset = ctx.BaseOffset + pos
             };
 
             ReadIdentifier(data, ref pos, end, node);
@@ -59,24 +96,32 @@ namespace MiniBer
 
             int contentsStart = pos;
 
-            if (decodeOptions.HasFlag(DecodeOptions.NoData))
+            if (ctx.NoData)
             {
                 // Source data contains only Tags and Lengths: nothing to skip.
                 node.Contents = [];
                 return node;
             }
 
-            if (node.IndefinitiveLength)
+            if (node.IsConstructed &&
+                depth >= ctx.MaxDepth &&
+                (node.IndefiniteLength || node.Length > 0))
+            {
+                throw new Asn1ParseException(
+                    $"Maximum nesting depth ({ctx.MaxDepth}) exceeded (offset {node.Offset}).");
+            }
+
+            if (node.IndefiniteLength)
             {
                 // 8.1.3.2 a): indefinite form only for constructed encodings.
-                if (node.ContentType == ContentTypes.Primitive)
+                if (!node.IsConstructed)
                 {
                     throw new Asn1ParseException(
                         $"Indefinite length is not allowed for a primitive encoding (offset {node.Offset}).");
                 }
 
                 // 8.1.5: contents are a sequence of TLVs, terminated by the end-of-contents octets (00 00).
-                var children = new List<Node>();
+                var children = new Nodes();
                 while (true)
                 {
                     if (pos >= end)
@@ -91,19 +136,14 @@ namespace MiniBer
                         break;
                     }
 
-                    children.Add(ReadNode(
-                        data: data,
-                        pos: ref pos,
-                        end: end,
-                        baseOffset: baseOffset,
-                        decodeOptions: decodeOptions));
+                    children.Add(ReadNode(ctx, ref pos, end, depth + 1));
                 }
 
                 node.Length = pos - contentsStart;
-                node.Contents = Slice(data, contentsStart, node.Length);
+                node.SetContents(data, contentsStart, node.Length);
                 if (children.Count > 0)
                 {
-                    node.Nodes = new Nodes(nodes: children);
+                    node.Nodes = children;
                 }
 
                 // Skip end-of-contents octets.
@@ -116,18 +156,18 @@ namespace MiniBer
                 throw new UnexpectedEndOfStreamException();
             }
 
-            node.Contents = Slice(data, pos, node.Length);
-            pos += node.Length;
+            node.SetContents(data, pos, node.Length);
+            int contentsEnd = pos + node.Length;
 
-            if (node.ContentType == ContentTypes.Constructed &&
+            if (node.IsConstructed &&
                 node.Length > 0)
             {
-                node.Nodes = new Nodes(
-                    data: node.Contents,
-                    offset: baseOffset + contentsStart,
-                    decodeOptions: decodeOptions);
+                var children = new Nodes();
+                ReadAll(ctx, ref pos, contentsEnd, depth + 1, children);
+                node.Nodes = children;
             }
 
+            pos = contentsEnd;
             return node;
         }
 
@@ -187,7 +227,7 @@ namespace MiniBer
             Node node)
         {
             byte first = ReadByte(data, ref pos, end);
-            node.LengthOctects = [first];
+            node.LengthOctets = [first];
 
             if (first < 0b10000000)
             {
@@ -199,7 +239,7 @@ namespace MiniBer
             if (first == 0b10000000)
             {
                 // 8.1.3.6: indefinite form. Length is computed once the end-of-contents octets are found.
-                node.IndefinitiveLength = true;
+                node.IndefiniteLength = true;
                 node.Length = 0;
                 return;
             }
@@ -217,7 +257,7 @@ namespace MiniBer
             for (int i = 0; i < numBytes; i++)
             {
                 byte b = ReadByte(data, ref pos, end);
-                node.LengthOctects.Add(b);
+                node.LengthOctets.Add(b);
                 length = (length << 8) | b;
 
                 // Leading zero octets are allowed in BER, so check the value, not the octet count.
@@ -241,16 +281,6 @@ namespace MiniBer
                 throw new UnexpectedEndOfStreamException();
             }
             return data[pos++];
-        }
-
-        private static byte[] Slice(
-            byte[] data,
-            int start,
-            int length)
-        {
-            var ret = new byte[length];
-            Array.Copy(data, start, ret, 0, length);
-            return ret;
         }
     }
 }

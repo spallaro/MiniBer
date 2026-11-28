@@ -42,10 +42,31 @@
             nodes.NodesLog();
         }
 
+        private static void Example03()
+        {
+            Console.WriteLine("Example 03: reading values");
+
+            byte[] data = [
+                0x30, 0x14,
+                    0x06, 0x03, 0x55, 0x04, 0x03,                         // OBJECT IDENTIFIER 2.5.4.3
+                    0x0C, 0x07, 0x4D, 0x69, 0x6E, 0x69, 0x42, 0x65, 0x72, // UTF8String "MiniBer"
+                    0x80, 0x01, 0x05,                                     // [0] IMPLICIT INTEGER 5
+                    0x01, 0x01, 0xFF                                      // BOOLEAN TRUE
+            ];
+
+            MiniBer.Nodes seq = MiniBer.Decoder.Decode(data)[0].Nodes!;
+
+            Console.WriteLine($"─ OID:     {seq[0].ReadObjectIdentifier()}");
+            Console.WriteLine($"─ String:  {seq[1].ReadString()}");
+            Console.WriteLine($"─ Integer: {seq[2].ReadInt32()} (tag {seq[2].Tag})");
+            Console.WriteLine($"─ Boolean: {seq[3].ReadBoolean()}");
+        }
+
         static void Main(string[] args)
         {
             Example01();
             Example02();
+            Example03();
         }
     }
 }

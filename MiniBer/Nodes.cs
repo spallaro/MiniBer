@@ -7,109 +7,139 @@ namespace MiniBer
 {
     public class Nodes : List<Node>
     {
-        private readonly byte[]? Data;
-
-        private readonly DecodeOptions DecodeOptions;
-
-        private bool Parsed;
-
-        private readonly int Offset;
-
-        public Nodes()
-        {
-            Parsed = false;
-            Data = null;
-            DecodeOptions = DecodeOptions.None;
-            Offset = 0;
-        }
+        public Nodes() { }
 
         internal Nodes(
-            byte[]? data,
-            int offset,
-            DecodeOptions decodeOptions)
-        {
-            Parsed = false;
-            Data = data;
-            DecodeOptions = decodeOptions;
-            Offset = offset;
+            IEnumerable<Node> nodes) : base(nodes) { }
 
-            Parse();
-        }
-
-        internal Nodes(
-            List<Node> nodes)
-        {
-            Parsed = true;
-            Data = null;
-            DecodeOptions = DecodeOptions.None;
-            Offset = 0;
-            base.AddRange(nodes);
-        }
-
-        public new int Count
-        {
-            get
-            {
-                Parse();
-                return base.Count;
-            }
-        }
-
+        /// <summary>
+        /// The node at the given index.
+        /// </summary>
+        /// <remarks>
+        /// Must be redeclared here: otherwise nodes[0] would bind to this[params byte[]] (a search
+        /// for identifier 0x00), because C# prefers members declared on the most derived type.
+        /// </remarks>
         public new Node this[int index]
         {
-            get
-            {
-                Parse();
-                return base[index];
-            }
+            get => base[index];
             set => base[index] = value;
         }
 
+        // Count and GetEnumerator only forward to List<Node>: they are kept so that code compiled
+        // against version 1.0.x, which declared them here, still finds them.
+
+        /// <summary>
+        /// Number of nodes.
+        /// </summary>
+        public new int Count => base.Count;
+
+        /// <summary>
+        /// Returns an enumerator of the nodes.
+        /// </summary>
+        public new Enumerator GetEnumerator() => base.GetEnumerator();
+
+        /// <summary>
+        /// Same as Search(byte[] identifierOctects).
+        /// </summary>
         public Nodes this[params byte[] identifierOctects]
         {
             get => Search(identifierOctects: identifierOctects);
-
         }
 
-        public new Enumerator GetEnumerator()
-        {
-            Parse();
-            return base.GetEnumerator();
-        }
+        /// <summary>
+        /// Search all nodes based on TagNumber property, on this level only.
+        /// </summary>
+        /// <param name="tagNumber">The TagNumber to search for.</param>
+        /// <returns>Found nodes. An empty collection if no nodes are found.</returns>
+        /// <remarks>The class is ignored: use Search(Tag) to match class and number.</remarks>
+        public Nodes Search(int tagNumber) =>
+            Search(tagNumber: tagNumber, recursive: false);
 
         /// <summary>
         /// Search all nodes based on TagNumber property.
         /// </summary>
         /// <param name="tagNumber">The TagNumber to search for.</param>
+        /// <param name="recursive">True to search inner nodes too.</param>
+        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
+        /// <remarks>The class is ignored: use Search(Tag, bool) to match class and number.</remarks>
+        public Nodes Search(int tagNumber, bool recursive) =>
+            new(Scope(recursive).Where(n => n.TagNumber == tagNumber));
+
+        /// <summary>
+        /// Search all nodes, based on IdentifierOctects property, on this level only.
+        /// </summary>
+        /// <param name="identifierOctects">The IdentifierOctects to search for.</param>
         /// <returns>Found nodes. An empty collection if no nodes are found.</returns>
-        public Nodes Search(int tagNumber)
-        {
-            Parse();
-
-            var nodes = from n in this
-                        where n.TagNumber == tagNumber
-                        select n;
-
-            return new Nodes(nodes: [.. nodes]);
-        }
+        public Nodes Search(byte[] identifierOctects) =>
+            Search(identifierOctects: identifierOctects, recursive: false);
 
         /// <summary>
         /// Search all nodes, based on IdentifierOctects property.
         /// </summary>
         /// <param name="identifierOctects">The IdentifierOctects to search for.</param>
-        /// <returns>Found nodes. An empty collection if no nodes are found.</returns>
-        public Nodes Search(byte[] identifierOctects)
+        /// <param name="recursive">True to search inner nodes too.</param>
+        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
+        public Nodes Search(byte[] identifierOctects, bool recursive) =>
+            new(Scope(recursive).Where(n =>
+                n.IdentifierOctets != null &&
+                n.IdentifierOctets.SequenceEqual(identifierOctects)));
+
+        /// <summary>
+        /// Search all nodes with the given tag (class and number).
+        /// </summary>
+        /// <param name="tag">The tag to search for.</param>
+        /// <param name="recursive">True to search inner nodes too.</param>
+        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
+        public Nodes Search(Tag tag, bool recursive = false) =>
+            new(Scope(recursive).Where(n => n.Tag == tag));
+
+        /// <summary>
+        /// Search all nodes with the given class and tag number.
+        /// </summary>
+        /// <param name="tagClass">The class to search for.</param>
+        /// <param name="tagNumber">The tag number to search for.</param>
+        /// <param name="recursive">True to search inner nodes too.</param>
+        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
+        public Nodes Search(Classes tagClass, int tagNumber, bool recursive = false) =>
+            Search(new Tag(tagClass, tagNumber), recursive);
+
+        /// <summary>
+        /// Returns the first node with the given tag, or null.
+        /// </summary>
+        /// <param name="tag">The tag to search for.</param>
+        /// <param name="recursive">True to search inner nodes too (depth-first, document order).</param>
+        public Node? First(Tag tag, bool recursive = false) =>
+            Scope(recursive).FirstOrDefault(n => n.Tag == tag);
+
+        /// <summary>
+        /// All the nodes of this collection and their inner nodes, depth-first in document order.
+        /// </summary>
+        public IEnumerable<Node> Descendants()
         {
-            Parse();
-
-            var nodes = from n in this
-                        where
-                            n.IdentifierOctets != null &&
-                            n.IdentifierOctets.SequenceEqual(
-                                identifierOctects)
-                        select n;
-
-            return new Nodes(nodes: [.. nodes]);
+            // Explicit stack: no recursion, whatever the depth.
+            var stack = new Stack<IEnumerator<Node>>();
+            stack.Push(GetEnumerator());
+            try
+            {
+                while (stack.Count > 0)
+                {
+                    var current = stack.Peek();
+                    if (!current.MoveNext())
+                    {
+                        stack.Pop().Dispose();
+                        continue;
+                    }
+                    yield return current.Current;
+                    if (current.Current.Nodes is { Count: > 0 } inner)
+                    {
+                        stack.Push(inner.GetEnumerator());
+                    }
+                }
+            }
+            finally
+            {
+                while (stack.Count > 0) stack.Pop().Dispose();
+            }
         }
 
         /// <summary>
@@ -140,29 +170,7 @@ namespace MiniBer
             return node;
         }
 
-        internal void Parse()
-        {
-            if (Parsed) return;
-            Parsed = true;
-
-            if (Data == null)
-            {
-                System.Diagnostics.Trace.TraceWarning("Can't Parse() as Data is NULL.");
-                return;
-            }
-            if (Data.Length == 0)
-            {
-                System.Diagnostics.Trace.TraceWarning("Can't Parse() as Data is EMPTY.");
-                return;
-            }
-
-            TlvReader.ReadAll(
-                data: Data,
-                start: 0,
-                end: Data.Length,
-                baseOffset: Offset,
-                decodeOptions: DecodeOptions,
-                nodes: this);
-        }
+        private IEnumerable<Node> Scope(bool recursive) =>
+            recursive ? Descendants() : this;
     }
 }
