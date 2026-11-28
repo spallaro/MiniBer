@@ -2,20 +2,94 @@
 
 Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
-## Overview
-
-**MiniBer** is a developer-friendly library designed to parse and navigate **ASN.1** binary structures. It provides a straightforward way to handle Tag-Length-Value (TLV) data, supporting the most common encoding rules used in cryptography, telecommunications, and digital certificates.
+**MiniBer** decodes, navigates and encodes ASN.1 data: from raw Tag-Length-Value nodes to typed values read with an ASN.1 schema, up to C# classes generated from ASN.1 modules. It targets the encoding rules used in cryptography, telecommunications and digital certificates.
 
 ## Features
 
-* **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
-* **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
+* **Decoding**: BER, DER and CER data; optionally reject data that is not valid DER or CER, with the X.690 clause in the error.
+* **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
-* **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a navigable schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
-* **Schema-driven decoding and encoding**: decode data into named, typed values (`Asn1Element`) and encode values from dictionaries, following the types of the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
-* **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode` (no reflection: trimming and AOT safe).
-* **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
+* **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
+* **Schema-driven decoding and encoding**: named, typed values that follow the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
+* **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode`.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
-* **Flexible Compatibility**: builds for `.NET 10`, `.NET 8`, `.NET 6`, `.NET Framework 4.7.2` and `.NET Framework 4.6.2`, with no dependencies.
-* **AOT Ready**: works with projects published using AOT (Ahead-Of-Time) on .NET 8 and 10, supports trimming on .NET 6 and later.
-* **Lightweight**: zero external dependencies.
+* **Compatibility**: .NET 10, 8 and 6, .NET Framework 4.7.2 and 4.6.2. No dependencies. Native AOT on .NET 8 and 10 (no reflection), trimming from .NET 6.
+
+## Decoding and reading values
+
+```csharp
+byte[] data = [
+    0x30, 0x14,
+        0x06, 0x03, 0x55, 0x04, 0x03,                         // OBJECT IDENTIFIER 2.5.4.3
+        0x0C, 0x07, 0x4D, 0x69, 0x6E, 0x69, 0x42, 0x65, 0x72, // UTF8String "MiniBer"
+        0x80, 0x01, 0x05,                                     // [0] IMPLICIT INTEGER 5
+        0x01, 0x01, 0xFF                                      // BOOLEAN TRUE
+];
+
+MiniBer.Nodes seq = MiniBer.Decoder.Decode(data)[0].Nodes!;
+
+string oid = seq[0].ReadObjectIdentifier(); // "2.5.4.3"
+string name = seq[1].ReadString();          // "MiniBer"
+int number = seq[2].ReadInt32();            // 5
+bool flag = seq[3].ReadBoolean();           // true
+
+// Strict DER: anything else throws Asn1ParseException.
+MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.RequireDer);
+```
+
+## Building and encoding
+
+```csharp
+MiniBer.Node node = MiniBer.Node.Sequence(
+    MiniBer.Node.ObjectIdentifier("1.2.840.113549.1.1.1"),
+    MiniBer.Node.Null(),
+    MiniBer.Node.Integer(5).Implicit(MiniBer.Tag.Context(0)));
+
+byte[] der = MiniBer.Encoder.Encode(node);                            // DER
+byte[] cer = MiniBer.Encoder.Encode(node, MiniBer.EncodingRules.Cer); // CER
+```
+
+## With an ASN.1 schema
+
+```csharp
+var schema = MiniBer.Schema.Asn1Schema.Parse(@"
+    Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+        Order ::= SEQUENCE {
+            id       INTEGER,
+            customer UTF8String,
+            express  BOOLEAN DEFAULT FALSE
+        }
+    END");
+
+byte[] der = schema.Encode("Order", new Dictionary<string, object?>
+{
+    ["id"] = 42,
+    ["customer"] = "Mario Rossi",
+});
+
+MiniBer.Schema.Asn1Element order = schema.Decode(der, "Order", MiniBer.DecodeOptions.RequireDer);
+string customer = order["customer"]!.Text;   // "Mario Rossi"
+bool express = order["express"]!.Boolean;    // false, from the DEFAULT
+```
+
+## Generated C# classes
+
+Add ASN.1 modules to the project as `AdditionalFiles`: the classes are generated at compile time.
+
+```xml
+<ItemGroup>
+  <AdditionalFiles Include="Schemas\*.asn" />
+</ItemGroup>
+```
+
+```csharp
+var order = new Order { Id = 42, Customer = "Mario Rossi" };
+byte[] der = order.Encode();
+Order back = Order.Decode(der, MiniBer.DecodeOptions.RequireDer);
+```
+
+The classes go in the namespace `<RootNamespace>.Asn1.<Module>` (or the MSBuild property `MiniBerNamespace`). ASN.1 errors are reported as compiler errors at the line of the `.asn` file. The generator needs the .NET 8 SDK or Visual Studio 17.8, or later.
+
+## Documentation
+
+The full documentation, with the API reference, the supported ASN.1 constructs and the limits, is on GitHub: [github.com/spallaro/MiniBer](https://github.com/spallaro/MiniBer#readme). Changes are listed in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.txt).
