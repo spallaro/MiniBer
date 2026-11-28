@@ -20,10 +20,10 @@
     <IsTrimmable>true</IsTrimmable>
   </PropertyGroup>
 
-  <!-- The AOT analyzers check that the library and the generated classes are AOT safe (.NET 8 and 10). -->
+  <!-- The AOT analyzers check that the library and the generated classes are AOT safe (.NET 8 and 10).
+       No PublishAot: with it, code coverage is not collected on these targets. -->
   <PropertyGroup Condition="$([MSBuild]::IsTargetFrameworkCompatible('$(TargetFramework)', 'net8.0'))">
     <IsAotCompatible>true</IsAotCompatible>
-    <PublishAot>true</PublishAot>
   </PropertyGroup>
 
   <ItemGroup>
