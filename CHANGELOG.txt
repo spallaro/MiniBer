@@ -1,5 +1,9 @@
 Changelog for MiniBer
 
+Version 1.3.0
+- EVO: DecodeOptions.RequireDer and DecodeOptions.RequireCer: data that breaks the DER or CER rules throws Asn1ParseException, naming the X.690 clause and the offset. Checked: identifier octets, length forms, BOOLEAN, INTEGER, ENUMERATED, NULL, forms of the universal types, primitive/segmented strings, BIT STRING unused bits, UTCTime and GeneralizedTime formats, OBJECT IDENTIFIER and RELATIVE-OID subidentifiers, stray end-of-contents, SET order.
+- FIX: duplicated row in the README API table.
+
 Version 1.2.0
 - EVO: Encoder.Encode(node or nodes, EncodingRules): BER, DER and CER encoding.
   - BER: decoded nodes keep their original identifier and length octets, so unmodified data is re-encoded byte for byte.

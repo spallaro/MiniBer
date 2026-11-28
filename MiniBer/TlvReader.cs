@@ -31,6 +31,7 @@ namespace MiniBer
             {
                 throw new ArgumentOutOfRangeException(nameof(maxDepth), "Maximum depth must be at least 1.");
             }
+            StrictRules.FromOptions(decodeOptions); // conflicting options throw, also on empty data
 
             var nodes = new Nodes();
             if (data == null || data.Length == 0)
@@ -57,6 +58,7 @@ namespace MiniBer
             public readonly byte[] Data = data;
             public readonly int BaseOffset = baseOffset;
             public readonly bool NoData = decodeOptions.HasFlag(DecodeOptions.NoData);
+            public readonly EncodingRules? Strict = StrictRules.FromOptions(decodeOptions);
             public readonly int MaxDepth = maxDepth;
         }
 
@@ -93,6 +95,11 @@ namespace MiniBer
 
             ReadIdentifier(data, ref pos, end, node);
             ReadLength(data, ref pos, end, node);
+
+            if (ctx.Strict is EncodingRules strictHeader)
+            {
+                StrictRules.CheckHeader(node, strictHeader);
+            }
 
             int contentsStart = pos;
 
@@ -149,6 +156,7 @@ namespace MiniBer
 
                 // Skip end-of-contents octets.
                 pos += 2;
+                CheckContents(ctx, node);
                 return node;
             }
 
@@ -169,7 +177,16 @@ namespace MiniBer
             }
 
             pos = contentsEnd;
+            CheckContents(ctx, node);
             return node;
+        }
+
+        private static void CheckContents(Context ctx, Node node)
+        {
+            if (ctx.Strict is EncodingRules rules)
+            {
+                StrictRules.CheckContents(node, rules, ctx.Data, ctx.BaseOffset);
+            }
         }
 
         /// <summary>

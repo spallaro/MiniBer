@@ -270,7 +270,7 @@ namespace MiniBer
         /// <summary>
         /// Canonical order of tags (X.680 8.6): universal, application, context-specific, private; then by number.
         /// </summary>
-        private static int CompareTags(Tag a, Tag b)
+        internal static int CompareTags(Tag a, Tag b)
         {
             int byClass = ((int)a.Class).CompareTo((int)b.Class);
             return byClass != 0 ? byClass : a.Number.CompareTo(b.Number);
@@ -279,7 +279,7 @@ namespace MiniBer
         /// <summary>
         /// X.690 11.6: octet strings compared as if the shorter one were padded with trailing zeros.
         /// </summary>
-        private static int CompareEncodings(byte[] a, byte[] b)
+        internal static int CompareEncodings(byte[] a, byte[] b)
         {
             int common = Math.Min(a.Length, b.Length);
             for (int i = 0; i < common; i++)
@@ -297,11 +297,15 @@ namespace MiniBer
         private static bool IsUniversalString(Node node)
         {
             var type = node.EffectiveUniversalType;
-            if (type == null)
-            {
-                return false;
-            }
-            switch (type.Value)
+            return type != null && IsStringType(type.Value);
+        }
+
+        /// <summary>
+        /// String types: primitive in DER, segmented in CER (X.690 9.2 and 10.2).
+        /// </summary>
+        internal static bool IsStringType(UniversalTypes type)
+        {
+            switch (type)
             {
                 case UniversalTypes.BitString:
                 case UniversalTypes.OctetString:

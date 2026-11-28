@@ -1,0 +1,367 @@
+﻿/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+namespace MiniBer
+{
+    /// <summary>
+    /// Checks of the DER (X.690 10 and 11) and CER (X.690 9 and 11) restrictions, used by
+    /// DecodeOptions.RequireDer and DecodeOptions.RequireCer.
+    /// </summary>
+    /// <remarks>
+    /// The BER rules that the lenient decoder doesn't enforce (short form for small tag numbers,
+    /// form of the universal types, BOOLEAN/INTEGER/NULL lengths) are checked here as well, since
+    /// DER and CER data must first of all be valid BER.
+    /// </remarks>
+    internal static class StrictRules
+    {
+        private const int CerSegmentSize = 1000;
+
+        /// <summary>
+        /// The rules required by the options, or null for lenient decoding.
+        /// </summary>
+        internal static EncodingRules? FromOptions(DecodeOptions options)
+        {
+            bool der = options.HasFlag(DecodeOptions.RequireDer);
+            bool cer = options.HasFlag(DecodeOptions.RequireCer);
+            if (der && cer)
+            {
+                throw new ArgumentException("RequireDer and RequireCer can't be used together.", nameof(options));
+            }
+            return der ? EncodingRules.Der : cer ? EncodingRules.Cer : null;
+        }
+
+        /// <summary>
+        /// Identifier and length octets.
+        /// </summary>
+        internal static void CheckHeader(Node node, EncodingRules rules)
+        {
+            var id = node.IdentifierOctets!;
+            if (id.Count > 1)
+            {
+                if (node.TagNumber < 0b00011111)
+                {
+                    Fail(node, rules, "tag numbers below 31 must use a single identifier octet (8.1.2.2)");
+                }
+                if (id[1] == 0x80)
+                {
+                    Fail(node, rules, "the tag number has a leading 0x80 octet (8.1.2.4.2 c)");
+                }
+            }
+
+            if (node.IndefiniteLength)
+            {
+                if (rules == EncodingRules.Der)
+                {
+                    Fail(node, rules, "lengths must use the definite form (10.1)");
+                }
+                return;
+            }
+
+            if (rules == EncodingRules.Cer && node.IsConstructed)
+            {
+                Fail(node, rules, "constructed encodings must use the indefinite length form (9.1)");
+            }
+
+            var lengthOctets = node.LengthOctets!;
+            if (lengthOctets.Count > 1 &&
+                (node.Length < 0x80 || lengthOctets[1] == 0))
+            {
+                Fail(node, rules, $"the length must use the minimum number of octets ({(rules == EncodingRules.Der ? "10.1" : "9.1")})");
+            }
+        }
+
+        /// <summary>
+        /// Contents of a complete node (its inner nodes already checked).
+        /// </summary>
+        /// <param name="node">The node.</param>
+        /// <param name="rules">DER or CER.</param>
+        /// <param name="data">The decoded buffer.</param>
+        /// <param name="baseOffset">Offset of data[0] on the original data.</param>
+        internal static void CheckContents(Node node, EncodingRules rules, byte[] data, int baseOffset)
+        {
+            if (node.Class != Classes.Universal)
+            {
+                // Without the schema, the type of a tagged node is unknown.
+                return;
+            }
+
+            var type = (UniversalTypes)node.TagNumber;
+            switch (type)
+            {
+                case UniversalTypes.Boolean:
+                    Primitive(node, rules, "8.2.1");
+                    if (node.Length != 1)
+                    {
+                        Fail(node, rules, "BOOLEAN must have one contents octet (8.2.1)");
+                    }
+                    byte b = node.Contents![0];
+                    if (b != 0x00 && b != 0xFF)
+                    {
+                        Fail(node, rules, $"BOOLEAN TRUE must be 0xFF, found 0x{b:X2} (11.1)");
+                    }
+                    break;
+
+                case UniversalTypes.Integer:
+                case UniversalTypes.Enumerated:
+                    Primitive(node, rules, "8.3.1");
+                    CheckInteger(node, rules);
+                    break;
+
+                case UniversalTypes.Null:
+                    Primitive(node, rules, "8.8.1");
+                    if (node.Length != 0)
+                    {
+                        Fail(node, rules, "NULL must have no contents (8.8.2)");
+                    }
+                    break;
+
+                case UniversalTypes.ObjectIdentifier:
+                    Primitive(node, rules, "8.19.1");
+                    node.ReadObjectIdentifier(); // no empty, truncated or 0x80-padded subidentifiers (8.19.2)
+                    break;
+
+                case UniversalTypes.RelativeOid:
+                    Primitive(node, rules, "8.20.1");
+                    node.ReadRelativeObjectIdentifier();
+                    break;
+
+                case UniversalTypes.Real:
+                    Primitive(node, rules, "8.5.1");
+                    break;
+
+                case UniversalTypes.EndOfContents:
+                    // The reader consumes the end-of-contents of indefinite lengths: any other is out of place.
+                    Fail(node, rules, "end-of-contents octets out of an indefinite-length encoding (8.1.5)");
+                    break;
+
+                case UniversalTypes.Sequence:
+                    Constructed(node, rules, "8.9.1");
+                    break;
+
+                case UniversalTypes.Set:
+                    Constructed(node, rules, "8.11.1");
+                    CheckSetOrder(node, rules, data, baseOffset);
+                    break;
+
+                case UniversalTypes.UtcTime:
+                    CheckString(node, rules, type);
+                    CheckUtcTime(node, rules);
+                    break;
+
+                case UniversalTypes.GeneralizedTime:
+                    CheckString(node, rules, type);
+                    CheckGeneralizedTime(node, rules);
+                    break;
+
+                default:
+                    if (Encoder.IsStringType(type))
+                    {
+                        CheckString(node, rules, type);
+                    }
+                    break;
+            }
+        }
+
+        private static void CheckInteger(Node node, EncodingRules rules)
+        {
+            var c = node.Contents!;
+            if (c.Length == 0)
+            {
+                Fail(node, rules, "INTEGER must have at least one contents octet (8.3.1)");
+            }
+            if (c.Length > 1 &&
+                ((c[0] == 0x00 && (c[1] & 0x80) == 0) ||
+                 (c[0] == 0xFF && (c[1] & 0x80) != 0)))
+            {
+                Fail(node, rules, "INTEGER must use the minimum number of octets (8.3.2)");
+            }
+        }
+
+        /// <summary>
+        /// Strings: primitive in DER; in CER primitive up to 1000 octets, otherwise 1000-octet segments.
+        /// </summary>
+        private static void CheckString(Node node, EncodingRules rules, UniversalTypes type)
+        {
+            bool bitString = type == UniversalTypes.BitString;
+
+            if (!node.IsConstructed)
+            {
+                if (rules == EncodingRules.Cer && node.Length > CerSegmentSize)
+                {
+                    Fail(node, rules, "strings longer than 1000 octets must be constructed (9.2)");
+                }
+                if (bitString)
+                {
+                    CheckUnusedBits(node, rules, node.Contents!);
+                }
+                return;
+            }
+
+            if (rules == EncodingRules.Der)
+            {
+                Fail(node, rules, "strings must use the primitive form (10.2)");
+            }
+
+            // CER 9.2: primitive segments with the string's universal tag, 1000 octets each but the last.
+            var segments = node.Nodes ?? new Nodes();
+            int total = bitString ? 1 : 0;
+            for (int i = 0; i < segments.Count; i++)
+            {
+                var segment = segments[i];
+                if (segment.IsConstructed || segment.Tag != Tag.Universal(type))
+                {
+                    Fail(segment, rules, $"segments of a constructed {type} must be primitive {type} (9.2)");
+                }
+                if (i < segments.Count - 1 && segment.Length != CerSegmentSize)
+                {
+                    Fail(segment, rules, $"every segment but the last must have 1000 contents octets, found {segment.Length} (9.2)");
+                }
+                if (bitString)
+                {
+                    var c = segment.Contents!;
+                    if (c.Length == 0 || (i < segments.Count - 1 && c[0] != 0))
+                    {
+                        Fail(segment, rules, "only the last BIT STRING segment can have unused bits (8.6.4)");
+                    }
+                    if (i == segments.Count - 1)
+                    {
+                        CheckUnusedBits(segment, rules, c);
+                    }
+                    total += c.Length - 1;
+                }
+                else
+                {
+                    total += segment.Length;
+                }
+            }
+            if (total <= CerSegmentSize)
+            {
+                Fail(node, rules, "strings of up to 1000 octets must be primitive (9.2)");
+            }
+        }
+
+        /// <summary>
+        /// 11.2.1: unused bits of a BIT STRING are zero.
+        /// </summary>
+        private static void CheckUnusedBits(Node node, EncodingRules rules, byte[] contents)
+        {
+            if (contents.Length == 0)
+            {
+                Fail(node, rules, "BIT STRING must have the unused bits octet (8.6.2)");
+            }
+            int unused = contents[0];
+            if (unused > 7 || (contents.Length == 1 && unused != 0))
+            {
+                Fail(node, rules, $"invalid number of unused bits: {unused} (8.6.2)");
+            }
+            if (unused > 0 && (contents[contents.Length - 1] & ((1 << unused) - 1)) != 0)
+            {
+                Fail(node, rules, "the unused bits of a BIT STRING must be zero (11.2.1)");
+            }
+        }
+
+        /// <summary>
+        /// 11.8: YYMMDDHHMMSSZ.
+        /// </summary>
+        private static void CheckUtcTime(Node node, EncodingRules rules)
+        {
+            var text = node.ReadString(UniversalTypes.UtcTime);
+            if (text.Length != 13 || text[12] != 'Z' || !AllDigits(text, 0, 12))
+            {
+                Fail(node, rules, $"UTCTime must be YYMMDDHHMMSSZ, found \"{text}\" (11.8)");
+            }
+            node.ReadUtcTime(); // the date itself must be valid
+        }
+
+        /// <summary>
+        /// 11.7: YYYYMMDDHHMMSS[.f]Z, fraction with a '.' and no trailing zeros.
+        /// </summary>
+        private static void CheckGeneralizedTime(Node node, EncodingRules rules)
+        {
+            var text = node.ReadString(UniversalTypes.GeneralizedTime);
+            bool valid = text.Length >= 15 && text[text.Length - 1] == 'Z' && AllDigits(text, 0, 14);
+            if (valid && text.Length > 15)
+            {
+                // ".digits" before the Z, at least one digit, the last one not zero.
+                valid = text[14] == '.' &&
+                        text.Length > 16 &&
+                        AllDigits(text, 15, text.Length - 1) &&
+                        text[text.Length - 2] != '0';
+            }
+            if (!valid)
+            {
+                Fail(node, rules, $"GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z without trailing zeros, found \"{text}\" (11.7)");
+            }
+            node.ReadGeneralizedTime(); // the date itself must be valid
+        }
+
+        /// <summary>
+        /// 10.3 and 11.6: SET components in tag order, or SET OF components in encoding order.
+        /// Without the schema SET and SET OF look the same, so either order is accepted.
+        /// </summary>
+        private static void CheckSetOrder(Node node, EncodingRules rules, byte[] data, int baseOffset)
+        {
+            var children = node.Nodes;
+            if (children == null || children.Count < 2)
+            {
+                return;
+            }
+
+            var encodings = children.Select(c => RawEncoding(c, data, baseOffset)).ToList();
+            bool byTag = true, byEncoding = true;
+            for (int i = 1; i < children.Count && (byTag || byEncoding); i++)
+            {
+                int tagOrder = Encoder.CompareTags(children[i - 1].Tag, children[i].Tag);
+                int encodingOrder = Encoder.CompareEncodings(encodings[i - 1], encodings[i]);
+                if (tagOrder > 0 || (tagOrder == 0 && encodingOrder > 0)) byTag = false;
+                if (encodingOrder > 0) byEncoding = false;
+            }
+            if (!byTag && !byEncoding)
+            {
+                Fail(node, rules, "SET components must be in tag order, SET OF components in encoding order (10.3, 11.6)");
+            }
+        }
+
+        /// <summary>
+        /// The bytes of a decoded node, as found in the data.
+        /// </summary>
+        private static byte[] RawEncoding(Node node, byte[] data, int baseOffset)
+        {
+            int start = node.Offset - baseOffset;
+            int length = node.HeaderLength + node.Length + (node.IndefiniteLength ? 2 : 0);
+            var ret = new byte[length];
+            Array.Copy(data, start, ret, 0, length);
+            return ret;
+        }
+
+        private static void Primitive(Node node, EncodingRules rules, string clause)
+        {
+            if (node.IsConstructed)
+            {
+                Fail(node, rules, $"{(UniversalTypes)node.TagNumber} must use the primitive form ({clause})");
+            }
+        }
+
+        private static void Constructed(Node node, EncodingRules rules, string clause)
+        {
+            if (!node.IsConstructed)
+            {
+                Fail(node, rules, $"{(UniversalTypes)node.TagNumber} must use the constructed form ({clause})");
+            }
+        }
+
+        private static bool AllDigits(string text, int start, int end)
+        {
+            for (int i = start; i < end; i++)
+            {
+                if (text[i] < '0' || text[i] > '9') return false;
+            }
+            return true;
+        }
+
+        private static void Fail(Node node, EncodingRules rules, string message) =>
+            throw new Asn1ParseException($"Not valid {rules.ToString().ToUpperInvariant()}: {message} (offset {node.Offset}).");
+    }
+}

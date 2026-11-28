@@ -12,7 +12,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
 ## Features
 
-* **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules.
+* **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
 * **TLV Navigation**: simple API to traverse complex and nested ASN.1 trees.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
@@ -141,6 +141,27 @@ int number = seq[2].ReadInt32();            // 5
 bool flag = seq[3].ReadBoolean();           // true
 ```
 
+### Strict DER and CER
+
+By default the decoder accepts any BER. `DecodeOptions.RequireDer` and `DecodeOptions.RequireCer` reject data that breaks the DER or CER rules, with an `Asn1ParseException` naming the X.690 clause and the offset:
+
+```csharp
+// BOOLEAN TRUE must be 0xFF in DER.
+MiniBer.Decoder.Decode([0x01, 0x01, 0x01], MiniBer.DecodeOptions.RequireDer);
+// Asn1ParseException: Not valid DER: BOOLEAN TRUE must be 0xFF, found 0x01 (11.1) (offset 0).
+```
+
+Checked rules:
+
+* Identifier octets: single octet for tag numbers below 31, no leading `0x80` in long tag numbers.
+* Lengths: minimum number of octets; DER: definite form only; CER: indefinite form for constructed encodings, definite for primitive ones.
+* BOOLEAN `00` or `FF`; INTEGER and ENUMERATED in the minimum number of octets; NULL empty; OBJECT IDENTIFIER and RELATIVE-OID without empty, truncated or `0x80`-padded subidentifiers; primitive or constructed form of each universal type; no end-of-contents octets out of an indefinite length.
+* Strings: DER: primitive; CER: primitive up to 1000 octets, otherwise 1000-octet primitive segments. BIT STRING unused bits set to zero.
+* UTCTime `YYMMDDHHMMSSZ`; GeneralizedTime `YYYYMMDDHHMMSS[.f]Z`, without trailing zeros in the fraction.
+* SET components in tag order or in encoding order. Without the schema, SET and SET OF look the same, so either order is accepted.
+
+Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. Rules that need the schema are not checked: omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order.
+
 ### Untrusted data
 
 Nesting is limited to `Decoder.DefaultMaxDepth` levels (64): deeper data throws `Asn1ParseException`. Use `Decode(data, decodeOptions, maxDepth)` to change it.
@@ -185,7 +206,6 @@ Notes:
 ### Object MiniBer.Decoder
 | Method | Return type | Description |
 |--------|-------------|-------------|
-| `Decode(byte[] data, DecodeOptions decodeOptions)` | `Nodes` | Decodes `data`, specifing decoding options. |
 | `Decode(byte[] data, DecodeOptions decodeOptions, int maxDepth)` | `Nodes` | Decodes `data`, limiting nesting to `maxDepth` levels. |
 | `Decode(byte[] data, DecodeOptions decodeOptions)` | `Nodes` | Same as `Decode(data, decodeOptions, DefaultMaxDepth)`. |
 | `Decode(byte[] data)`                              | `Nodes` | Same as `Decode(data, DecodeOptions.None)`. |
@@ -193,6 +213,14 @@ Notes:
 | Constant | Value | Description |
 |----------|-------|-------------|
 | `DefaultMaxDepth` | `64` | Default maximum nesting level. |
+
+### Enum MiniBer.DecodeOptions
+| Value | Description |
+|-------|-------------|
+| `None`       | Any BER. |
+| `NoData`     | The data has tags and lengths only, without contents (e.g. EMV data object lists). |
+| `RequireDer` | Data must be valid DER. |
+| `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
 
 ### Object MiniBer.Encoder
 | Method | Return type | Description |

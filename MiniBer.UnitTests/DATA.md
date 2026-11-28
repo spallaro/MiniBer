@@ -7,7 +7,11 @@
 > * BER valid #3 `30 0B …` is **invalid**: 15 bytes follow, the correct length is `0F`.
 > * CER valid #1, #3 and #5 use `04 80` for a constructed OCTET STRING: `04` is primitive, and a primitive encoding cannot have an indefinite length. The constructed identifier is `24`.
 >
-> `RegressionTests.cs` uses the corrected vectors.
+> * DER valid #2 `30 08 30 04 …` is **invalid**: the inner SEQUENCE leaves a lone `02`.
+> * DER invalid #4 `A0 01 FF` is a constructed [0] (bit 6 set), not a primitive one; it is invalid because `FF` is not a complete TLV.
+> * CER invalid #4 `30 80 02 01 01 00 00` is **valid** CER: a single indefinite SEQUENCE needs a single end-of-contents.
+>
+> `RegressionTests.cs` and `StrictTests.cs` use the corrected vectors.
 
 # Generic tests
 
