@@ -356,7 +356,7 @@ namespace MiniBer.Schema
                 }
             }
 
-            private static bool HasSizeConstraint(Asn1Type? type)
+            internal static bool HasSizeConstraint(Asn1Type? type)
             {
                 for (int guard = 0; type != null && guard < 1000; guard++)
                 {
@@ -600,7 +600,7 @@ namespace MiniBer.Schema
 
                 Node body = t == null
                     ? RawNode(value, path, $"its type can't be resolved")
-                    : Body(t, value, path);
+                    : Body(t, position, value, path);
 
                 // Innermost tag first: an outer IMPLICIT tag replaces an inner one.
                 for (int i = layers.Count - 1; i >= 0; i--)
@@ -613,7 +613,7 @@ namespace MiniBer.Schema
                 return body;
             }
 
-            private Node Body(Asn1Type t, object? value, string path)
+            private Node Body(Asn1Type t, Asn1Type position, object? value, string path)
             {
                 if (value is Asn1Element element)
                 {
@@ -631,7 +631,7 @@ namespace MiniBer.Schema
                     case Asn1TypeKind.Null:
                         return Node.Null();
                     case Asn1TypeKind.BitString:
-                        return Node.BitString(ToBitString(t, value, path));
+                        return Node.BitString(WithoutTrailingZeroBits(t, position, ToBitString(t, value, path)));
                     case Asn1TypeKind.OctetString:
                         return value is byte[] bytes ? Node.OctetString(bytes) : throw Expected(path, "byte[]", value);
                     case Asn1TypeKind.ObjectIdentifier:
@@ -790,6 +790,24 @@ namespace MiniBer.Schema
                     ?? throw new ArgumentException($"{path}: {name} is not a named number of {t}."),
                 _ => throw Expected(path, "an integer or a named number", value),
             };
+
+            /// <summary>
+            /// X.690 11.2.2: a BIT STRING with named bits is written without trailing zero bits, whatever
+            /// form the value was given in (DER and CER require it, BER allows it). Kept with a SIZE
+            /// constraint, whose lower bound can require them (the decoder doesn't check those either).
+            /// </summary>
+            private static BitString WithoutTrailingZeroBits(Asn1Type t, Asn1Type position, BitString bits)
+            {
+                if (t.NamedNumbers.Count == 0 || SchemaDecoder.HasSizeConstraint(position)) return bits;
+                int length = bits.Length;
+                while (length > 0 && !bits[length - 1]) length--;
+                if (length == bits.Length) return bits;
+                var data = new byte[(length + 7) / 8];
+                Array.Copy(bits.Bytes, data, data.Length);
+                int unused = data.Length * 8 - length;
+                if (data.Length > 0) data[data.Length - 1] &= (byte)(0xFF << unused);
+                return new BitString(data, unused);
+            }
 
             private static BitString ToBitString(Asn1Type t, object? value, string path)
             {

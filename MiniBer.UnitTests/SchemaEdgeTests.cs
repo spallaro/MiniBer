@@ -125,6 +125,64 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // BIT STRING with named bits: no trailing zero bits (X.690 11.2.2), whatever the value.
+        // ---------------------------------------------------------------
+
+        private static readonly Lazy<Asn1Schema> Flags = new(() => Asn1Schema.Parse(@"
+            F DEFINITIONS ::= BEGIN
+                F ::= BIT STRING { read(0), write(1), exec(2) }
+                Sized ::= BIT STRING { a(0), b(1) } (SIZE (8))
+            END"));
+
+        [TestMethod]
+        [DataRow(new byte[] { 0xA0 }, 0, "03 02 05 A0")] // 1010 0000: "101"
+        [DataRow(new byte[] { 0xA0, 0x00 }, 3, "03 02 05 A0")]
+        [DataRow(new byte[] { 0xA7 }, 3, "03 02 05 A0")]  // unused bits set: ignored
+        [DataRow(new byte[] { 0x00 }, 0, "03 01 00")]     // no bit set: empty
+        [DataRow(new byte[] { 0xE0 }, 5, "03 02 05 E0")]  // already without trailing zeros
+        public void NamedBits_GivenAsBitString_LoseTrailingZeroBits(byte[] bytes, int unusedBits, string expected)
+        {
+            var encoded = Flags.Value.Encode("F", new BitString(bytes, unusedBits));
+
+            Assert.AreEqual(expected, Hex(encoded));
+            Flags.Value.Decode(encoded, "F", DecodeOptions.RequireDer); // valid DER
+            Assert.AreEqual(expected, Hex(Flags.Value.Encode("F", new BitString(bytes, unusedBits), EncodingRules.Cer)));
+        }
+
+        [TestMethod]
+        public void NamedBits_GivenAsBytesOrDecodedElement_LoseTrailingZeroBits()
+        {
+            Assert.AreEqual("03 02 05 A0", Hex(Flags.Value.Encode("F", new byte[] { 0xA0 })));
+
+            // Decoded from BER with trailing zero bits, encoded again as DER.
+            var element = Flags.Value.Decode(Hex("03 02 00 A0"), "F");
+            Assert.AreEqual("03 02 05 A0", Hex(Flags.Value.Encode(element)));
+        }
+
+        [TestMethod]
+        public void NamedBits_WithSizeConstraint_KeepTrailingZeroBits()
+        {
+            Assert.AreEqual("03 02 00 80", Hex(Flags.Value.Encode("Sized", new BitString([0x80], 0))));
+        }
+
+        // ---------------------------------------------------------------
+        // Diagnostics.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Diagnostics_NameTheWholeClassField()
+        {
+            var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+                ALGORITHM ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Params OPTIONAL }
+                Alg ::= SEQUENCE { id ALGORITHM.&id, params ALGORITHM.&Params OPTIONAL }
+            END");
+
+            var messages = schema.Diagnostics.Select(d => d.Message).ToList();
+            Assert.IsTrue(messages.Any(m => m.Contains("field ALGORITHM.&id is not supported")), string.Join(" | ", messages));
+            Assert.IsTrue(messages.Any(m => m.Contains("field ALGORITHM.&Params is not supported")), string.Join(" | ", messages));
+        }
+
+        // ---------------------------------------------------------------
         // Arguments.
         // ---------------------------------------------------------------
 

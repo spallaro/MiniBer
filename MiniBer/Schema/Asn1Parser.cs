@@ -593,12 +593,13 @@ namespace MiniBer.Schema
             // CLASS.&field, CLASS.&field.&field...
             if (Peek().Is(".") && Peek(1).Is("&"))
             {
+                var field = new System.Text.StringBuilder(t.Text);
                 while (Peek().Is(".") && Peek(1).Is("&"))
                 {
                     pos += 2;
-                    ExpectIdentifier("a field name");
+                    field.Append(".&").Append(ExpectIdentifier("a field name").Text);
                 }
-                Warn($"Information object class field {t.Text}.& is not supported: its values are kept as plain nodes.", t);
+                Warn($"Information object class field {field} is not supported: its values are kept as plain nodes.", t);
                 return NewType(Asn1TypeKind.OpenType, t);
             }
 
