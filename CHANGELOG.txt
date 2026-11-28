@@ -1,5 +1,13 @@
 Changelog for MiniBer
 
+Version 2.0.1
+
+Changed
+- NuGet README: installation, examples (decoding and typed values, encoding, ASN.1 schema, generated C# classes) and links to the full documentation on GitHub.
+
+Fixed
+- Tests: code coverage is collected on net8.0 and net10.0 too (PublishAot removed from the test project); new tests for OBJECT IDENTIFIER names, DEFAULT values and SET ordering. No change to the library.
+
 Version 2.0.0
 
 Breaking changes
