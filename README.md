@@ -640,7 +640,7 @@ The package includes a source generator: add ASN.1 modules to a project as `Addi
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="MiniBer" Version="2.0.2" />
+  <PackageReference Include="MiniBer" Version="2.0.3" />
   <AdditionalFiles Include="Schemas\*.asn" />
 </ItemGroup>
 <PropertyGroup>
@@ -772,7 +772,7 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 
 * **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included.
 * **Trimming** (.NET 6 and later): the library is marked trimmable and passes the trim analyzer.
-* **Debugging**: the PDBs are embedded in the assemblies, with the sources; from the version after 2.0.2 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
+* **Debugging**: the PDBs are embedded in the assemblies, with the sources; from 2.0.3 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
 
 ## API Reference
 
