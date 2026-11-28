@@ -12,6 +12,12 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
 **MiniBer** is a developer-friendly library designed to parse and navigate **ASN.1** binary structures. It provides a straightforward way to handle Tag-Length-Value (TLV) data, supporting the most common encoding rules used in cryptography, telecommunications, and digital certificates.
 
+It works at three levels, and each one can be used on its own:
+
+1. **Nodes**: decode any BER, DER or CER data into a tree of Tag-Length-Value nodes, navigate it, read typed values, build new nodes and encode them.
+2. **Schema**: give the ASN.1 module text, and decode and encode values by type and component name, with tags, OPTIONAL, DEFAULT, CHOICE and extensions handled for you.
+3. **Generated classes**: add the ASN.1 modules to the project, and use C# classes with typed properties, `Decode` and `Encode`.
+
 ## Features
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
@@ -34,9 +40,69 @@ Install via NuGet:
 dotnet add package MiniBer
 ```
 
-## Usage
+## Guide
 
-### Quick start: decoding data
+The examples assume `using MiniBer;` and, from chapter 11, `using MiniBer.Schema;`. In a file that also has `using System.Text;`, `Decoder` and `Encoder` are ambiguous with `System.Text.Decoder` and `System.Text.Encoder` (CS0104): write `MiniBer.Decoder` and `MiniBer.Encoder`, or add `using Decoder = MiniBer.Decoder;` and `using Encoder = MiniBer.Encoder;`. Hexadecimal output is written as space-separated bytes, as `BitConverter.ToString(bytes).Replace('-', ' ')` gives it.
+
+1. [Tags, classes and nodes](#1-tags-classes-and-nodes)
+2. [Decoding](#2-decoding)
+3. [Navigating nodes](#3-navigating-nodes)
+4. [Encodings inside OCTET STRINGs](#4-encodings-inside-octet-strings)
+5. [Reading values](#5-reading-values)
+6. [Strict DER and CER](#6-strict-der-and-cer)
+7. [Data without contents](#7-data-without-contents)
+8. [Untrusted data and errors](#8-untrusted-data-and-errors)
+9. [Building nodes](#9-building-nodes)
+10. [Encoding](#10-encoding)
+11. [ASN.1 modules](#11-asn1-modules)
+12. [Decoding with a schema](#12-decoding-with-a-schema)
+13. [Encoding with a schema](#13-encoding-with-a-schema)
+14. [Generated C# classes](#14-generated-c-classes)
+15. [Platforms, AOT and trimming](#15-platforms-aot-and-trimming)
+
+### 1. Tags, classes and nodes
+
+Every BER value is a TLV: identifier octets (the **tag**: a class, a number, and whether the value is primitive or constructed), length octets, and the contents. A constructed value contains other TLVs.
+
+`Tag` identifies a value by class and number, the way ASN.1 writes it:
+
+```csharp
+Tag.Context(0)                          // [0]
+Tag.Application(1)                      // [APPLICATION 1]
+Tag.Private(2)                          // [PRIVATE 2]
+Tag.Universal(UniversalTypes.Utf8String) // [UNIVERSAL 12], same as Tag.Utf8String
+new Tag(Classes.ContextSpecific, 3)     // [3]
+```
+
+`ToString()` gives exactly that notation. Tags are values: `==` compares class and number. Constants exist for the common universal types: `Tag.Boolean`, `Integer`, `BitString`, `OctetString`, `Null`, `ObjectIdentifier`, `Enumerated`, `Utf8String`, `Sequence`, `Set`, `PrintableString`, `IA5String`, `UtcTime`, `GeneralizedTime`, `BmpString`.
+
+The enums behind them:
+
+| Enum | Values |
+|------|--------|
+| `Classes` | `Universal`, `Application`, `ContextSpecific`, `Private` |
+| `ContentTypes` | `Primitive`, `Constructed` |
+| `UniversalTypes` | the universal tag numbers of X.680: `Boolean` (1), `Integer` (2), `BitString` (3), `OctetString` (4), `Null` (5), `ObjectIdentifier` (6), ... `Sequence` (16), `Set` (17), ... `BmpString` (30) |
+
+A decoded value is a `Node`. Its main properties:
+
+| Property | Meaning |
+|----------|---------|
+| `Tag`, `Class`, `TagNumber` | The tag. `TagNumber` alone ignores the class. |
+| `ContentType`, `IsConstructed` | Primitive or constructed. |
+| `Contents` | The contents octets. For a constructed node, the encoding of its inner nodes. |
+| `Nodes` | The inner nodes of a constructed node (`null` for a primitive one). |
+| `Length` | The length of the contents. |
+| `IdentifierOctets`, `LengthOctets` | The octets as they were in the data. |
+| `IndefiniteLength` | `true` if the length was in the indefinite form (`0x80` ... `00 00`). |
+| `Offset` | Where the node starts in the decoded data. |
+
+`ToString()` gives a one-line summary, e.g. `0x1A (9F 1A): Class=ContextSpecific, ContentType=Primitive, Length=2`.
+
+### 2. Decoding
+
+`Decoder.Decode` reads all the TLVs in the data and returns them as a `Nodes` list (a `List<Node>`):
+
 ```csharp
 byte[] data = [
     0x01, 0x01, 0xFF,                        // ELEMENT #1
@@ -46,88 +112,78 @@ byte[] data = [
     0xE1, 0x05, 0x30, 0x03, 0x02, 0x01, 0x01 // ELEMENT #5
 ];
 
-MiniBer.Nodes nodes = MiniBer.Decoder.Decode(
-    data: data);
+Nodes nodes = Decoder.Decode(data);
 ```
 
 Parsed nodes:
-| TagNumber | IdentifierOctets | Class           | ContentType | Length | Contents                     |
-|-----------|------------------|-----------------|-------------|--------|------------------------------|
-| 0x01      | 0x01             | Universal       | Primitive   | 1      | 0xFF                         |
-| 0x1A      | 0x9F, 0x1A       | ContextSpecific | Primitive   | 2      | 0x12, 0x34                   |
-| 0x1C      | 0x5C             | Application     | Primitive   | 0      |                              |
-| 0x02      | 0xDF, 0x02       | Private         | Primitive   | 2      | 0xAB, 0xCD                   |
-| 0x01      | 0xE1             | Private         | Constructed | 5      | 0x30, 0x03, 0x02, 0x01, 0x01 |
 
-### Searching nodes by TagNumber
+| Tag | TagNumber | IdentifierOctets | Class | ContentType | LengthOctets | Length | Contents | Offset |
+|-----|-----------|------------------|-------|-------------|--------------|--------|----------|--------|
+| `[UNIVERSAL 1]` | 0x01 | `01` | Universal | Primitive | `01` | 1 | `FF` | 0 |
+| `[26]` | 0x1A | `9F 1A` | ContextSpecific | Primitive | `02` | 2 | `12 34` | 3 |
+| `[APPLICATION 28]` | 0x1C | `5C` | Application | Primitive | `00` | 0 | | 8 |
+| `[PRIVATE 2]` | 0x02 | `DF 02` | Private | Primitive | `81 02` | 2 | `AB CD` | 10 |
+| `[PRIVATE 1]` | 0x01 | `E1` | Private | Constructed | `05` | 5 | `30 03 02 01 01` | 16 |
 
-Searches a `Nodes` objects, looking for nodes with a specific `TagNumber` property.
+Constructed nodes are decoded recursively: `nodes[4].Nodes` holds the SEQUENCE, and its `Nodes` the INTEGER. Primitive nodes are not looked into (see chapter 4).
 
-```csharp
-MiniBer.Nodes foundNodes = nodes.Search(
-    tagNumber: 0x01);
-```
-Found nodes:
-| TagNumber | IdentifierOctets | Class           | ContentType | Length | Contents                     |
-|-----------|------------------|-----------------|-------------|--------|------------------------------|
-| 0x01      | 0x01             | Universal       | Primitive   | 1      | 0xFF                         |
-| 0x01      | 0xE1             | Private         | Constructed | 5      | 0x30, 0x03, 0x02, 0x01, 0x01 |
+Overloads:
 
-### Searching nodes by IdentifierOctects
+| Call | Meaning |
+|------|---------|
+| `Decode(data)` | Any BER. |
+| `Decode(data, options)` | With `DecodeOptions`: `RequireDer` or `RequireCer` (chapter 6), `NoData` (chapter 7). |
+| `Decode(data, options, maxDepth)` | With a nesting limit other than `Decoder.DefaultMaxDepth` (64, chapter 8). |
 
-Searches a `Nodes` objects, looking for nodes with a specific `TagNumber` property.
+Indefinite lengths, constructed strings and long tag numbers are all decoded. Invalid data throws `Asn1ParseException` (chapter 8).
 
-```csharp
-MiniBer.Nodes foundNodes1 = nodes.Search(
-    identifierOctects: [0xDF, 0x02]);
-```
+### 3. Navigating nodes
 
-Or:
+By index, or by a path of indexes:
 
 ```csharp
-MiniBer.Nodes foundNodes2 = nodes[0xDF, 0x02];
+Node integer = nodes[4].Nodes![0].Nodes![0]; // the INTEGER inside the SEQUENCE inside [PRIVATE 1]
+Node? same = nodes.SearchPath(4, 0, 0);      // the same node; null if an index doesn't exist
 ```
 
-Found node:
-| TagNumber | IdentifierOctets | Class           | ContentType | Length | Contents                     |
-|-----------|------------------|-----------------|-------------|--------|------------------------------|
-| 0x02      | 0xDF, 0x02       | Private         | Primitive   | 2      | 0xAB, 0xCD                   |
-
-### Looking for a subnode, knowing it's index
+By tag. `Search(Tag)` compares class and number; `Search(int)` compares the number only, whatever the class; `Search(byte[])` compares the identifier octets as they are. With `recursive: true` the inner nodes are searched too, in document order.
 
 ```csharp
-MiniBer.Node? node = nodes.SearchPath(4, 0, 0);
+Nodes ones = nodes.Search(0x01);                         // [UNIVERSAL 1] and [PRIVATE 1]
+Nodes private2 = nodes.Search(identifierOctects: [0xDF, 0x02]); // [PRIVATE 2]; also nodes[0xDF, 0x02]
+Nodes integers = nodes.Search(Tag.Integer, recursive: true);    // the INTEGER, at depth 3
+Nodes private1 = nodes.Search(Classes.Private, 1);             // [PRIVATE 1]
+Node? first = nodes.First(Tag.Context(26));                    // the first [26], or null
+
+// Every node, depth-first in document order (7 for the data above).
+foreach (Node n in nodes.Descendants()) { /* ... */ }
 ```
 
-Or:
+Searches return new `Nodes` lists, empty if nothing matches; the nodes themselves are not copied.
+
+### 4. Encodings inside OCTET STRINGs
+
+Some protocols put a whole encoding inside an OCTET STRING: X.509 extensions do (`extnValue`). The decoder doesn't look into primitive values, because their contents are not always TLVs. `TryParseSubNodes()` tries:
 
 ```csharp
-MiniBer.Node node2 = nodes[4].Nodes[0].Nodes[0];
+Node extnValue = Decoder.Decode([0x04, 0x05, 0x30, 0x03, 0x02, 0x01, 0x07])[0]; // OCTET STRING { SEQUENCE { 7 } }
+
+bool parsed = extnValue.TryParseSubNodes();       // true: Nodes now holds the SEQUENCE
+int value = extnValue.Nodes![0].Nodes![0].ReadInt32(); // 7
 ```
 
-Found node:
-| TagNumber | IdentifierOctets | Class           | ContentType | Length | Contents                     |
-|-----------|------------------|-----------------|-------------|--------|------------------------------|
-| 0x02      | 0x02             | Universal       | Primitive   | 1      | 0x01                         |
+It returns `false`, and leaves `Nodes` as it was, when the contents are not valid TLVs. `TryParseSubNodes(options)` takes the same `DecodeOptions` as `Decode`.
 
-### Searching by tag, at any depth
-
-`Tag` identifies a node by class and number, like ASN.1 does: `Search(int tagNumber)` ignores the class, `Search(Tag)` doesn't.
+The encoder writes a primitive node from its `Contents`, not from the inner nodes: after changing them, build the OCTET STRING again:
 
 ```csharp
-// All the INTEGERs, at any depth, in document order.
-MiniBer.Nodes integers = nodes.Search(MiniBer.Tag.Integer, recursive: true);
-
-// The first [0] context-specific node.
-MiniBer.Node? first = nodes.First(MiniBer.Tag.Context(0), recursive: true);
-
-// Every node, depth-first.
-foreach (MiniBer.Node n in nodes.Descendants()) { /* ... */ }
+Node changed = Node.OctetString(Encoder.Encode(Node.Sequence(Node.Integer(8))));
+// 04 05 30 03 02 01 08
 ```
 
-### Reading values
+### 5. Reading values
 
-Readers decode the contents of the universal types. They don't check the tag, so they also work on implicitly tagged values; invalid contents throw `Asn1ParseException`.
+Readers decode the contents of the universal types. They don't check the tag, so they also work on implicitly tagged values (and on the wrong node, if you give them one); invalid contents throw `Asn1ParseException`.
 
 ```csharp
 byte[] data = [
@@ -138,7 +194,7 @@ byte[] data = [
         0x01, 0x01, 0xFF                                      // BOOLEAN TRUE
 ];
 
-MiniBer.Nodes seq = MiniBer.Decoder.Decode(data)[0].Nodes!;
+Nodes seq = Decoder.Decode(data)[0].Nodes!;
 
 string oid = seq[0].ReadObjectIdentifier(); // "2.5.4.3"
 string name = seq[1].ReadString();          // "MiniBer"
@@ -146,15 +202,50 @@ int number = seq[2].ReadInt32();            // 5
 bool flag = seq[3].ReadBoolean();           // true
 ```
 
-### Strict DER and CER
+| Reader | Returns | Notes |
+|--------|---------|-------|
+| `ReadBoolean()` | `bool` | Any non-zero octet is `true` (in BER). |
+| `ReadInteger()` | `BigInteger` | Any size. |
+| `ReadInt32()`, `ReadInt64()` | `int`, `long` | Throw if the value doesn't fit: `INTEGER of 9 octets doesn't fit an Int64`. |
+| `ReadEnumerated()` | `int` | |
+| `ReadNull()` | | Checks that the contents are empty. |
+| `ReadBitString()` | `BitString` | Primitive or constructed (BER segments are joined). |
+| `ReadOctetString()` | `byte[]` | Primitive or constructed. |
+| `ReadObjectIdentifier()`, `ReadRelativeObjectIdentifier()` | `string` | Dotted: `1.2.840.113549`, `8571.3.2`. |
+| `ReadString()` | `string` | By the node's universal tag: UTF8String, PrintableString, IA5String, BMPString, UniversalString... |
+| `ReadString(UniversalTypes type)` | `string` | For implicitly tagged strings: `node.ReadString(UniversalTypes.IA5String)`. |
+| `ReadUtcTime()` | `DateTimeOffset` | Years 50-99 are 19xx, 00-49 are 20xx. |
+| `ReadGeneralizedTime()` | `DateTimeOffset` | Fractions of a second kept; without a zone, offset 0. |
+
+**BIT STRING** values are `BitString` objects: the bits packed in `Bytes`, the first bit being the most significant bit of `Bytes[0]`, and `UnusedBits` (0 to 7) at the end of the last byte.
+
+```csharp
+BitString bits = Decoder.Decode([0x03, 0x02, 0x05, 0xA0])[0].ReadBitString();
+bits.Length      // 3
+bits[0]          // true
+bits[1]          // false
+bits.ToString()  // "101"
+
+var four = new BitString([0xB0], unusedBits: 4); // "1011"; unusedBits out of 0..7 throws ArgumentOutOfRangeException
+```
+
+### 6. Strict DER and CER
 
 By default the decoder accepts any BER. `DecodeOptions.RequireDer` and `DecodeOptions.RequireCer` reject data that breaks the DER or CER rules, with an `Asn1ParseException` naming the X.690 clause and the offset:
 
 ```csharp
 // BOOLEAN TRUE must be 0xFF in DER.
-MiniBer.Decoder.Decode([0x01, 0x01, 0x01], MiniBer.DecodeOptions.RequireDer);
+Decoder.Decode([0x01, 0x01, 0x01], DecodeOptions.RequireDer);
 // Asn1ParseException: Not valid DER: BOOLEAN TRUE must be 0xFF, found 0x01 (11.1) (offset 0).
+
+Decoder.Decode([0x30, 0x80, 0x05, 0x00, 0x00, 0x00], DecodeOptions.RequireDer);
+// Asn1ParseException: Not valid DER: lengths must use the definite form (10.1) (offset 0).
+
+Decoder.Decode([0x30, 0x02, 0x05, 0x00], DecodeOptions.RequireCer);
+// Asn1ParseException: Not valid CER: constructed encodings must use the indefinite length form (9.1) (offset 0).
 ```
+
+`RequireDer | RequireCer` throws `ArgumentException`.
 
 Checked rules:
 
@@ -165,29 +256,110 @@ Checked rules:
 * UTCTime `YYMMDDHHMMSSZ`; GeneralizedTime `YYYYMMDDHHMMSS[.f]Z`, without trailing zeros in the fraction.
 * SET components in tag order or in encoding order. Without the schema, SET and SET OF look the same, so either order is accepted.
 
-Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. `Decoder` doesn't check the rules that need the schema: contents of implicitly tagged values, omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order. `Asn1Schema.Decode` with the same options checks them (see below).
+Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. `Decoder` doesn't check the rules that need the schema: contents of implicitly tagged values, omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order. `Asn1Schema.Decode` with the same options checks them (chapter 12).
 
-### Untrusted data
+### 7. Data without contents
 
-Nesting is limited to `Decoder.DefaultMaxDepth` levels (64): deeper data throws `Asn1ParseException`. Use `Decode(data, decodeOptions, maxDepth)` to change it.
+Some formats list tags and lengths without the values, e.g. EMV data object lists (DOL): `9F02 06` means "6 bytes of Amount, Authorised". `DecodeOptions.NoData` reads them:
 
-Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
+```csharp
+Nodes dol = Decoder.Decode([0x9F, 0x02, 0x06, 0x9F, 0x1A, 0x02, 0x95, 0x05], DecodeOptions.NoData);
+// 9F 02, Length 6 / 9F 1A, Length 2 / 95, Length 5; Contents are empty
 
-### Building and encoding
+byte[] again = Encoder.Encode(dol, EncodingRules.Ber); // 9F 02 06 9F 1A 02 95 05
+```
 
-Factory methods on `Node` build nodes with canonical (DER) contents; `Encoder` writes them with the chosen rules.
+The encoder writes such nodes back as tags and declared lengths only.
+
+### 8. Untrusted data and errors
+
+The decoder is meant for data from the outside: lengths are checked against the data before anything is allocated, and nesting is limited.
+
+* Nesting: at most `Decoder.DefaultMaxDepth` levels (64); deeper data throws `Asn1ParseException: Maximum nesting depth (64) exceeded`. `Decode(data, options, maxDepth)` changes the limit. The encoder has its own limit, `Encoder.MaxDepth` (1024), for nodes built in code.
+* Lengths: a length beyond the end of the data throws `UnexpectedEndOfStreamException`, without allocating it.
+* Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
+
+Exceptions:
+
+| Exception | When |
+|-----------|------|
+| `Asn1ParseException` | Invalid data: decoding, reading values, strict rules, schema decoding. The message ends with the offset in the data. |
+| `UnexpectedEndOfStreamException` | Data ends before a value does (derives from `Asn1ParseException`, so catching that is enough). |
+| `Asn1SchemaException` | Invalid ASN.1 module text, with `ModuleName`, `Line` and `Column` (chapter 11). |
+| `ArgumentException` | Invalid values given to the library: a character not allowed in a PrintableString, a missing component or an unknown named number when encoding with a schema, `RequireDer \| RequireCer`. |
+| `InvalidOperationException` | An `Asn1Element` read as the wrong type, e.g. `Boolean` on a string (chapter 12). |
+
+```csharp
+try
+{
+    Nodes nodes = Decoder.Decode(input, DecodeOptions.RequireDer);
+}
+catch (Asn1ParseException e) // UnexpectedEndOfStreamException included
+{
+    Console.WriteLine($"Rejected: {e.Message}");
+}
+```
+
+### 9. Building nodes
+
+Factory methods on `Node` build nodes with canonical (DER) contents:
 
 ```csharp
 // AlgorithmIdentifier { rsaEncryption, NULL }, plus an implicitly tagged integer.
-MiniBer.Node node = MiniBer.Node.Sequence(
-    MiniBer.Node.Sequence(
-        MiniBer.Node.ObjectIdentifier("1.2.840.113549.1.1.1"),
-        MiniBer.Node.Null()),
-    MiniBer.Node.Integer(5).Implicit(MiniBer.Tag.Context(0)));
-
-byte[] der = MiniBer.Encoder.Encode(node);                              // 30 12 30 0D 06 09 2A 86 48 86 F7 0D 01 01 01 05 00 80 01 05
-byte[] cer = MiniBer.Encoder.Encode(node, MiniBer.EncodingRules.Cer);   // 30 80 30 80 06 09 ... 05 00 00 00 80 01 05 00 00
+Node node = Node.Sequence(
+    Node.Sequence(
+        Node.ObjectIdentifier("1.2.840.113549.1.1.1"),
+        Node.Null()),
+    Node.Integer(5).Implicit(Tag.Context(0)));
 ```
+
+| Factory method | ASN.1 type |
+|----------------|------------|
+| `Node.Boolean(bool)` | BOOLEAN |
+| `Node.Integer(long)`, `Node.Integer(BigInteger)` | INTEGER (`-129` is `02 02 FF 7F`) |
+| `Node.Enumerated(int)` | ENUMERATED |
+| `Node.Null()` | NULL |
+| `Node.BitString(BitString)`, `Node.BitString(byte[] bytes, int unusedBits = 0)` | BIT STRING |
+| `Node.OctetString(byte[])` | OCTET STRING |
+| `Node.ObjectIdentifier(string)`, `Node.RelativeObjectIdentifier(string)` | OBJECT IDENTIFIER, RELATIVE-OID |
+| `Node.Utf8String`, `Node.PrintableString`, `Node.IA5String` | Character strings |
+| `Node.String(UniversalTypes type, string)` | Any character string type, checked against its character set (`ArgumentException` otherwise) |
+| `Node.UtcTime(DateTimeOffset)`, `Node.GeneralizedTime(DateTimeOffset)` | Times, written in UTC (`Z`); UTCTime only for years 1950 to 2049 |
+| `Node.Sequence(...)`, `Node.Set(...)`, `Node.SetOf(...)` | SEQUENCE (also SEQUENCE OF), SET, SET OF |
+| `Node.Create(Tag, byte[] contents)` | Any primitive value |
+| `Node.Create(Tag, params Node[] nodes)` | Any constructed value |
+
+The constructed factories take `params Node[]` or `IEnumerable<Node>`.
+
+Tags:
+
+```csharp
+Node.Integer(5).Implicit(Tag.Context(0)); // [0] IMPLICIT INTEGER: 80 01 05
+Node.Integer(5).Explicit(Tag.Context(1)); // [1] EXPLICIT INTEGER: A1 03 02 01 05
+Node.Create(Tag.Application(5), [0x01, 0x02]);            // 45 02 01 02
+Node.Create(Tag.Private(3), Node.Null(), Node.Boolean(false)); // E3 05 05 00 01 01 00
+```
+
+`Implicit` returns a copy with the tag replaced; `Explicit` wraps the node in a constructed one. Nodes are not frozen: built constructed nodes keep a copy of their DER contents in `Contents`, computed when they are created.
+
+`Set` and `SetOf` differ only in the order DER and CER give them: SET components by tag, SET OF components by encoding.
+
+```csharp
+Node.SetOf(Node.Integer(300), Node.Integer(2)); // DER: 31 07 02 01 02 02 02 01 2C
+Node.Set(Node.Utf8String("a"), Node.Boolean(true)); // DER: 31 06 01 01 FF 0C 01 61
+```
+
+### 10. Encoding
+
+`Encoder` writes nodes with the chosen rules, DER by default:
+
+```csharp
+byte[] der = Encoder.Encode(node);                       // 30 12 30 0D 06 09 2A 86 48 86 F7 0D 01 01 01 05 00 80 01 05
+byte[] cer = Encoder.Encode(node, EncodingRules.Cer);    // 30 80 30 80 06 09 ... 05 00 00 00 80 01 05 00 00
+byte[] several = Encoder.Encode([Node.Null(), Node.Boolean(true)]); // 05 00 01 01 FF: one after another
+```
+
+CER writes constructed values with indefinite lengths, and strings over 1000 octets as 1000-octet segments: a 2500-byte OCTET STRING becomes `24 80 04 82 03 E8 ...` (2516 bytes).
 
 Decoded nodes can be encoded again:
 
@@ -197,34 +369,69 @@ Decoded nodes can be encoded again:
 | `Der` | Definite minimal lengths, primitive strings, SET components sorted by tag and SET OF components by encoding. |
 | `Cer` | Indefinite lengths for constructed encodings, strings over 1000 octets in 1000-octet segments, sorted SETs. |
 
+```csharp
+Nodes ber = Decoder.Decode([0x30, 0x80, 0x01, 0x01, 0x01, 0x04, 0x81, 0x01, 0xAA, 0x00, 0x00]);
+
+Encoder.Encode(ber, EncodingRules.Ber); // 30 80 01 01 01 04 81 01 AA 00 00: unchanged
+Encoder.Encode(ber, EncodingRules.Der); // 30 06 01 01 01 04 01 AA: lengths normalized, BOOLEAN still 01
+```
+
 Notes:
 
-* The encoder doesn't rewrite the contents of primitive nodes: a BOOLEAN `01` decoded from BER stays `01` in DER. Nodes built with the factory methods always have canonical contents.
+* The encoder doesn't rewrite the contents of primitive nodes: a BOOLEAN `01` decoded from BER stays `01` in DER, as above. Nodes built with the factory methods always have canonical contents. To normalize the values too, decode with a schema and encode again (chapter 13).
 * Rules that depend on the type (SET sorting, string forms) also apply under an implicit tag, for nodes built with `Implicit()`: `Node.SetOf(...).Implicit(Tag.Context(0))` is sorted in DER. A decoded implicitly tagged node keeps its form, because its type is unknown without the schema.
 * Nodes decoded with `DecodeOptions.NoData` are written back as tags and declared lengths only.
-* A primitive node whose inner nodes were parsed with `TryParseSubNodes()` (e.g. an X.509 extension value) is encoded from `Contents`: after changing the inner nodes, rebuild it with `Node.OctetString(Encoder.Encode(inner))`.
-* Built constructed nodes keep a copy of their DER contents in `Contents`, computed when they are created.
+* A primitive node whose inner nodes were parsed with `TryParseSubNodes()` is encoded from `Contents` (chapter 4).
 
+### 11. ASN.1 modules
 
-### ASN.1 modules
+`Asn1Schema.Parse` reads ASN.1 module text (X.680) and resolves it: references and imports between the given modules, `COMPONENTS OF`, tags (`EXPLICIT`, `IMPLICIT` and `AUTOMATIC TAGS`), `OBJECT IDENTIFIER` and `INTEGER` values. The next chapters use this module, saved as `Shop.asn`:
 
-`MiniBer.Schema.Asn1Schema` reads ASN.1 module text (X.680) and resolves it: references and imports between the given modules, `COMPONENTS OF`, tags (`EXPLICIT`, `IMPLICIT` and `AUTOMATIC TAGS`), `OBJECT IDENTIFIER` and `INTEGER` values.
+```asn1
+Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Order ::= SEQUENCE {
+        id        INTEGER (0..4294967295),
+        customer  UTF8String,
+        express   BOOLEAN DEFAULT FALSE,
+        status    Status,
+        items     SEQUENCE OF Item,
+        payment   Payment OPTIONAL,
+        ...
+    }
+    Item ::= SEQUENCE { code PrintableString, quantity INTEGER (1..1000) }
+    Status ::= ENUMERATED { received(0), shipped(1), delivered(2) }
+    Payment ::= CHOICE { card OCTET STRING, cash NULL }
+    id-shop OBJECT IDENTIFIER ::= { iso member-body 380 1 }
+END
+```
 
 ```csharp
 using MiniBer.Schema;
 
-Asn1Schema schema = Asn1Schema.Parse(
-    File.ReadAllText("PKIX1Explicit88.asn"),
-    File.ReadAllText("PKIX1Implicit88.asn"));
+Asn1Schema shop = Asn1Schema.Parse(File.ReadAllText("Shop.asn"));
 
-Asn1Type tbs = schema.GetType("TBSCertificate");
-foreach (Asn1Component c in tbs.Components)
+Asn1Type order = shop.GetType("Order");   // or "Shop.Order"
+foreach (Asn1Component c in order.Components)
 {
-    Console.WriteLine(c); // version [0] EXPLICIT Version DEFAULT v1, serialNumber CertificateSerialNumber, ...
+    Console.WriteLine(c); // id [0] IMPLICIT INTEGER, customer [1] IMPLICIT UTF8String, express [2] IMPLICIT BOOLEAN DEFAULT FALSE, ...
 }
 
-string oid = schema.GetValue("id-ce-subjectKeyIdentifier").Value.ObjectIdentifier; // "2.5.29.14"
+string oid = shop.GetValue("id-shop").Value.ObjectIdentifier!; // "1.2.380.1"
 ```
+
+`Parse` takes one or more texts (`params string[]` or `IEnumerable<string>`), each with one or more modules: modules that import from each other must be parsed together.
+
+The model, to explore a schema:
+
+| Object | Members |
+|--------|---------|
+| `Asn1Schema` | `Modules`, `Diagnostics`, `GetModule(name)`, `GetType(name)`/`TryGetType`, `GetValue(name)`/`TryGetValue` (by `Name` or `Module.Name`) |
+| `Asn1Module` | `Name`, `ObjectIdentifier`, `TagDefault`, `ExtensibilityImplied`, `Types`, `Values`, `Imports` |
+| `Asn1Type` | `Kind` (`Asn1TypeKind`), `Name`, `Module`, `UniversalType`, `Tag` and `TagMode` (here, after automatic tagging: `[0] IMPLICIT`), `Components`, `IsExtensible`, `ElementType` (SEQUENCE OF, SET OF), `NamedNumbers` (INTEGER, ENUMERATED, BIT STRING), `DefinedBy`, `Constraint` (as text, e.g. `(0..4294967295)`), `ReferenceName`, `Target` and `Resolve()` for references, `Line`, `Column` |
+| `Asn1Component` | `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`, `CanBeAbsent` |
+| `Asn1ValueAssignment` | `Name`, `Type`, `Value` (`Asn1Value`: `Kind`, `Text`, `Number`, `ObjectIdentifier`, `Elements`), `Module` |
+
+`shop.GetType("Status").NamedNumbers` gives `received(0), shipped(1), delivered(2)`; the `status` component of `Order` is a reference (`Kind` `Reference`, `ReferenceName` `Status`) that `Resolve()` turns into the ENUMERATED type.
 
 Supported:
 
@@ -237,51 +444,199 @@ Supported:
 
 Not supported, reported in `Asn1Schema.Diagnostics` without failing: information object classes and object sets (X.681), constraints with table references (X.682), parameterization (X.683), MACRO. Types depending on them (`CLASS.&field`, `Type{...}`, `INSTANCE OF`) become `Asn1TypeKind.OpenType`. Information objects (values of a class, e.g. `rsa ALGORITHM ::= {...}`, also of `TYPE-IDENTIFIER`) are skipped. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
 
-Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, with module, line and column.
+```csharp
+foreach (Asn1Diagnostic d in schema.Diagnostics)
+{
+    Console.WriteLine(d); // Information object class ALGORITHM is not supported: skipped. (module M, line 2, column 3)
+}
+```
 
-The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP). These modules are test data only, not part of the package, and keep the notices of their RFCs: see [MiniBer.UnitTests/Asn1Modules/README.md](MiniBer.UnitTests/Asn1Modules/README.md).
-
-### Decoding and encoding with a schema
-
-`Asn1Schema.Decode` reads data as a value of a type and gives an `Asn1Element`: named fields, typed values, the node each value came from.
+Syntax errors, unknown types and invalid values throw `Asn1SchemaException`, with module, line and column:
 
 ```csharp
-Asn1Element certificate = schema.Decode(cert.RawData, "Certificate", MiniBer.DecodeOptions.RequireDer);
+Asn1Schema.Parse("M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a Unknown }\nEND");
+// Asn1SchemaException: Type Unknown is not defined. (module M, line 2, column 22)
+```
 
-int version = certificate.Get("tbsCertificate.version")!.Int32;               // 2 (NamedValue: "v3")
+The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP). These modules are test data only, not part of the package: copy them from [MiniBer.UnitTests/Asn1Modules](MiniBer.UnitTests/Asn1Modules) or from the RFCs, keeping the notices of their RFCs (see [MiniBer.UnitTests/Asn1Modules/README.md](MiniBer.UnitTests/Asn1Modules/README.md)).
+
+### 12. Decoding with a schema
+
+`Asn1Schema.Decode` reads data as a value of a type and gives an `Asn1Element`: named fields, typed values, and the node each value came from.
+
+```csharp
+// data: the order encoded in chapter 13.
+Asn1Element order = shop.Decode(data, "Order", DecodeOptions.RequireDer);
+
+long id = order["id"]!.Int64;                          // 42
+string customer = order["customer"]!.Text;             // "Mario Rossi"
+bool express = order["express"]!.Boolean;              // false, from the DEFAULT (IsDefault is true)
+string? status = order["status"]!.NamedValue;          // "shipped" (Int32: 1)
+foreach (Asn1Element item in order["items"]!.Items)
+{
+    Console.WriteLine($"{item["code"]!.Text} x{item["quantity"]!.Int32}"); // A-100 x2, B-200 x1
+}
+string? paidWith = order["payment"]!.Choice;            // "cash"
+string code = order.Get("items")!.Items[1]["code"]!.Text; // "B-200"
+```
+
+`Decode` also takes an `Asn1Type` instead of the type name, and `Decode(node, type)` decodes a node already decoded.
+
+What an `Asn1Element` gives:
+
+| Member | Meaning |
+|--------|---------|
+| `Name` | The component name, or the type name for the outermost element. |
+| `Type`, `Definition`, `Kind` | The type at this position (with its tag), the resolved definition, its kind. |
+| `Node` | The node the value came from, with its `Offset`. |
+| `Value` | The value as an object: `bool`, `BigInteger` (INTEGER and ENUMERATED), `string`, `byte[]`, `BitString`, `DateTimeOffset`, a `Node` for ANY and open types; `null` for NULL and for constructed types. |
+| `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `ObjectIdentifier`, `Time` | The value, typed. The wrong one throws `InvalidOperationException`: `customer is UTF8String, not BOOLEAN.` |
+| `NamedValue`, `NamedBits` | The name of an INTEGER or ENUMERATED value; the names of the bits set in a BIT STRING. |
+| `Fields`, `this[name]` | SEQUENCE and SET components; `this[name]` is `null` for a name that doesn't exist. |
+| `Items` | SEQUENCE OF and SET OF elements. |
+| `Choice`, `Chosen` | The name of the chosen CHOICE alternative and its element. |
+| `IsDefault` | `true` for an absent component given with its DEFAULT value. |
+| `DefinedValue` | The decoded value of an ANY DEFINED BY (see below). |
+| `UnknownExtensions` | Components of later versions of the type, as nodes. |
+| `Get("a.b.c")` | An element by path; `null` if a step is missing. CHOICE alternatives are steps too: `order.Get("payment.cash")`. |
+
+`Text` also works on time types, giving the encoded text (`20600101000000Z`).
+
+* Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag.
+* OPTIONAL and DEFAULT: an absent OPTIONAL component is not in `Fields` (`this[name]` gives `null`); an absent DEFAULT component is given with its default value and `IsDefault`.
+* Extensions: components and CHOICE alternatives of later versions are kept (`UnknownExtensions`, a `Chosen` with a null `Choice`) and encoded back.
+* Errors name the path of the value, e.g. `Order: component customer ([1] IMPLICIT UTF8String) is missing (offset 0).`
+
+**Strict rules.** With `RequireDer`/`RequireCer`, the rules that need the schema are checked too: contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits (unless a SIZE constraint applies), SET components in tag order and SET OF components in encoding order, also under implicit tags (e.g. CMS `signedAttrs`).
+
+```csharp
+// S ::= SEQUENCE { a INTEGER, b BOOLEAN DEFAULT FALSE }, AUTOMATIC TAGS, with b written as FALSE.
+schema.Decode([0x30, 0x06, 0x80, 0x01, 0x01, 0x81, 0x01, 0x00], "S", DecodeOptions.RequireDer);
+// Asn1ParseException: S.b: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+```
+
+**ANY DEFINED BY.** Without more information, an ANY value stays a node (`Value` is a `Node`). Pass `definedBy`, a table from the value of the identifying component (an OBJECT IDENTIFIER, or an INTEGER as text) to a type, to decode it:
+
+```csharp
+Asn1Schema alg = Asn1Schema.Parse(@"A DEFINITIONS ::= BEGIN
+    AlgorithmIdentifier ::= SEQUENCE { algorithm OBJECT IDENTIFIER, parameters ANY DEFINED BY algorithm OPTIONAL }
+    Curve ::= OBJECT IDENTIFIER
+END");
+
+var parameters = new Dictionary<string, Asn1Type>
+{
+    ["1.2.840.10045.2.1"] = alg.GetType("Curve"), // id-ecPublicKey: the parameters are a curve
+};
+
+Asn1Element a = alg.Decode(data, "AlgorithmIdentifier", definedBy: parameters);
+string curve = a["parameters"]!.DefinedValue!.ObjectIdentifier; // "1.2.840.10045.3.1.7"
+```
+
+**A real example: an X.509 certificate**, with the RFC 5280 modules:
+
+```csharp
+Asn1Schema pkix = Asn1Schema.Parse(
+    File.ReadAllText("PKIX1Explicit88.asn"),
+    File.ReadAllText("PKIX1Implicit88.asn"));
+
+Asn1Element certificate = pkix.Decode(cert.RawData, "Certificate", DecodeOptions.RequireDer);
+
+int version = certificate.Get("tbsCertificate.version")!.Int32;                    // 2 (NamedValue: "v3")
 DateTimeOffset notAfter = certificate.Get("tbsCertificate.validity.notAfter")!.Time; // through the Time CHOICE
 foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.Items)
 {
     string id = extension["extnID"]!.ObjectIdentifier;
-    bool critical = extension["critical"]!.Boolean;                           // FALSE if absent (IsDefault)
+    bool critical = extension["critical"]!.Boolean;                                // FALSE if absent (IsDefault)
 }
 ```
 
-`Asn1Schema.Encode` writes a value of a type from plain .NET values: dictionaries of field names for SEQUENCE and SET, enumerables for SEQUENCE OF and SET OF, `Asn1Choice` for CHOICE, and `bool`, integers, `string`, `byte[]`, `BitString`, `DateTimeOffset` for the simple types. An `Asn1Element` can be given at any level, so a decoded value can be encoded again.
-
-```csharp
-byte[] der = schema.Encode("Extension", new Dictionary<string, object?>
-{
-    ["extnID"] = "2.5.29.15",
-    ["critical"] = false,                          // equal to the DEFAULT: not encoded
-    ["extnValue"] = schema.Encode("KeyUsage", new[] { "digitalSignature", "keyCertSign" }),
-});
-```
-
-* Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag.
-* OPTIONAL and DEFAULT: absent DEFAULT components are given with their default value (`IsDefault`); the encoder leaves out values equal to their DEFAULT (X.690 11.5), and BIT STRINGs with named bits without trailing zero bits (11.2.2).
-* Extensions: components and CHOICE alternatives of later versions are kept (`UnknownExtensions`, a `Chosen` with a null `Choice`) and encoded back.
-* ANY DEFINED BY: pass `definedBy`, a table from the value of the identifying component (OBJECT IDENTIFIER or INTEGER) to a type, to get `DefinedValue`; otherwise ANY values stay nodes.
-* With `RequireDer`/`RequireCer`, the rules that need the schema are checked too: contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits (unless a SIZE constraint applies), SET components in tag order and SET OF components in encoding order, also under implicit tags (e.g. CMS `signedAttrs`).
-* Errors name the path of the value, e.g. `S.b: Not valid DER: BOOLEAN TRUE must be 0xFF`.
-
-* `Encode(element)` builds the encoding from the values, so it is canonical for the rules: a DEFAULT value written out in BER doesn't come back. For a byte-for-byte copy of BER data, use `Encoder.Encode(element.Node, EncodingRules.Ber)`. Elements are read-only: to change a value, give `Encode` a dictionary mixing decoded elements and new values. A `DateTime` without a kind is taken as UTC.
-
 Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Constraints are not checked, nor are the character sets of PrintableString, IA5String and the like when decoding. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
-### Generated C# classes
+### 13. Encoding with a schema
 
-The package includes a source generator: add ASN.1 modules to a project as `AdditionalFiles` (`.asn` or `.asn1`), and it generates a C# class for each type.
+`Asn1Schema.Encode` writes a value of a type from plain .NET values, with the tags, the order and the rules of the schema:
+
+```csharp
+byte[] der = shop.Encode("Order", new Dictionary<string, object?>
+{
+    ["id"] = 42,
+    ["customer"] = "Mario Rossi",
+    ["status"] = "shipped",                           // or 1
+    ["items"] = new[]
+    {
+        new Dictionary<string, object?> { ["code"] = "A-100", ["quantity"] = 2 },
+        new Dictionary<string, object?> { ["code"] = "B-200", ["quantity"] = 1 },
+    },
+    ["payment"] = new Asn1Choice("cash", Asn1Null.Value),
+    // express is left out: absent, so FALSE, its DEFAULT
+});
+// 30 31 80 01 2A 81 0B 4D 61 72 69 6F 20 52 6F 73 73 69 83 01 01 A4 18 30 0A 80 05 41 2D 31 30 30 81 01 02 30 0A ...
+```
+
+| ASN.1 type | .NET value |
+|------------|------------|
+| SEQUENCE, SET | `IDictionary<string, object?>` of component names (or `Asn1Fields`, below) |
+| SEQUENCE OF, SET OF | Any `IEnumerable` of the element values |
+| CHOICE | `new Asn1Choice("alternative", value)` |
+| BOOLEAN | `bool` |
+| INTEGER, ENUMERATED | Any integer type or `BigInteger`; or the name of a named number (`"shipped"`) |
+| NULL | `Asn1Null.Value` |
+| BIT STRING | `BitString`, `byte[]`; with named bits, also the names of the bits set (`new[] { "read", "exec" }`) |
+| OCTET STRING | `byte[]` |
+| OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
+| UTCTime, GeneralizedTime | `DateTimeOffset`, or `DateTime` (taken as UTC if its `Kind` is unspecified) |
+| ANY, open types, REAL, EXTERNAL... | A `Node`, or the encoded bytes |
+| Any type | An `Asn1Element` decoded before |
+
+Absent OPTIONAL components are left out of the dictionary (or given as `null`). DEFAULT components can be left out too; a value equal to the DEFAULT is not written (X.690 11.5). A BIT STRING with named bits is always written without trailing zero bits (11.2.2), whether it is given as bit names, a `BitString` or `byte[]`: `new[] { "read", "exec" }` and `new BitString([0xA0], 0)` both give `03 02 05 A0`. With a SIZE constraint the bits are written as given, because the constraint can require trailing zeros. A missing required component, an unknown named number or an invalid value throw `ArgumentException`, naming the path: `Order: component customer is missing.`
+
+`Encode` also takes an `Asn1Type`, and a third argument for the rules: `shop.Encode("Item", value, EncodingRules.Cer)`.
+
+**Changing a decoded value.** Elements are read-only. Give `Encode` a dictionary that mixes decoded elements and new values:
+
+```csharp
+Asn1Element order = shop.Decode(der, "Order");
+
+byte[] changed = shop.Encode("Order", new Dictionary<string, object?>
+{
+    ["id"] = order["id"],
+    ["customer"] = "Anna Bianchi",                    // the new value
+    ["status"] = order["status"],
+    ["items"] = order["items"],
+});
+
+byte[] same = shop.Encode(order);                    // a decoded element, encoded again
+```
+
+`Encode(element)` builds the encoding from the values, so it is canonical for the rules: a DEFAULT value written out in BER doesn't come back. For a byte-for-byte copy of BER data, use `Encoder.Encode(element.Node, EncodingRules.Ber)`.
+
+**Keeping extensions.** An extensible type (`...`) decoded with an older version of the schema keeps the newer components in `UnknownExtensions`. `Encode(element)` writes them back; to write them with changed values, use `Asn1Fields`, a dictionary that carries them:
+
+```csharp
+Asn1Element old = shop.Decode(dataFromANewerVersion, "Order"); // old.UnknownExtensions: the unknown "note" component
+
+var fields = new Asn1Fields
+{
+    ["id"] = 8,
+    ["customer"] = old["customer"],
+    ["status"] = old["status"],
+    ["items"] = old["items"],
+};
+fields.UnknownExtensions.AddRange(old.UnknownExtensions); // written after the known components
+
+byte[] updated = shop.Encode("Order", fields);           // the newer version still reads its "note"
+```
+
+**Nodes from values.** `ToNode(type, value)` builds the node instead of the bytes, to nest it in nodes built by hand:
+
+```csharp
+Node item = shop.ToNode(shop.GetType("Item"), new Dictionary<string, object?> { ["code"] = "C-1", ["quantity"] = 3 });
+byte[] both = Encoder.Encode(Node.Sequence(item, Node.Null())); // 30 0C 30 08 80 03 43 2D 31 81 01 03 05 00
+```
+
+### 14. Generated C# classes
+
+The package includes a source generator: add ASN.1 modules to a project as `AdditionalFiles` (`.asn` or `.asn1`), and it generates a C# class for each type at compile time.
 
 ```xml
 <ItemGroup>
@@ -294,19 +649,88 @@ The package includes a source generator: add ASN.1 modules to a project as `Addi
 </PropertyGroup>
 ```
 
-Each module gets a namespace (`MyApp.Asn1.PKIX1Explicit88`), with a class per SEQUENCE, SET and CHOICE, an enum per ENUMERATED and BIT STRING with named bits, and a static class (`PKIX1Explicit88Module`) with the OBJECT IDENTIFIER and INTEGER values and `Decode...`/`Encode...` methods for every type.
+The generator needs the .NET 8 SDK (8.0.100) or Visual Studio 17.8, or later; the project itself can target any of the supported frameworks. All the modules in `AdditionalFiles` are parsed together, so they can import from each other.
+
+Each module gets a namespace (`MyApp.Asn1.Shop`), with:
+
+* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)` and `Encode(EncodingRules rules = Der)`;
+* an enum per ENUMERATED and per BIT STRING with named bits;
+* a static class named after the module (`ShopModule`) with the OBJECT IDENTIFIER values as `const string`, the INTEGER values as `const long`, and `Decode...`/`Encode...` methods for every type, also those that have no class (`ShopModule.EncodeStatus(Status.Delivered)`).
+
+With `Shop.asn` from chapter 11:
+
+```csharp
+using MyApp.Asn1.Shop;
+
+var order = new Order
+{
+    Id = 42,
+    Customer = "Mario Rossi",
+    Status = Status.Shipped,
+    Items = [new Item { Code = "A-100", Quantity = 2 }, new Item { Code = "B-200", Quantity = 1 }],
+    Payment = new Payment { Cash = Asn1Null.Value },
+};
+
+byte[] der = order.Encode();                         // the same bytes as shop.Encode in chapter 13
+Order back = Order.Decode(der, DecodeOptions.RequireDer);
+string id = ShopModule.IdShop;                       // "1.2.380.1"
+```
+
+Required components of reference types (`Customer`, `Items`) start as `null` and must be set: `Items` is not created for you, so write `Items = [...]`, not `Items = { ... }`.
+
+| ASN.1 | C# |
+|-------|----|
+| SEQUENCE, SET | `sealed partial class`, a property per component (nullable if OPTIONAL; DEFAULT values as initial values) |
+| CHOICE | `sealed partial class` with `Choice` (an enum of the alternatives) and a nullable property per alternative: setting one chooses it |
+| SEQUENCE OF, SET OF | `List<T>` |
+| ENUMERATED | `enum : long` |
+| BIT STRING with named bits | `[Flags] enum : ulong` (other bits are not kept) |
+| BOOLEAN, NULL | `bool`, `Asn1Null` |
+| INTEGER | `int` or `long` when a range constraint fits (also with value references, e.g. `(0..maxInt)`), otherwise `BigInteger`: `id INTEGER (0..4294967295)` is `long`, `quantity INTEGER (1..1000)` is `int` |
+| OCTET STRING, BIT STRING | `byte[]`, `BitString` |
+| OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
+| UTCTime, GeneralizedTime | `DateTimeOffset` |
+| ANY, open types, types of modules not given, REAL, EXTERNAL | `Node` |
+
+Names follow C#: `tbsCertificate` becomes `TbsCertificate`, `KDC-REQ` becomes `KDCREQ`, `id-shop` becomes `IdShop`; a name already taken gets a number (`Name2`).
+
+**CHOICE.** `Choice` says which alternative is set (`None` if none is); setting an alternative chooses it and clears the others; setting the chosen one to `null` goes back to `None`.
+
+```csharp
+var payment = new Payment { Card = [0x01, 0x02] }; // Choice: Payment.Alternatives.Card
+payment.Cash = Asn1Null.Value;                     // Choice: Cash; Card is now null
+payment.Cash = null;                               // Choice: None
+```
+
+**Extensions.** Classes of extensible types (with `...`) keep what later versions add: SEQUENCE and SET classes in `UnknownExtensions`, CHOICE classes in `UnknownAlternative`; both are encoded back.
+
+**Inner types.** A CHOICE or SEQUENCE written inside a component becomes a nested class, named after the component (`LDAPMessage.ProtocolOpChoice`). Components included with `COMPONENTS OF` are copies, so their inner types are generated again in each class: `BindResponse.ResultCodeKind` and `LDAPResult.ResultCodeKind` are different enums. OCTET STRINGs implicitly tagged as a string type, as in 1988 modules (`UTF8String ::= [UNIVERSAL 12] IMPLICIT OCTET STRING`), are `string`.
+
+**Adding members.** The classes are `partial`, so they can be extended in the same namespace:
+
+```csharp
+namespace MyApp.Asn1.Shop
+{
+    public sealed partial class Order
+    {
+        public string Summary() => $"#{Id} {Customer}, {Items.Count} items";
+    }
+}
+```
+
+**A real example: an X.509 certificate**, with the RFC 5280 modules as `AdditionalFiles`:
 
 ```csharp
 using MyApp.Asn1.PKIX1Explicit88;
 using MyApp.Asn1.PKIX1Implicit88;
 
-Certificate certificate = Certificate.Decode(cert.RawData, MiniBer.DecodeOptions.RequireDer);
+Certificate certificate = Certificate.Decode(cert.RawData, DecodeOptions.RequireDer);
 DateTimeOffset notAfter = certificate.TbsCertificate.Validity.NotAfter.UtcTime!.Value;
 foreach (Extension extension in certificate.TbsCertificate.Extensions!)
 {
     if (extension.ExtnID == PKIX1Implicit88Module.IdCeKeyUsage)
     {
-        KeyUsage usage = PKIX1Implicit88Module.DecodeKeyUsage(extension.ExtnValue); // [Flags] enum
+        KeyUsage usage = PKIX1Implicit88Module.DecodeKeyUsage(extension.ExtnValue); // DigitalSignature, KeyCertSign
     }
 }
 
@@ -318,23 +742,37 @@ var keyUsage = new Extension
 byte[] der = keyUsage.Encode(); // 30 0B 06 03 55 1D 0F 04 04 03 02 02 84
 ```
 
-| ASN.1 | C# |
-|-------|----|
-| SEQUENCE, SET | `sealed partial class`, a property per component (nullable if OPTIONAL; DEFAULT values as initial values) |
-| CHOICE | `sealed partial class` with `Choice` (an enum of the alternatives) and a nullable property per alternative: setting one chooses it |
-| SEQUENCE OF, SET OF | `List<T>` |
-| ENUMERATED | `enum : long` |
-| BIT STRING with named bits | `[Flags] enum : ulong` (other bits are not kept) |
-| BOOLEAN, NULL | `bool`, `Asn1Null` |
-| INTEGER | `int` or `long` when a range constraint fits (also with value references, e.g. `(0..maxInt)`), otherwise `BigInteger` |
-| OCTET STRING, BIT STRING | `byte[]`, `BitString` |
-| OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
-| UTCTime, GeneralizedTime | `DateTimeOffset` |
-| ANY, open types, types of modules not given, REAL, EXTERNAL | `Node` |
+**Diagnostics.** Problems in the modules are reported by the compiler, at the line of the `.asn` file:
 
-Inner types (a CHOICE or SEQUENCE written inside a component) become nested classes, named after the component (`LDAPMessage.ProtocolOpChoice`). Components included with `COMPONENTS OF` are copies, so their inner types are generated again in each class: `BindResponse.ResultCodeKind` and `LDAPResult.ResultCodeKind` are different enums. Extensible types keep the components and alternatives of later versions (`UnknownExtensions`, `UnknownAlternative`) and encode them back. OCTET STRINGs implicitly tagged as a string type, as in 1988 modules (`UTF8String ::= [UNIVERSAL 12] IMPLICIT OCTET STRING`), are `string`.
+| Id | Severity | Meaning |
+|----|----------|---------|
+| MBG001 | Error | ASN.1 error: syntax, unknown type, invalid value. |
+| MBG002 | Warning | Construct not supported (information object classes, parameterization...), or an import from a module not given. |
+| MBG003 | Warning | Part of a type not generated, e.g. a second component without a name. |
+| MBG900 | Error | The generator itself failed: please report it. |
 
-ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` file; unsupported constructs and imports from modules not given as warnings (MBG002). The generator needs the .NET 8 SDK (8.0.100) or Visual Studio 17.8, or later. The classes are generated from the modules embedded in the assembly and decode and encode through `Asn1Schema`.
+An expected MBG002 (a module imported but not needed) can be silenced with `<NoWarn>$(NoWarn);MBG002</NoWarn>`.
+
+The classes are generated from the modules embedded in the assembly, and decode and encode through `Asn1Schema`: they follow the same rules as chapters 12 and 13.
+
+**Referencing the generator from source.** With the package, nothing else is needed. When building against the MiniBer repository instead (`ProjectReference`), reference the generator as an analyzer and make the namespace properties visible to it, as `MiniBer.UnitTests` does:
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="..\MiniBer\MiniBer.csproj" />
+  <ProjectReference Include="..\MiniBer.Generator\MiniBer.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+  <CompilerVisibleProperty Include="MiniBerNamespace" />
+  <CompilerVisibleProperty Include="RootNamespace" />
+</ItemGroup>
+```
+
+### 15. Platforms, AOT and trimming
+
+The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with no dependencies. The same API is available on all of them.
+
+* **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included.
+* **Trimming** (.NET 6 and later): the library is marked trimmable and passes the trim analyzer.
+* **Debugging**: the PDBs are embedded in the assemblies, with the sources; from the version after 2.0.2 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
 
 ## API Reference
 
@@ -345,8 +783,8 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 | `Decode(byte[] data, DecodeOptions decodeOptions)` | `Nodes` | Same as `Decode(data, decodeOptions, DefaultMaxDepth)`. |
 | `Decode(byte[] data)`                              | `Nodes` | Same as `Decode(data, DecodeOptions.None)`. |
 
-| Constant | Value | Description |
-|----------|-------|-------------|
+| Field | Value | Description |
+|-------|-------|-------------|
 | `DefaultMaxDepth` | `64` | Default maximum nesting level. |
 
 ### Enum MiniBer.DecodeOptions
@@ -357,36 +795,30 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 | `RequireDer` | Data must be valid DER. |
 | `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
 
-### Object MiniBer.Schema.Asn1Schema
-| Member | Type | Description |
-|--------|------|-------------|
-| `Parse(params string[] texts)` | `Asn1Schema` | Parses and resolves modules (one or more per text). |
-| `Modules` | `IReadOnlyList<Asn1Module>` | The modules, with `Types`, `Values`, `Imports`, `TagDefault`, `ObjectIdentifier`. |
-| `Diagnostics` | `IReadOnlyList<Asn1Diagnostic>` | Unsupported constructs, imports from missing modules. |
-| `GetType(string name)`, `TryGetType(...)` | `Asn1Type` | A type by `Name` or `Module.Name`. |
-| `GetValue(string name)`, `TryGetValue(...)` | `Asn1ValueAssignment` | A value by `name` or `Module.name`. |
-| `GetModule(string name)` | `Asn1Module?` | A module by name. |
-| `Decode(byte[] data, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Decodes data as a value of the type. |
-| `Decode(Node node, Asn1Type type, definedBy = null)` | `Asn1Element` | Decodes an already decoded node. |
-| `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
-| `Encode(Asn1Element element, EncodingRules rules = Der)` | `byte[]` | Encodes a decoded element again. |
-| `ToNode(Asn1Type type, object? value)` | `Node` | Builds the node of a value, to nest or encode later. |
-
-`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
-
-`Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
-
 ### Object MiniBer.Encoder
 | Method | Return type | Description |
 |--------|-------------|-------------|
 | `Encode(Node node, EncodingRules rules = Der)` | `byte[]` | Encodes a node. |
 | `Encode(IEnumerable<Node> nodes, EncodingRules rules = Der)` | `byte[]` | Encodes nodes one after another (e.g. the result of `Decode`). |
 
+| Field | Value | Description |
+|-------|-------|-------------|
+| `MaxDepth` | `1024` | Maximum nesting level of encoded nodes. |
+
+### Enum MiniBer.EncodingRules
+| Value | Description |
+|-------|-------------|
+| `Ber` | Decoded nodes keep their original form; built nodes get minimal definite lengths and primitive strings, as in DER, but SET and SET OF components stay in the given order. |
+| `Der` | Distinguished Encoding Rules (the default). |
+| `Cer` | Canonical Encoding Rules. |
+
 ### Object MiniBer.Nodes
+A `List<Node>`, with:
+
 | Method | Return type | Description |
 |--------|-------------|-------------|
 | `Search(int tagNumber)`                 | `Nodes` | Search all nodes based on `TagNumber` property. |
-| `Search(byte[] identifierOctects)`      | `Nodes` | Search all nodes, based on `IdentifierOctects` property. |
+| `Search(byte[] identifierOctects)`      | `Nodes` | Search all nodes, based on `IdentifierOctets` property. |
 | `this[params byte[] identifierOctects]` | `Nodes` | Same as `Search(byte[] identifierOctects)`. |
 | `SearchPath(params int[] path)`         | `Node?` | Searches a node on a path of indexes. Returns `null` if the path is empty or an index doesn't exist. |
 | `Search(int tagNumber, bool recursive)` | `Nodes` | Same as `Search(int)`, also on inner nodes if `recursive`. |
@@ -403,7 +835,7 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 | `Tag`                | `Tag`          | Class and tag number. |
 | `IsConstructed`      | `bool`         | `true` if `ContentType` is `Constructed`. |
 | `Offset`             | `int`          | Offset of the node on the decoded data. |
-| `IdentifierOctets`   | `List<byte>?`  | The original identifier octects. |
+| `IdentifierOctets`   | `List<byte>?`  | The original identifier octets. |
 | `Class`              | `Classes`      | Class of the node. |
 | `ContentType`        | `ContentTypes` | Content type of the node. |
 | `Nodes`              | `Nodes?`       | Inner nodes of the node. |
@@ -412,17 +844,23 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 | `LengthOctets`       | `List<byte>?`  | The original length octets. |
 | `Contents`           | `byte[]?`      | Data contents. |
 
+| Field | Value | Description |
+|-------|-------|-------------|
+| `MaxOidSubidentifierOctets` | `64` | Longest OBJECT IDENTIFIER subidentifier the readers accept. |
+
 | Method | Return type | Description |
 |--------|-------------|-------------|
 | `TryParseSubNodes(DecodeOptions decodeOptions)` | `bool` | Try parse `Contents` property to the `Nodes` property. |
 | `TryParseSubNodes()` | `bool` | Same as `TryParseSubNodes(decodeOptions: DecodeOptions.None)`. |
+| `Implicit(Tag tag)` | `Node` | A copy with the tag replaced (`[n] IMPLICIT`). |
+| `Explicit(Tag tag)` | `Node` | A constructed node with the given tag, wrapping this one (`[n] EXPLICIT`). |
 
 `IndefinitiveLength` and `LengthOctects` still work, marked `[Obsolete]`.
 
 | Factory method | ASN.1 type |
 |----------------|------------|
 | `Node.Create(Tag tag, byte[] contents)` | Any primitive node |
-| `Node.Create(Tag tag, params Node[] nodes)` | Any constructed node |
+| `Node.Create(Tag tag, params Node[] nodes)`, `Node.Create(Tag tag, IEnumerable<Node> nodes)` | Any constructed node |
 | `Node.Sequence(params Node[] nodes)` | SEQUENCE, SEQUENCE OF |
 | `Node.Set(params Node[] nodes)` | SET (DER/CER: sorted by tag) |
 | `Node.SetOf(params Node[] nodes)` | SET OF (DER/CER: sorted by encoding) |
@@ -439,10 +877,7 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 | `Node.UtcTime(DateTimeOffset value)` | UTCTime (years 1950 to 2049) |
 | `Node.GeneralizedTime(DateTimeOffset value)` | GeneralizedTime |
 
-| Method | Return type | Description |
-|--------|-------------|-------------|
-| `Implicit(Tag tag)` | `Node` | A copy with the tag replaced (`[n] IMPLICIT`). |
-| `Explicit(Tag tag)` | `Node` | A constructed node with the given tag, wrapping this one (`[n] EXPLICIT`). |
+`Sequence`, `Set` and `SetOf` also take an `IEnumerable<Node>`.
 
 | Reader | Return type | ASN.1 type |
 |--------|-------------|------------|
@@ -459,6 +894,58 @@ ASN.1 errors are reported as compiler errors (MBG001) at the line of the `.asn` 
 | `ReadString(UniversalTypes stringType)` | `string` | Character string of the given type (implicitly tagged strings) |
 | `ReadUtcTime()` | `DateTimeOffset` | UTCTime (years 50-99 are 19xx, 00-49 are 20xx) |
 | `ReadGeneralizedTime()` | `DateTimeOffset` | GeneralizedTime (no zone: offset 0) |
+
+### Struct MiniBer.Tag
+| Member | Description |
+|--------|-------------|
+| `Tag(Classes tagClass, int number)` | A tag. |
+| `Class`, `Number` | Class and number. |
+| `Universal(UniversalTypes)`, `Application(int)`, `Context(int)`, `Private(int)` | Tags of each class. |
+| `Boolean`, `Integer`, `BitString`, `OctetString`, `Null`, `ObjectIdentifier`, `Enumerated`, `Utf8String`, `Sequence`, `Set`, `PrintableString`, `IA5String`, `UtcTime`, `GeneralizedTime`, `BmpString` | Universal tags. |
+| `==`, `!=`, `Equals` | Same class and number. |
+| `ToString()` | ASN.1 notation: `[UNIVERSAL 16]`, `[APPLICATION 1]`, `[3]`, `[PRIVATE 2]`. |
+
+### Object MiniBer.BitString
+| Member | Type | Description |
+|--------|------|-------------|
+| `BitString(byte[] bytes, int unusedBits)` | | Throws `ArgumentOutOfRangeException` if `unusedBits` is not 0 to 7, or not 0 for empty `bytes`. |
+| `Bytes` | `byte[]` | The bits, packed: the first bit is the most significant bit of `Bytes[0]`. |
+| `UnusedBits` | `int` | Unused bits at the end of the last byte. |
+| `Length` | `int` | Number of bits. |
+| `this[int index]` | `bool` | A bit (0 = first). |
+| `ToString()` | `string` | The bits as `0` and `1`. |
+
+### Exceptions
+| Exception | Description |
+|-----------|-------------|
+| `MiniBer.Asn1ParseException` | Invalid data. |
+| `MiniBer.UnexpectedEndOfStreamException` | The data ends too early. Derives from `Asn1ParseException`. |
+| `MiniBer.Schema.Asn1SchemaException` | Invalid ASN.1 module text. `ModuleName`, `Line`, `Column`. |
+
+### Object MiniBer.Schema.Asn1Schema
+| Member | Type | Description |
+|--------|------|-------------|
+| `Parse(params string[] texts)`, `Parse(IEnumerable<string> texts)` | `Asn1Schema` | Parses and resolves modules (one or more per text). |
+| `Modules` | `IReadOnlyList<Asn1Module>` | The modules, with `Types`, `Values`, `Imports`, `TagDefault`, `ObjectIdentifier`. |
+| `Diagnostics` | `IReadOnlyList<Asn1Diagnostic>` | Unsupported constructs, imports from missing modules (`Message`, `ModuleName`, `Line`, `Column`). |
+| `GetType(string name)`, `TryGetType(...)` | `Asn1Type` | A type by `Name` or `Module.Name`. |
+| `GetValue(string name)`, `TryGetValue(...)` | `Asn1ValueAssignment` | A value by `name` or `Module.name`. |
+| `GetModule(string name)` | `Asn1Module?` | A module by name. |
+| `Decode(byte[] data, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Decodes data as a value of the type. |
+| `Decode(byte[] data, Asn1Type type, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Same, with the type. |
+| `Decode(Node node, Asn1Type type, definedBy = null)` | `Asn1Element` | Decodes an already decoded node. |
+| `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
+| `Encode(Asn1Type type, object? value, EncodingRules rules = Der)` | `byte[]` | Same, with the type. |
+| `Encode(Asn1Element element, EncodingRules rules = Der)` | `byte[]` | Encodes a decoded element again. |
+| `ToNode(Asn1Type type, object? value)` | `Node` | Builds the node of a value, to nest or encode later. |
+
+`definedBy` is an `IReadOnlyDictionary<string, Asn1Type>`.
+
+`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
+
+`Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `IsExtensible`, `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
+
+Values for `Encode`: `Asn1Choice(string alternative, object? value)` for a CHOICE, `Asn1Null.Value` for NULL, `Asn1Fields` (a `Dictionary<string, object?>` with `UnknownExtensions`) for a SEQUENCE or SET with components of later versions.
 
 ## Building the package
 

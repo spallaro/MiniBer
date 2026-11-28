@@ -5,6 +5,7 @@ Unreleased
 Changed
 - Source Link: the PDBs map the sources to GitHub at the built commit, so a debugger can step into them; the package metadata names the repository and the commit.
 - Deterministic release builds: the same commit gives the same assemblies in any folder and checkout (fixed copyright year, normalized paths, line endings pinned by .gitattributes).
+- README: a complete guide, in 15 chapters, to all the features (nodes, reading values, strict DER/CER, untrusted data, building and encoding, ASN.1 modules, schema decoding and encoding, generated classes), with every example checked by running it; API reference completed.
 
 Fixed
 - Asn1Schema.Encode: a BIT STRING with named bits given as a BitString or byte[] (or a decoded element) kept its trailing zero bits, so the DER and CER output was rejected by Decode with RequireDer/RequireCer (X.690 11.2.2). It is now written without them, as when given as bit names; unchanged with a SIZE constraint.
