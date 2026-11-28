@@ -1,5 +1,13 @@
 Changelog for MiniBer
 
+Version 2.0.2
+
+Changed
+- The assemblies in the package are strong-name signed (public key token cf4485e69f785a73): MiniBer.dll for every target framework and the MiniBer.Generator analyzer. Versions up to 2.0.1 were not signed.
+
+Fixed
+- Packing without building (pack with the no-build option) failed with NETSDK1085, because the package target asked to build the generator.
+
 Version 2.0.1
 
 Changed
