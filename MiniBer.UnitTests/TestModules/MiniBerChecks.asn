@@ -1,0 +1,9 @@
+-- Test module of MiniBer (MIT license, like the rest of the repository): cases for the generated
+-- classes that the RFC modules do not have. See HardeningTests.cs.
+MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Small ::= SEQUENCE { n INTEGER (1..1000), level Level, wide INTEGER (0..maxWide) }
+    Level ::= ENUMERATED { low(0), high(1) }
+    Grade ::= ENUMERATED { a(0), b(1), ... }
+    Pick ::= CHOICE { none NULL, some INTEGER }
+    maxWide INTEGER ::= 5000000000
+END

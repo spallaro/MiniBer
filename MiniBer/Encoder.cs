@@ -226,6 +226,10 @@ namespace MiniBer
 
         private static void WriteIdentifier(Node node, EncodingRules rules, bool constructed, List<byte> output)
         {
+            if (node.TagNumber < 0)
+            {
+                throw new InvalidOperationException($"A node has a negative tag number ({node.TagNumber}).");
+            }
             // BER keeps the original identifier octets when they still match (e.g. non-minimal tag numbers).
             if (rules == EncodingRules.Ber &&
                 TlvWriter.IdentifierMatches(node.IdentifierOctets, node.Class, node.TagNumber, constructed))

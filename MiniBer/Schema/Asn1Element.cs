@@ -145,9 +145,22 @@ namespace MiniBer.Schema
             ? b
             : throw NotA("INTEGER or ENUMERATED");
 
-        public int Int32 => (int)Integer;
+        public int Int32 => Integer is var value && value >= int.MinValue && value <= int.MaxValue
+            ? (int)value
+            : throw TooLarge("an Int32");
 
-        public long Int64 => (long)Integer;
+        public long Int64 => Integer is var value && value >= long.MinValue && value <= long.MaxValue
+            ? (long)value
+            : throw TooLarge("an Int64");
+
+        /// <summary>
+        /// The value came from the data, so this is an error of the data, like in Node.ReadInt32():
+        /// Asn1ParseException, not OverflowException. The value is not written: it can be huge.
+        /// </summary>
+        private Asn1ParseException TooLarge(string what) =>
+            new(Read().Node is Node node
+                ? $"{Name}: the value doesn't fit {what} (offset {node.Offset})."
+                : $"{Name}: the value doesn't fit {what}.");
 
         /// <summary>
         /// Character strings and times (as written).

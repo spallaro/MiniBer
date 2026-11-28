@@ -189,17 +189,22 @@ namespace MiniBer.Schema
             }
         }
 
-        private static bool SameValue(object? a, object? b) => a switch
+        /// <param name="namedBits">The type is a BIT STRING with named bits: trailing zero bits don't
+        /// change its value (X.680 22.7). Without named bits, they do.</param>
+        private static bool SameValue(object? a, object? b, bool namedBits) => a switch
         {
             null => false,
             bool x => b is bool y && x == y,
             BigInteger x => b is BigInteger y && x == y,
             string x => b is string y && x == y,
             byte[] x => b is byte[] y && x.SequenceEqual(y),
-            // Trailing zero bits don't change a BIT STRING value with named bits (X.680 22.7).
-            BitString x => b is BitString y && x.ToString().TrimEnd('0') == y.ToString().TrimEnd('0'),
+            BitString x => b is BitString y && (namedBits
+                ? x.ToString().TrimEnd('0') == y.ToString().TrimEnd('0')
+                : x.ToString() == y.ToString()),
             _ => false,
         };
+
+        private static bool HasNamedBits(Asn1Type type) => type.Resolve()?.NamedNumbers.Count > 0;
 
         // ---------------------------------------------------------------
         // Decoder.
@@ -213,9 +218,14 @@ namespace MiniBer.Schema
                 Asn1Type? t = position;
                 Node n = node;
                 bool matched = false; // the outermost tag of the next level was replaced by an implicit tag
+                List<Asn1Type>? ranges = null; // value ranges written at the position or at a reference behind it
                 for (int guard = 0; ; guard++)
                 {
                     if (guard > 1000) throw Error(path, "references loop", node);
+                    if (t != null && t.HasValueRange && strict != null)
+                    {
+                        (ranges ??= []).Add(t);
+                    }
                     if (t == null)
                     {
                         // Import from a module that was not given.
@@ -289,6 +299,8 @@ namespace MiniBer.Schema
                         break;
                     default:
                         Guard(path, () => ReadPrimitive(element, t, n));
+                        CheckEnumerated(t, element, path, n);
+                        CheckValueRanges(ranges, t, element, path, n);
                         CheckNamedBits(position, t, element, path, n);
                         break;
                 }
@@ -345,6 +357,42 @@ namespace MiniBer.Schema
                     default:
                         element.Value = n; // REAL, EXTERNAL, EMBEDDED PDV, CHARACTER STRING: as a node
                         break;
+                }
+            }
+
+            /// <summary>
+            /// X.680 20: the values of an ENUMERATED are its enumeration items; others can only come from
+            /// a later version of an extensible type. Like an unknown CHOICE alternative, an unknown item
+            /// of a type that is not extensible is an error in every mode.
+            /// </summary>
+            private static void CheckEnumerated(Asn1Type t, Asn1Element element, string path, Node n)
+            {
+                if (t.Kind == Asn1TypeKind.Enumerated && !t.IsExtensible && t.NamedNumbers.Count > 0 &&
+                    element.NamedValue == null)
+                {
+                    throw Error(path, $"the value is not an item of {t}", n);
+                }
+            }
+
+            /// <summary>
+            /// Strict decoding: an INTEGER must be within its value range constraints (X.680 51.4). Like
+            /// the character sets, not a rule of DER or CER alone, but checked when strictly valid data
+            /// is asked for.
+            /// </summary>
+            private void CheckValueRanges(List<Asn1Type>? ranges, Asn1Type t, Asn1Element element, string path, Node n)
+            {
+                if (ranges == null || strict is not EncodingRules rules || t.Kind != Asn1TypeKind.Integer ||
+                    element.Value is not BigInteger value)
+                {
+                    return;
+                }
+                foreach (var range in ranges)
+                {
+                    if ((range.RangeMinimum is BigInteger minimum && value < minimum) ||
+                        (range.RangeMaximum is BigInteger maximum && value > maximum))
+                    {
+                        throw Error(path, $"Not valid {rules.ToString().ToUpperInvariant()}: the INTEGER is out of the range {range.Constraint} (X.680 51.4)", n);
+                    }
                 }
             }
 
@@ -516,7 +564,7 @@ namespace MiniBer.Schema
             private void CheckNotDefault(Asn1Component c, Asn1Element field, string path, Node node)
             {
                 if (strict is EncodingRules rules && c.DefaultValue != null &&
-                    SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), field.Value))
+                    SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), field.Value, HasNamedBits(c.Type)))
                 {
                     throw Error($"{path}.{c.Name}", $"Not valid {rules.ToString().ToUpperInvariant()}: a value equal to the DEFAULT must not be encoded (11.5)", node);
                 }
@@ -736,7 +784,7 @@ namespace MiniBer.Schema
                         continue;
                     }
                     // X.690 11.5: a value equal to the DEFAULT is not encoded.
-                    if (c.DefaultValue != null && SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), Normalize(c.Type.Resolve(), v)))
+                    if (c.DefaultValue != null && SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), Normalize(c.Type.Resolve(), v), HasNamedBits(c.Type)))
                     {
                         continue;
                     }

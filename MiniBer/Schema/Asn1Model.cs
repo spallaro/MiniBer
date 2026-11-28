@@ -459,6 +459,19 @@ namespace MiniBer.Schema
         /// </summary>
         public string? Constraint { get; internal set; }
 
+        /// <summary>
+        /// True when Constraint is a single value range, "(lower..upper)", whose bounds could be
+        /// resolved (numbers, MIN, MAX, INTEGER value references) and that is not extensible.
+        /// </summary>
+        internal bool HasValueRange { get; set; }
+
+        /// <summary>
+        /// Bounds of the value range; null for MIN and MAX.
+        /// </summary>
+        internal BigInteger? RangeMinimum { get; set; }
+
+        internal BigInteger? RangeMaximum { get; set; }
+
         public int Line { get; }
         public int Column { get; }
 

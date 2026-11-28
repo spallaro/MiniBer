@@ -222,6 +222,49 @@ namespace MiniBer.Schema
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveDefaults);
                 }
+
+                // 5. Value ranges of INTEGER types (needs the values).
+                foreach (var module in schema.modules)
+                {
+                    foreach (var type in module.types.Values) Walk(type, ResolveValueRange);
+                }
+            }
+
+            /// <summary>
+            /// "(lower..upper)" alone: other constraints (unions, extensible ranges, SIZE, FROM...) are
+            /// left as text.
+            /// </summary>
+            private void ResolveValueRange(Asn1Type type)
+            {
+                var text = type.Constraint?.Trim();
+                if (text == null || text.Length < 2 || text[0] != '(' || text[text.Length - 1] != ')') return;
+                var parts = text.Substring(1, text.Length - 2).Split(new[] { ".." }, StringSplitOptions.None);
+                if (parts.Length != 2) return;
+                if (!TryBound(parts[0].Trim(), "MIN", type.Module, out var minimum) ||
+                    !TryBound(parts[1].Trim(), "MAX", type.Module, out var maximum))
+                {
+                    return;
+                }
+                type.RangeMinimum = minimum;
+                type.RangeMaximum = maximum;
+                type.HasValueRange = true;
+            }
+
+            private bool TryBound(string text, string unbounded, Asn1Module module, out BigInteger? bound)
+            {
+                bound = null;
+                if (text == unbounded) return true;
+                if (BigInteger.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var number))
+                {
+                    bound = number;
+                    return true;
+                }
+                if (text.Length > 0 && char.IsLower(text[0]) && FindValue(text, module)?.Value.Number is BigInteger value)
+                {
+                    bound = value;
+                    return true;
+                }
+                return false;
             }
 
             /// <summary>

@@ -255,6 +255,7 @@ Checked rules:
 * Strings: DER: primitive; CER: primitive up to 1000 octets, otherwise 1000-octet primitive segments. BIT STRING unused bits set to zero.
 * UTCTime `YYMMDDHHMMSSZ`; GeneralizedTime `YYYYMMDDHHMMSS[.f]Z`, without trailing zeros in the fraction.
 * Characters: valid UTF-8 for UTF8String; BMPString and UniversalString of the right length, without surrogates in a BMPString; only the allowed characters in NumericString, PrintableString, IA5String and VisibleString (e.g. no `@` in a PrintableString). This is not a rule of DER or CER alone, but strictly valid data can't hold characters its type doesn't allow. Without a strict option these are found only when the value is read (UTF-8, lengths) or not at all (character sets).
+* With a schema: an INTEGER must be within its value range, when the constraint is a single range such as `(1..1000)`, `(0..MAX)` or `(0..maxValue)` (chapter 12).
 * SET components in tag order or in encoding order. Without the schema, SET and SET OF look the same, so either order is accepted.
 
 Rules on contents apply to universal nodes only: the type of an implicitly tagged node (e.g. `[0] IMPLICIT INTEGER`) is unknown without the schema, so only its identifier and length octets are checked. `Decoder` doesn't check the rules that need the schema: contents of implicitly tagged values, omission of DEFAULT values (11.5), trailing zero bits of named-bit BIT STRINGs (11.2.2), SET versus SET OF order. `Asn1Schema.Decode` with the same options checks them (chapter 12).
@@ -289,7 +290,7 @@ Exceptions:
 | `UnexpectedEndOfStreamException` | Data ends before a value does (derives from `Asn1ParseException`, so catching that is enough). |
 | `Asn1SchemaException` | Invalid ASN.1 module text, with `ModuleName`, `Line` and `Column` (chapter 11). |
 | `ArgumentException` | Invalid values given to the library: a character not allowed in a PrintableString, a missing component or an unknown named number when encoding with a schema, `RequireDer \| RequireCer`. |
-| `InvalidOperationException` | An `Asn1Element` read as the wrong type, e.g. `Boolean` on a string (chapter 12). |
+| `InvalidOperationException` | An `Asn1Element` read as the wrong type, e.g. `Boolean` on a string (chapter 12); a node with a negative `TagNumber` given to the encoder. |
 
 ```csharp
 try
@@ -324,7 +325,7 @@ Node node = Node.Sequence(
 | `Node.BitString(BitString)`, `Node.BitString(byte[] bytes, int unusedBits = 0)` | BIT STRING |
 | `Node.OctetString(byte[])` | OCTET STRING |
 | `Node.ObjectIdentifier(string)`, `Node.RelativeObjectIdentifier(string)` | OBJECT IDENTIFIER, RELATIVE-OID |
-| `Node.Utf8String`, `Node.PrintableString`, `Node.IA5String` | Character strings |
+| `Node.Utf8String`, `Node.PrintableString`, `Node.IA5String` | Character strings (`ArgumentException` for a character the type can't hold, an unpaired surrogate included) |
 | `Node.String(UniversalTypes type, string)` | Any character string type, checked against its character set (`ArgumentException` otherwise) |
 | `Node.UtcTime(DateTimeOffset)`, `Node.GeneralizedTime(DateTimeOffset)` | Times, written in UTC (`Z`); UTCTime only for years 1950 to 2049 |
 | `Node.Sequence(...)`, `Node.Set(...)`, `Node.SetOf(...)` | SEQUENCE (also SEQUENCE OF), SET, SET OF |
@@ -342,7 +343,9 @@ Node.Create(Tag.Application(5), [0x01, 0x02]);            // 45 02 01 02
 Node.Create(Tag.Private(3), Node.Null(), Node.Boolean(false)); // E3 05 05 00 01 01 00
 ```
 
-`Implicit` returns a copy with the tag replaced; `Explicit` wraps the node in a constructed one. Nodes are not frozen: built constructed nodes keep a copy of their DER contents in `Contents`, computed when they are created.
+`Implicit` returns a copy with the tag replaced; `Explicit` wraps the node in a constructed one. `Node.Create(tag, contents)` copies the contents.
+
+Nodes are not frozen, and `Length`, `LengthOctets` and `Contents` of a constructed node are a snapshot: of the decoded data, or of the DER contents computed when the node was built. Changing the inner nodes afterwards doesn't update them. The encoder always works from `Nodes`, so its output is right; read `Encoder.Encode(node)` rather than `Length` or `Contents` after a change.
 
 `Set` and `SetOf` differ only in the order DER and CER give them: SET components by tag, SET OF components by encoding.
 
@@ -492,7 +495,7 @@ What an `Asn1Element` gives:
 | `Type`, `Definition`, `Kind` | The type at this position (with its tag), the resolved definition, its kind. |
 | `Node` | The node the value came from, with its `Offset`. |
 | `Value` | The value as an object: `bool`, `BigInteger` (INTEGER and ENUMERATED), `string`, `byte[]`, `BitString`, `DateTimeOffset`, a `Node` for ANY and open types; `null` for NULL and for constructed types. |
-| `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `ObjectIdentifier`, `Time` | The value, typed. The wrong one throws `InvalidOperationException`: `customer is UTF8String, not BOOLEAN.` |
+| `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `ObjectIdentifier`, `Time` | The value, typed. The wrong one throws `InvalidOperationException`: `customer is UTF8String, not BOOLEAN.` `Int32` and `Int64` throw `Asn1ParseException` when the INTEGER in the data doesn't fit them. |
 | `NamedValue`, `NamedBits` | The name of an INTEGER or ENUMERATED value; the names of the bits set in a BIT STRING. |
 | `Fields`, `this[name]` | SEQUENCE and SET components; `this[name]` is `null` for a name that doesn't exist. |
 | `Items` | SEQUENCE OF and SET OF elements. |
@@ -507,9 +510,10 @@ What an `Asn1Element` gives:
 * Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag. SEQUENCE, SET, SEQUENCE OF and SET OF values must be constructed, also under an implicit tag.
 * OPTIONAL and DEFAULT: an absent OPTIONAL component is not in `Fields` (`this[name]` gives `null`); an absent DEFAULT component is given with its default value and `IsDefault`.
 * Extensions: components and CHOICE alternatives of later versions are kept (`UnknownExtensions`, a `Chosen` with a null `Choice`) and encoded back.
+* ENUMERATED: a value that is not one of the items throws, unless the type is extensible (`...`): then it is kept, with a null `NamedValue`.
 * Errors name the path of the value, e.g. `Order: component customer ([1] IMPLICIT UTF8String) is missing (offset 0).`
 
-**Strict rules.** With `RequireDer`/`RequireCer`, the rules that need the schema are checked too: contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits (unless a SIZE constraint applies), SET components in tag order and SET OF components in encoding order, also under implicit tags (e.g. CMS `signedAttrs`).
+**Strict rules.** With `RequireDer`/`RequireCer`, the rules that need the schema are checked too: contents of implicitly tagged values, DEFAULT values not encoded, named-bit BIT STRINGs without trailing zero bits (unless a SIZE constraint applies), SET components in tag order and SET OF components in encoding order, also under implicit tags (e.g. CMS `signedAttrs`). An INTEGER must also be within its value range: `INTEGER (1..1000)` rejects 5000 with `the INTEGER is out of the range (1..1000)`. Only single ranges are interpreted, with numbers, `MIN`, `MAX` or INTEGER value references as bounds, at the position and through references; extensible ranges (`(1..10, ...)`), unions and the other constraints are not.
 
 ```csharp
 // S ::= SEQUENCE { a INTEGER, b BOOLEAN DEFAULT FALSE }, AUTOMATIC TAGS, with b written as FALSE.
@@ -552,7 +556,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Constraints are not checked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Other constraints (SIZE, FROM, unions, single values) are not checked, and no constraint is checked without a strict option or when encoding. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 
@@ -590,7 +594,7 @@ byte[] der = shop.Encode("Order", new Dictionary<string, object?>
 | ANY, open types, REAL, EXTERNAL... | A `Node`, or the encoded bytes |
 | Any type | An `Asn1Element` decoded before |
 
-Absent OPTIONAL components are left out of the dictionary (or given as `null`). DEFAULT components can be left out too; a value equal to the DEFAULT is not written (X.690 11.5). A BIT STRING with named bits is always written without trailing zero bits (11.2.2), whether it is given as bit names, a `BitString` or `byte[]`: `new[] { "read", "exec" }` and `new BitString([0xA0], 0)` both give `03 02 05 A0`. With a SIZE constraint the bits are written as given, because the constraint can require trailing zeros. A missing required component, an unknown named number or an invalid value throw `ArgumentException`, naming the path: `Order: component customer is missing.`
+Absent OPTIONAL components are left out of the dictionary (or given as `null`). DEFAULT components can be left out too; a value equal to the DEFAULT is not written (X.690 11.5). For a BIT STRING without named bits, trailing zero bits are part of the value: `'1010'B` is not the DEFAULT `'101'B`. A BIT STRING with named bits is always written without trailing zero bits (11.2.2), whether it is given as bit names, a `BitString` or `byte[]`: `new[] { "read", "exec" }` and `new BitString([0xA0], 0)` both give `03 02 05 A0`. With a SIZE constraint the bits are written as given, because the constraint can require trailing zeros. A missing required component, an unknown named number or an invalid value throw `ArgumentException`, naming the path: `Order: component customer is missing.`
 
 `Encode` also takes an `Asn1Type`, and a third argument for the rules: `shop.Encode("Item", value, EncodingRules.Cer)`.
 
@@ -694,7 +698,9 @@ Required components of reference types (`Customer`, `Items`) start as `null` and
 | UTCTime, GeneralizedTime | `DateTimeOffset` |
 | ANY, open types, types of modules not given, REAL, EXTERNAL | `Node` |
 
-Names follow C#: `tbsCertificate` becomes `TbsCertificate`, `KDC-REQ` becomes `KDCREQ`, `id-shop` becomes `IdShop`; a name already taken gets a number (`Name2`).
+Names follow C#: `tbsCertificate` becomes `TbsCertificate`, `KDC-REQ` becomes `KDCREQ`, `id-shop` becomes `IdShop`; a name already taken gets a number (`Name2`): a CHOICE alternative called `none` becomes `None2`, because `Alternatives.None` means that nothing is chosen.
+
+**Values out of their types.** `Decode` throws `Asn1ParseException` when an INTEGER doesn't fit the `int` or `long` of its property, and when an ENUMERATED is not one of the items (an extensible ENUMERATED keeps it, as an enum value without a name). A value that fits the property but is out of its range, such as 5000 for `INTEGER (1..1000)`, is rejected only with `DecodeOptions.RequireDer` or `RequireCer`. `Encode` doesn't check ranges.
 
 **CHOICE.** `Choice` says which alternative is set (`None` if none is); setting an alternative chooses it and clears the others; setting the chosen one to `null` goes back to `None`.
 

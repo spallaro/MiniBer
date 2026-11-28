@@ -1,4 +1,6 @@
+using System.Numerics;
 using MiniBer.Schema;
+using MiniBer.UnitTests.Generated.MiniBerChecks;
 
 namespace MiniBer.UnitTests
 {
@@ -227,6 +229,196 @@ namespace MiniBer.UnitTests
             var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "T", DecodeOptions.RequireDer));
             StringAssert.Contains(ex.Message, "T.name");
             StringAssert.Contains(ex.Message, "0x40");
+        }
+
+        // ---------------------------------------------------------------
+        // ENUMERATED items, INTEGER ranges, integers that don't fit.
+        // ---------------------------------------------------------------
+
+        private static readonly Lazy<Asn1Schema> Checks = new(() => Asn1Schema.Parse(@"
+            C DEFINITIONS ::= BEGIN
+                Level ::= ENUMERATED { low(0), high(1) }
+                Grade ::= ENUMERATED { a(0), b(1), ... }
+                Small ::= INTEGER (1..1000)
+                Smaller ::= Small (1..10)
+                Signed ::= INTEGER (-5..MAX)
+                UpTo ::= INTEGER (MIN..top)
+                Open ::= INTEGER (1..10, ...)
+                Either ::= INTEGER (1..10 | 20..30)
+                top INTEGER ::= 7
+                S ::= SEQUENCE { n [0] IMPLICIT INTEGER (1..3) }
+            END"));
+
+        [TestMethod]
+        public void Decode_EnumeratedValueThatIsNotAnItem_Throws()
+        {
+            Assert.AreEqual("high", Checks.Value.Decode(Hex("0A 01 01"), "Level").NamedValue);
+
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => Checks.Value.Decode(Hex("0A 01 4D"), "Level"));
+            StringAssert.Contains(ex.Message, "is not an item of");
+
+            // Extensible: an item of a later version.
+            var later = Checks.Value.Decode(Hex("0A 01 4D"), "Grade", DecodeOptions.RequireDer);
+            Assert.AreEqual(77, later.Int32);
+            Assert.IsNull(later.NamedValue);
+        }
+
+        [TestMethod]
+        [DataRow("02 01 00", "Small")]      // below
+        [DataRow("02 02 13 88", "Small")]   // 5000
+        [DataRow("02 01 0B", "Smaller")]    // 11: within Small, out of its own range
+        [DataRow("02 02 03 E9", "Smaller")] // 1001: out of the range of the type it refers to
+        [DataRow("02 01 FA", "Signed")]     // -6
+        [DataRow("02 01 08", "UpTo")]       // above the value reference
+        public void Decode_Strict_IntegerOutOfItsRange_Throws(string data, string type)
+        {
+            Checks.Value.Decode(Hex(data), type); // not checked without a strict option
+
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => Checks.Value.Decode(Hex(data), type, DecodeOptions.RequireDer));
+            StringAssert.Contains(ex.Message, "out of the range");
+            Assert.ThrowsException<Asn1ParseException>(() => Checks.Value.Decode(Hex(data), type, DecodeOptions.RequireCer));
+        }
+
+        [TestMethod]
+        [DataRow("02 01 01", "Small")]
+        [DataRow("02 02 03 E8", "Small")]
+        [DataRow("02 01 0A", "Smaller")]
+        [DataRow("02 01 FB", "Signed")]
+        [DataRow("02 09 01 00 00 00 00 00 00 00 00", "Signed")] // MAX: no upper bound
+        [DataRow("02 01 07", "UpTo")]
+        [DataRow("02 09 FF 00 00 00 00 00 00 00 00", "UpTo")]   // MIN: no lower bound
+        [DataRow("02 01 63", "Open")]                           // extensible: not checked
+        [DataRow("02 01 0F", "Either")]                         // unions are not interpreted
+        public void Decode_Strict_IntegerWithinItsRange_Passes(string data, string type)
+        {
+            Checks.Value.Decode(Hex(data), type, DecodeOptions.RequireDer);
+        }
+
+        [TestMethod]
+        public void Decode_Strict_IntegerRangeUnderAnImplicitTag()
+        {
+            Assert.AreEqual(3, Checks.Value.Decode(Hex("30 03 80 01 03"), "S", DecodeOptions.RequireDer)["n"]!.Int32);
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => Checks.Value.Decode(Hex("30 03 80 01 04"), "S", DecodeOptions.RequireDer));
+            StringAssert.Contains(ex.Message, "S.n");
+        }
+
+        [TestMethod]
+        public void Element_IntegerThatDoesNotFit_ThrowsAsn1ParseException()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= INTEGER END");
+            var big = schema.Decode(Hex("02 09 01 00 00 00 00 00 00 00 00"), "T"); // 2^64
+
+            Assert.AreEqual(BigInteger.Pow(2, 64), big.Integer);
+            StringAssert.Contains(Assert.ThrowsException<Asn1ParseException>(() => big.Int32).Message, "doesn't fit an Int32");
+            StringAssert.Contains(Assert.ThrowsException<Asn1ParseException>(() => big.Int64).Message, "doesn't fit an Int64");
+
+            var five = schema.Decode(Hex("02 05 01 00 00 00 00"), "T"); // 2^32
+            Assert.AreEqual(4294967296L, five.Int64);
+            Assert.ThrowsException<Asn1ParseException>(() => five.Int32);
+            Assert.AreEqual(int.MinValue, schema.Decode(Hex("02 04 80 00 00 00"), "T").Int32);
+        }
+
+        [TestMethod]
+        public void Generated_ValuesOutOfTheirTypes_ThrowAsn1ParseException()
+        {
+            // Small ::= SEQUENCE { n INTEGER (1..1000), level Level, wide INTEGER (0..maxWide) }
+            var valid = new Small { N = 5, Level = Level.High, Wide = 5000000000 };
+            var back = Small.Decode(valid.Encode(), DecodeOptions.RequireDer);
+            Assert.AreEqual(5, back.N);
+            Assert.AreEqual(Level.High, back.Level);
+            Assert.AreEqual(5000000000, back.Wide);
+
+            // n = 2^64: doesn't fit the int of the property.
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Small.Decode(Hex("30 11 80 09 01 00 00 00 00 00 00 00 00 81 01 00 82 01 00")));
+            // wide = 2^64: doesn't fit the long of the property.
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Small.Decode(Hex("30 11 80 01 05 81 01 00 82 09 01 00 00 00 00 00 00 00 00")));
+            // level = 77: not an item.
+            Assert.ThrowsException<Asn1ParseException>(() => Small.Decode(Hex("30 09 80 01 05 81 01 4D 82 01 00")));
+            // n = 5000: fits the int, out of the range; found by strict decoding.
+            Assert.AreEqual(5000, Small.Decode(Hex("30 0A 80 02 13 88 81 01 00 82 01 00")).N);
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Small.Decode(Hex("30 0A 80 02 13 88 81 01 00 82 01 00"), DecodeOptions.RequireDer));
+
+            // An extensible ENUMERATED keeps the items of later versions.
+            Assert.AreEqual((Grade)77, MiniBerChecksModule.DecodeGrade(Hex("0A 01 4D")));
+        }
+
+        [TestMethod]
+        public void Generated_ChoiceAlternativeNamedNone_DoesNotClashWithTheEnum()
+        {
+            // Pick ::= CHOICE { none NULL, some INTEGER }
+            var pick = new Pick();
+            Assert.AreEqual(Pick.Alternatives.None, pick.Choice);
+
+            pick.None2 = Asn1Null.Value;
+            Assert.AreEqual(Pick.Alternatives.None2, pick.Choice);
+            Assert.AreEqual("80 00", Hex(pick.Encode()));
+            Assert.AreEqual(Pick.Alternatives.None2, Pick.Decode(Hex("80 00")).Choice);
+        }
+
+        // ---------------------------------------------------------------
+        // DEFAULT of a BIT STRING without named bits: trailing zero bits count.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Default_BitStringWithoutNamedBits_TrailingZeroBitsCount()
+        {
+            var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+                T ::= SEQUENCE { b BIT STRING DEFAULT '101'B, i INTEGER }
+                N ::= SEQUENCE { b BIT STRING { x(0), y(1), z(2) } DEFAULT '101'B, i INTEGER }
+            END");
+            Dictionary<string, object?> With(BitString bits) => new() { ["b"] = bits, ["i"] = 1 };
+
+            // '101'B is the DEFAULT: left out.
+            Assert.AreEqual("30 03 02 01 01", Hex(schema.Encode("T", With(new BitString([0xA0], 5)))));
+            // '1010'B is another value: written, and read back as it is.
+            var encoded = schema.Encode("T", With(new BitString([0xA0], 4)));
+            Assert.AreEqual("30 07 03 02 04 A0 02 01 01", Hex(encoded));
+            Assert.AreEqual("1010", schema.Decode(encoded, "T", DecodeOptions.RequireDer)["b"]!.Bits.ToString());
+
+            // With named bits, '1010'B is the same value as the DEFAULT.
+            Assert.AreEqual("30 03 02 01 01", Hex(schema.Encode("N", With(new BitString([0xA0], 4)))));
+        }
+
+        // ---------------------------------------------------------------
+        // Nodes.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Utf8String_UnpairedSurrogate_Throws()
+        {
+            Assert.ThrowsException<ArgumentException>(() => Node.Utf8String("a\uD800b"));
+            Assert.ThrowsException<ArgumentException>(() => Node.Utf8String("a\uDC00"));
+            Assert.AreEqual("0C 04 F0 9F 98 80", Hex(Encoder.Encode(Node.Utf8String("😀")))); // a pair is fine
+
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= SEQUENCE { s UTF8String } END");
+            var ex = Assert.ThrowsException<ArgumentException>(() =>
+                schema.Encode("T", new Dictionary<string, object?> { ["s"] = "\uD800" }));
+            StringAssert.Contains(ex.Message, "T.s");
+        }
+
+        [TestMethod]
+        public void Create_CopiesTheContents()
+        {
+            var contents = new byte[] { 1, 2 };
+            var node = Node.Create(Tag.Context(0), contents);
+            var octets = Node.OctetString(contents);
+            contents[0] = 9;
+
+            Assert.AreEqual("80 02 01 02", Hex(Encoder.Encode(node)));
+            Assert.AreEqual("04 02 01 02", Hex(Encoder.Encode(octets)));
+        }
+
+        [TestMethod]
+        public void Encode_NegativeTagNumber_Throws()
+        {
+            var node = new Node { TagNumber = -5, Contents = [] };
+
+            Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(node));
+            Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(node, EncodingRules.Ber));
+            Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(Node.Sequence(Node.Null(), node)));
         }
     }
 }

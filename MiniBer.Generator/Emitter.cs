@@ -195,7 +195,7 @@ namespace MiniBer.Generator
                     break;
 
                 case DeclKind.Choice:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set" })
+                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None" })
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     decl.AlternativesEnum = Names.Unique("Alternatives", decl.UsedNames);

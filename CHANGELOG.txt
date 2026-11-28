@@ -4,11 +4,20 @@ Unreleased
 
 Changed
 - Strict decoding (RequireDer, RequireCer) checks the characters of the string types: valid UTF-8, BMPString and UniversalString lengths, no surrogates in a BMPString, the character sets of NumericString, PrintableString, IA5String and VisibleString. With a schema, also under implicit tags. Data with such characters, accepted before, is now rejected in strict mode.
+- Asn1Schema.Decode: an ENUMERATED value that is not one of the items throws Asn1ParseException, unless the type is extensible. It was accepted before, and became an undefined enum value in generated classes.
+- Strict decoding with a schema checks INTEGER value ranges written as a single range: (1..1000), (0..MAX), (0..maxValue). Extensible ranges, unions and the other constraints are still not interpreted.
+- Asn1Element.Int32 and Int64 throw Asn1ParseException, not OverflowException, when the INTEGER in the data doesn't fit them; so does Decode of a generated class.
+- Node.Utf8String, and Asn1Schema.Encode of a UTF8String, throw ArgumentException for an unpaired surrogate, instead of writing U+FFFD in its place.
+- Node.Create(tag, contents) copies the contents, like Node.OctetString.
+- Encoder.Encode throws InvalidOperationException for a node with a negative TagNumber, instead of writing a wrong identifier octet.
+- Generated classes: a CHOICE alternative called "none" is now None2 (it didn't compile before, see Fixed).
 - Constructed strings: the segments must be OCTET STRINGs (BIT STRINGs for a BIT STRING) or carry the tag of the string type itself. Other values among the segments, read as contents before, throw Asn1ParseException.
 
 Fixed
 - Asn1Schema.Parse: types or values nested very deeply (some hundreds of levels) exhausted the stack and ended the process. Nesting is limited to 100 levels, with an Asn1SchemaException.
 - Asn1Schema.Parse: a CHOICE that is one of its own alternatives without a tag (A ::= CHOICE { x A, y INTEGER }) was accepted, and decoding with it exhausted the stack. It is an Asn1SchemaException.
+- Asn1Schema.Encode: a BIT STRING without named bits that differed from its DEFAULT only by trailing zero bits ('1010'B against DEFAULT '101'B) was taken as equal and left out, so the value was lost. Trailing zero bits are ignored only with named bits. Strict decoding compares the same way.
+- Generator: a CHOICE with an alternative called "none" didn't compile (CS0102).
 - Asn1Schema.Decode: a SEQUENCE, SET, SEQUENCE OF or SET OF in the primitive form was read as empty and its contents ignored, also with RequireDer under an implicit tag. It throws Asn1ParseException.
 
 Version 2.0.3

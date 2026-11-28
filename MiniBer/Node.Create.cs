@@ -60,7 +60,8 @@ namespace MiniBer
                 TagNumber = tag.Number,
                 ContentType = ContentTypes.Primitive,
                 IdentifierOctets = [.. TlvWriter.Identifier(tag.Class, tag.Number, constructed: false)],
-                Contents = contents,
+                // A copy: the node must not change when the caller's array does.
+                Contents = (byte[])contents.Clone(),
                 Length = contents.Length,
                 LengthOctets = [.. TlvWriter.Length(contents.Length)],
             };
@@ -224,7 +225,7 @@ namespace MiniBer
         /// OCTET STRING.
         /// </summary>
         public static Node OctetString(byte[] value) =>
-            Create(Tag.OctetString, (byte[])(value ?? throw new ArgumentNullException(nameof(value))).Clone());
+            Create(Tag.OctetString, value ?? throw new ArgumentNullException(nameof(value)));
 
         /// <summary>
         /// OBJECT IDENTIFIER, from dotted notation (e.g. "1.2.840.113549").
@@ -375,7 +376,15 @@ namespace MiniBer
             switch (stringType)
             {
                 case UniversalTypes.Utf8String:
-                    return Encoding.UTF8.GetBytes(value);
+                    try
+                    {
+                        return StrictUtf8.GetBytes(value);
+                    }
+                    catch (EncoderFallbackException)
+                    {
+                        // The default encoder would write U+FFFD in its place, changing the text silently.
+                        throw new ArgumentException("UTF8String can't hold an unpaired surrogate.", nameof(value));
+                    }
 
                 case UniversalTypes.BmpString:
                     // BMPString is UCS-2: no characters outside the Basic Multilingual Plane.
