@@ -686,7 +686,6 @@ namespace MiniBer.UnitTests
         {
             // Basket ::= SEQUENCE { items SEQUENCE OF INTEGER, notes SEQUENCE OF UTF8String OPTIONAL }
             var basket = new Basket();
-            Assert.IsNotNull(basket.Items);
             Assert.AreEqual(0, basket.Items.Count);
             Assert.IsNull(basket.Notes); // an optional list stays absent
 

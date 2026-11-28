@@ -978,10 +978,12 @@ Release builds are deterministic and carry Source Link (`Directory.Build.props`)
 The repository is analyzed with a local SonarQube (project key `MiniBer`), including test coverage. From PowerShell, with an analysis token in `$token`:
 
 ```powershell
-dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml"
+dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml" /d:sonar.coverage.exclusions="MiniBer.Examples/**"
 dotnet build MiniBer.sln --no-incremental
 dotnet test MiniBer.sln --no-build -- --coverage --coverage-output-format xml --coverage-output coverage.xml
 dotnet-sonarscanner end /d:sonar.token="$token"
 ```
+
+`MiniBer.Examples` is left out of the coverage: it is a demo program, run by hand, not code under test.
 
 From Git Bash, set `MSYS_NO_PATHCONV=1` first: otherwise arguments like `/k:` are turned into paths.

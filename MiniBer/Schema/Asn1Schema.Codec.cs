@@ -49,8 +49,11 @@ namespace MiniBer.Schema
         /// Decodes data as a value of the given type, with limits on the nesting and on the number
         /// of nodes of the data (see Decoder.Decode).
         /// </summary>
+        // An instance method like the other overloads, although the type already carries what is needed.
+#pragma warning disable CA1822
         public Asn1Element Decode(byte[] data, Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes,
             IReadOnlyDictionary<string, Asn1Type>? definedBy = null)
+#pragma warning restore CA1822
         {
             if (type == null)
             {
