@@ -1,6 +1,6 @@
 Changelog for MiniBer
 
-Unreleased
+Version 2.2.0
 
 Added
 - Decoder.Decode(data, options, maxDepth, maxNodes): a limit on the number of decoded nodes, inner ones included, for data from the outside (a node takes about 120 bytes whatever its size). Decoder.NoNodeLimit, the default, is no limit. Asn1Schema.Decode has the same overloads, with maxDepth and maxNodes.
