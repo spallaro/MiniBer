@@ -18,7 +18,15 @@ namespace MiniBer
         /// The original identifier octets.
         /// </summary>
         /// <remarks>See X.690 8.1.2.</remarks>
-        public List<byte>? IdentifierOctets { get; set; }
+        public List<byte>? IdentifierOctets
+        {
+            get => HeaderOctets(ref identifierOctets, identifierFromSource, headerStart, identifierCount);
+            set
+            {
+                identifierOctets = value;
+                identifierFromSource = false;
+            }
+        }
 
         /// <summary>
         /// Class of the node.
@@ -77,7 +85,82 @@ namespace MiniBer
         /// The original length octets.
         /// </summary>
         /// <remarks>See X.690 8.1.3.</remarks>
-        public List<byte>? LengthOctets { get; set; }
+        public List<byte>? LengthOctets
+        {
+            get => HeaderOctets(ref lengthOctets, lengthFromSource, headerStart + identifierCount, lengthCount);
+            set
+            {
+                lengthOctets = value;
+                lengthFromSource = false;
+            }
+        }
+
+        // Identifier and length octets of a decoded node stay in the decoded buffer: the lists are
+        // built only when asked for. A decoded node is then a single object, not one plus two lists
+        // and their arrays, which matters with data made of very many small values.
+        private List<byte>? identifierOctets;
+        private List<byte>? lengthOctets;
+        private byte[]? headerSource;
+        private int headerStart;
+        private int identifierCount;
+        private int lengthCount;
+        private bool identifierFromSource;
+        private bool lengthFromSource;
+
+        private List<byte>? HeaderOctets(ref List<byte>? list, bool fromSource, int start, int count)
+        {
+            // Same pattern as Contents: built once, every reader gets the same list.
+            var current = Volatile.Read(ref list);
+            var src = headerSource;
+            if (current != null || !fromSource || src == null)
+            {
+                return current;
+            }
+            var built = new List<byte>(count);
+            for (int i = 0; i < count; i++)
+            {
+                built.Add(src[start + i]);
+            }
+            return Interlocked.CompareExchange(ref list, built, null) ?? built;
+        }
+
+        /// <summary>
+        /// Sets the identifier and length octets as a range of the decoded buffer, without copying it.
+        /// </summary>
+        internal void SetHeader(byte[] data, int start, int identifierOctetCount, int lengthOctetCount)
+        {
+            headerSource = data;
+            headerStart = start;
+            identifierCount = identifierOctetCount;
+            lengthCount = lengthOctetCount;
+            identifierOctets = null;
+            lengthOctets = null;
+            identifierFromSource = true;
+            lengthFromSource = true;
+        }
+
+        /// <summary>
+        /// True for a node read from data by the decoder (not built with the factory methods).
+        /// </summary>
+        internal bool IsDecoded => headerSource != null;
+
+        /// <summary>
+        /// Number of identifier octets, without building the list.
+        /// </summary>
+        internal int IdentifierCount =>
+            Volatile.Read(ref identifierOctets)?.Count ?? (identifierFromSource ? identifierCount : 0);
+
+        /// <summary>
+        /// Number of length octets, without building the list.
+        /// </summary>
+        internal int LengthOctetCount =>
+            Volatile.Read(ref lengthOctets)?.Count ?? (lengthFromSource ? lengthCount : 0);
+
+        internal byte IdentifierOctetAt(int index) =>
+            Volatile.Read(ref identifierOctets) is List<byte> list ? list[index] : headerSource![headerStart + index];
+
+        internal byte LengthOctetAt(int index) =>
+            Volatile.Read(ref lengthOctets) is List<byte> list ? list[index] : headerSource![headerStart + identifierCount + index];
 
         /// <summary>
         /// Same as LengthOctets.
@@ -146,7 +229,7 @@ namespace MiniBer
         /// <summary>
         /// Number of identifier and length octets.
         /// </summary>
-        internal int HeaderLength => (IdentifierOctets?.Count ?? 0) + (LengthOctets?.Count ?? 0);
+        internal int HeaderLength => IdentifierCount + LengthOctetCount;
 
         /// <summary>
         /// Returns a string that represents the current object.
@@ -183,11 +266,13 @@ namespace MiniBer
                     maxDepth: Decoder.DefaultMaxDepth);
                 return true;
             }
-            catch (Exception ex)
+            catch (Asn1ParseException)
             {
-                ex.Trace();
+                // The contents are not TLVs: that is the answer, not an event to log. Untrusted data
+                // could otherwise fill the trace listeners. Errors of the caller (invalid options)
+                // are not caught.
+                return false;
             }
-            return false;
         }
     }
 }

@@ -172,7 +172,7 @@ bool parsed = extnValue.TryParseSubNodes();       // true: Nodes now holds the S
 int value = extnValue.Nodes![0].Nodes![0].ReadInt32(); // 7
 ```
 
-It returns `false`, and leaves `Nodes` as it was, when the contents are not valid TLVs. `TryParseSubNodes(options)` takes the same `DecodeOptions` as `Decode`.
+It returns `false`, and leaves `Nodes` as it was, when the contents are not valid TLVs; nothing is logged. `TryParseSubNodes(options)` takes the same `DecodeOptions` as `Decode`.
 
 The encoder writes a primitive node from its `Contents`, not from the inner nodes: after changing them, build the OCTET STRING again:
 
@@ -280,6 +280,8 @@ The decoder is meant for data from the outside: lengths are checked against the 
 * Nesting: at most `Decoder.DefaultMaxDepth` levels (64); deeper data throws `Asn1ParseException: Maximum nesting depth (64) exceeded`. `Decode(data, options, maxDepth)` changes the limit. The encoder has its own limit, `Encoder.MaxDepth` (1024), for nodes built in code.
 * Lengths: a length beyond the end of the data throws `UnexpectedEndOfStreamException`, without allocating it.
 * ASN.1 module text: types and values can be nested up to 100 levels; deeper text throws `Asn1SchemaException` instead of exhausting the stack.
+* Memory: a decoded node takes about 120 bytes, whatever its size, so data made only of empty values (2 bytes each) takes about 60 times its size once decoded. There is no limit on the number of nodes: limit the size of the data you accept. The decoder copies the data once, and every node refers to that copy: keeping one node keeps all of it.
+* Messages: text taken from the data (an invalid time value, for instance) is cut to 40 characters and to printable ASCII before it goes into an exception message.
 * Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
 
 Exceptions:
@@ -364,14 +366,14 @@ byte[] cer = Encoder.Encode(node, EncodingRules.Cer);    // 30 80 30 80 06 09 ..
 byte[] several = Encoder.Encode([Node.Null(), Node.Boolean(true)]); // 05 00 01 01 FF: one after another
 ```
 
-CER writes constructed values with indefinite lengths, and strings over 1000 octets as 1000-octet segments: a 2500-byte OCTET STRING becomes `24 80 04 82 03 E8 ...` (2516 bytes).
+CER writes constructed values with indefinite lengths, and strings over 1000 octets as 1000-octet segments: a 2500-byte OCTET STRING becomes `24 80 04 82 03 E8 ...` (2516 bytes). The segments are OCTET STRINGs for every string type but BIT STRING, character strings included (X.690 8.23.6): a long UTF8String is `2C 80 04 82 03 E8 ...`.
 
 Decoded nodes can be encoded again:
 
 | Rules | Result |
 |-------|--------|
 | `Ber` | The original bytes, unchanged (identifier octets, non-minimal and indefinite lengths, constructed strings are kept). |
-| `Der` | Definite minimal lengths, primitive strings, SET components sorted by tag and SET OF components by encoding. |
+| `Der` | Definite minimal lengths, primitive strings, SET components sorted by tag and SET OF components by encoding. A decoded SET whose components already are in encoding order is left as it is: it may be a SET OF, which the node doesn't say. |
 | `Cer` | Indefinite lengths for constructed encodings, strings over 1000 octets in 1000-octet segments, sorted SETs. |
 
 ```csharp
@@ -505,7 +507,7 @@ What an `Asn1Element` gives:
 | `UnknownExtensions` | Components of later versions of the type, as nodes. |
 | `Get("a.b.c")` | An element by path; `null` if a step is missing. CHOICE alternatives are steps too: `order.Get("payment.cash")`. |
 
-`Text` also works on time types, giving the encoded text (`20600101000000Z`).
+`Text` also works on time types, giving the encoded text (`20600101000000Z`). `ToString()` gives the whole value in a notation close to ASN.1, for logs and debugging; an INTEGER longer than 64 octets is written as its size (`<INTEGER, 300000 bytes>`).
 
 * Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag. SEQUENCE, SET, SEQUENCE OF and SET OF values must be constructed, also under an implicit tag.
 * OPTIONAL and DEFAULT: an absent OPTIONAL component is not in `Fields` (`this[name]` gives `null`); an absent DEFAULT component is given with its default value and `IsDefault`.

@@ -103,8 +103,6 @@ namespace MiniBer
                 return;
             }
 
-            byte[] contents = ConstructedContents(node, rules, depth);
-
             bool indefinite =
                 rules == EncodingRules.Cer ||
                 (rules == EncodingRules.Ber && node.IndefiniteLength);
@@ -113,14 +111,20 @@ namespace MiniBer
             {
                 WriteIdentifier(node, rules, constructed: true, output);
                 output.Add(0x80);
-                output.AddRange(contents);
+                WriteConstructedContents(node, rules, output, depth);
                 output.Add(0x00);
                 output.Add(0x00);
             }
             else
             {
-                WriteHeader(node, rules, constructed: true, contentsLength: contents.Length, output);
-                output.AddRange(contents);
+                // The contents go straight into the output; the header, whose length octets depend on
+                // them, is put in front afterwards. No buffer per node: the cost of a level is one
+                // move of its contents, not a chain of copies.
+                int start = output.Count;
+                WriteConstructedContents(node, rules, output, depth);
+                var header = new List<byte>(6);
+                WriteHeader(node, rules, constructed: true, contentsLength: output.Count - start, header);
+                output.InsertRange(start, header);
             }
         }
 
@@ -134,22 +138,46 @@ namespace MiniBer
             {
                 return node.Contents ?? [];
             }
+            var output = new List<byte>();
+            WriteConstructedContents(node, rules, output, depth);
+            return [.. output];
+        }
 
-            var children = new List<byte[]>(node.Nodes.Count);
+        private static void WriteConstructedContents(Node node, EncodingRules rules, List<byte> output, int depth)
+        {
+            if (node.Nodes == null)
+            {
+                output.AddRange(node.Contents ?? []);
+                return;
+            }
+
+            bool sort = rules != EncodingRules.Ber && node.EffectiveUniversalType == UniversalTypes.Set;
+            if (!sort)
+            {
+                foreach (var child in node.Nodes)
+                {
+                    Write(child, rules, output, depth + 1);
+                }
+                return;
+            }
+
+            // A SET: the encodings of its components are needed one by one, to put them in order.
+            int start = output.Count;
+            var encodings = new List<byte[]>(node.Nodes.Count);
             foreach (var child in node.Nodes)
             {
-                var buffer = new List<byte>();
-                Write(child, rules, buffer, depth + 1);
-                children.Add([.. buffer]);
+                int childStart = output.Count;
+                Write(child, rules, output, depth + 1);
+                var encoding = new byte[output.Count - childStart];
+                output.CopyTo(childStart, encoding, 0, encoding.Length);
+                encodings.Add(encoding);
             }
-
-            if (rules != EncodingRules.Ber &&
-                node.EffectiveUniversalType == UniversalTypes.Set)
+            SortSet(node, encodings);
+            output.RemoveRange(start, output.Count - start);
+            foreach (var encoding in encodings)
             {
-                SortSet(node, children);
+                output.AddRange(encoding);
             }
-
-            return Concat(children);
         }
 
         /// <summary>
@@ -186,8 +214,12 @@ namespace MiniBer
 
             // CER 9.2: constructed, indefinite length, segments of 1000 contents octets
             // (for BIT STRING, 999 data octets plus the unused bits octet).
-            // Segments carry the universal tag of the string type, also under an implicit tag (X.690 8.7.3.2).
-            var segmentIdentifier = TlvWriter.Identifier(Classes.Universal, (int)type, constructed: false);
+            // Segments are BIT STRINGs for a BIT STRING and OCTET STRINGs for everything else, also under
+            // an implicit tag: character strings are encoded as OCTET STRINGs (X.690 8.6.4, 8.7.3, 8.23.6).
+            var segmentIdentifier = TlvWriter.Identifier(
+                Classes.Universal,
+                (int)(bitString ? UniversalTypes.BitString : UniversalTypes.OctetString),
+                constructed: false);
             int chunk = bitString ? CerSegmentSize - 1 : CerSegmentSize;
 
             WriteIdentifier(node, rules, constructed: true, output);
@@ -199,7 +231,7 @@ namespace MiniBer
                 output.AddRange(segmentIdentifier);
                 output.AddRange(TlvWriter.Length(size + (bitString ? 1 : 0)));
                 if (bitString) output.Add((byte)(last ? unusedBits : 0));
-                for (int i = 0; i < size; i++) output.Add(data[offset + i]);
+                output.AddRange(new ArraySegment<byte>(data, offset, size));
             }
             output.Add(0x00);
             output.Add(0x00);
@@ -246,6 +278,22 @@ namespace MiniBer
         private static void SortSet(Node set, List<byte[]> encodings)
         {
             var children = set.Nodes!;
+
+            // A decoded node doesn't say whether it is a SET or a SET OF. If its components already
+            // are in the order of their encodings, it is a valid SET OF (11.6): sorting it by tag
+            // would change data that was right, e.g. a SET OF CHOICE, and break a signature over it.
+            if (set.IsDecoded && !set.IsSetOf)
+            {
+                bool inEncodingOrder = true;
+                for (int i = 1; i < encodings.Count && inEncodingOrder; i++)
+                {
+                    inEncodingOrder = CompareEncodings(encodings[i - 1], encodings[i]) <= 0;
+                }
+                if (inEncodingOrder)
+                {
+                    return;
+                }
+            }
             var indexes = Enumerable.Range(0, encodings.Count).ToArray();
 
             Comparison<int> comparison = set.IsSetOf
@@ -328,18 +376,6 @@ namespace MiniBer
                 default:
                     return false;
             }
-        }
-
-        private static byte[] Concat(List<byte[]> parts)
-        {
-            var ret = new byte[parts.Sum(p => p.Length)];
-            int offset = 0;
-            foreach (var part in parts)
-            {
-                Array.Copy(part, 0, ret, offset, part.Length);
-                offset += part.Length;
-            }
-            return ret;
         }
     }
 }

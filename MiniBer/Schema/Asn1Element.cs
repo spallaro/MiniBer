@@ -233,6 +233,9 @@ namespace MiniBer.Schema
                         null when Kind == Asn1TypeKind.Null => "NULL",
                         null => IsDefault ? "(default)" : "-",
                         bool b => b ? "TRUE" : "FALSE",
+                        // Writing a number in decimal takes time quadratic in its size, and the size
+                        // comes from the data: beyond 64 octets, only the size is written.
+                        BigInteger n when n.ToByteArray().Length > 64 => $"<INTEGER, {n.ToByteArray().Length} bytes>",
                         BigInteger n => NamedValue != null ? $"{NamedValue}({n})" : n.ToString(CultureInfo.InvariantCulture),
                         string s when Kind is Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid => s,
                         string s => $"\"{s}\"",

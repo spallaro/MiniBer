@@ -444,12 +444,12 @@ namespace MiniBer
                 }
                 catch (ArgumentException ex)
                 {
-                    throw new Asn1ParseException($"Invalid time value \"{text}\" (offset {node.Offset}).", ex);
+                    throw new Asn1ParseException($"Invalid time value {text.ForMessage()} (offset {node.Offset}).", ex);
                 }
             }
 
             private Asn1ParseException Invalid() =>
-                new($"Invalid time value \"{text}\" (offset {node.Offset}).");
+                new($"Invalid time value {text.ForMessage()} (offset {node.Offset}).");
         }
 
         /// <summary>

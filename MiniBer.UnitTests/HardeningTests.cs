@@ -411,6 +411,213 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("04 02 01 02", Hex(Encoder.Encode(octets)));
         }
 
+        // ---------------------------------------------------------------
+        // CER: segments of long strings (X.690 8.23.6, 9.2).
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Cer_LongCharacterString_SegmentsAreOctetStrings()
+        {
+            var text = new string('x', 1001);
+            var cer = Encoder.Encode(Node.Utf8String(text), EncodingRules.Cer);
+
+            // 2C 80, then OCTET STRING segments: 04 82 03 E8 (1000 octets), 04 01 (1 octet), 00 00.
+            Assert.AreEqual("2C 80 04 82 03 E8", Hex(cer.Take(6).ToArray()));
+            Assert.AreEqual("04 01 78 00 00", Hex(cer.Skip(cer.Length - 5).ToArray()));
+            Assert.AreEqual(text, Decoder.Decode(cer, DecodeOptions.RequireCer)[0].ReadString());
+
+            // Under an implicit tag too.
+            var tagged = Encoder.Encode(Node.IA5String(text).Implicit(Tag.Context(0)), EncodingRules.Cer);
+            Assert.AreEqual("A0 80 04 82 03 E8", Hex(tagged.Take(6).ToArray()));
+
+            // The same segments with the tag of the string type are not CER (they are still read as BER).
+            var own = (byte[])cer.Clone();
+            own[2] = 0x0C;
+            own[2 + 4 + 1000] = 0x0C;
+            Assert.AreEqual(text, Decoder.Decode(own)[0].ReadString());
+            Assert.ThrowsException<Asn1ParseException>(() => Decoder.Decode(own, DecodeOptions.RequireCer));
+        }
+
+        [TestMethod]
+        public void Cer_LongBitAndOctetStrings_KeepTheirSegments()
+        {
+            var octets = Encoder.Encode(Node.OctetString(new byte[1001]), EncodingRules.Cer);
+            Assert.AreEqual("24 80 04 82 03 E8", Hex(octets.Take(6).ToArray()));
+            Decoder.Decode(octets, DecodeOptions.RequireCer);
+
+            var bits = Encoder.Encode(Node.BitString(new byte[1001], 3), EncodingRules.Cer);
+            Assert.AreEqual("23 80 03 82 03 E8 00", Hex(bits.Take(7).ToArray()));
+            Assert.AreEqual(1001 * 8 - 3, Decoder.Decode(bits, DecodeOptions.RequireCer)[0].ReadBitString().Length);
+        }
+
+        // ---------------------------------------------------------------
+        // Encoder: the same output for built and decoded trees, whatever their shape.
+        // ---------------------------------------------------------------
+
+        private static Node RandomNode(Random random, int depth)
+        {
+            int kind = random.Next(depth >= 6 ? 6 : 10);
+            switch (kind)
+            {
+                case 0: return Node.Integer(random.Next(-70000, 70000));
+                case 1: return Node.Boolean(random.Next(2) == 0);
+                case 2: return Node.Null();
+                case 3: return Node.OctetString(new byte[random.Next(0, 300)]);
+                case 4: return Node.Utf8String(new string((char)('a' + random.Next(26)), random.Next(0, 200)));
+                case 5: return Node.Integer(random.Next(100)).Implicit(Tag.Context(random.Next(0, 40)));
+                default:
+                {
+                    var children = Enumerable.Range(0, random.Next(0, 6)).Select(_ => RandomNode(random, depth + 1)).ToList();
+                    return kind switch
+                    {
+                        6 => Node.Sequence(children),
+                        7 => Node.SetOf(children),
+                        8 => Node.Set(children),
+                        _ => Node.Create(Tag.Context(random.Next(0, 5)), children),
+                    };
+                }
+            }
+        }
+
+        [TestMethod]
+        public void Encode_RandomTrees_AreConsistentAcrossRules()
+        {
+            var random = new Random(20261129);
+            for (int i = 0; i < 300; i++)
+            {
+                var node = RandomNode(random, 0);
+
+                var der = Encoder.Encode(node);
+                var decoded = Decoder.Decode(der, DecodeOptions.RequireDer);
+                Assert.AreEqual(1, decoded.Count);
+                // Decoded DER, written back with every rule that keeps it.
+                CollectionAssert.AreEqual(der, Encoder.Encode(decoded, EncodingRules.Ber), $"tree {i}, BER");
+                CollectionAssert.AreEqual(der, Encoder.Encode(decoded, EncodingRules.Der), $"tree {i}, DER");
+                // The length of a built node is the length of its encoded contents.
+                Assert.AreEqual(der.Length, decoded[0].HeaderLength + decoded[0].Length, $"tree {i}");
+
+                var cer = Encoder.Encode(node, EncodingRules.Cer);
+                var fromCer = Decoder.Decode(cer, DecodeOptions.RequireCer);
+                CollectionAssert.AreEqual(cer, Encoder.Encode(fromCer, EncodingRules.Ber), $"tree {i}, CER as BER");
+                CollectionAssert.AreEqual(cer, Encoder.Encode(fromCer, EncodingRules.Cer), $"tree {i}, CER");
+                CollectionAssert.AreEqual(der, Encoder.Encode(fromCer, EncodingRules.Der), $"tree {i}, CER to DER");
+            }
+        }
+
+        [TestMethod]
+        public void Encode_DecodedSetInEncodingOrder_IsNotSortedByTag()
+        {
+            // The two orders differ here: by tag [5] comes before [31], by encoding 9F 1F .. comes
+            // before A5 ... This is a valid SET OF (e.g. of a CHOICE), and it is left as it is.
+            var setOf = Hex("31 09 9F 1F 01 01 A5 03 02 01 05");
+            Decoder.Decode(setOf, DecodeOptions.RequireDer);
+            CollectionAssert.AreEqual(setOf, Encoder.Encode(Decoder.Decode(setOf)));
+
+            // In neither order: sorted by tag.
+            Assert.AreEqual("31 06 01 01 FF 02 01 05", Hex(Encoder.Encode(Decoder.Decode(Hex("31 06 02 01 05 01 01 FF")))));
+
+            // A built SET is always put in tag order, a built SET OF in encoding order.
+            var first = Node.Create(Tag.Context(31), [0x01]);
+            var second = Node.Create(Tag.Context(5), Node.Integer(5));
+            Assert.AreEqual("31 09 A5 03 02 01 05 9F 1F 01 01", Hex(Encoder.Encode(Node.Set(first, second))));
+            Assert.AreEqual("31 09 9F 1F 01 01 A5 03 02 01 05", Hex(Encoder.Encode(Node.SetOf(second, first))));
+        }
+
+        // ---------------------------------------------------------------
+        // Decoded nodes: identifier and length octets, read from the data on request.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void DecodedNode_IdentifierAndLengthOctets()
+        {
+            var nodes = Decoder.Decode(Hex("DF 82 03 81 02 AB CD 30 80 05 00 00 00"));
+
+            Assert.AreEqual("DF 82 03", Hex(nodes[0].IdentifierOctets!.ToArray()));
+            Assert.AreEqual("81 02", Hex(nodes[0].LengthOctets!.ToArray()));
+            Assert.AreSame(nodes[0].IdentifierOctets, nodes[0].IdentifierOctets);
+            Assert.AreEqual("30", Hex(nodes[1].IdentifierOctets!.ToArray()));
+            Assert.AreEqual("80", Hex(nodes[1].LengthOctets!.ToArray()));
+            Assert.AreEqual("05", Hex(nodes[1].Nodes![0].IdentifierOctets!.ToArray()));
+            Assert.AreEqual(7, nodes[1].Offset);
+
+            // Encoded back byte for byte without the lists ever being asked for.
+            var data = Hex("DF 82 03 81 02 AB CD 30 80 05 00 00 00");
+            CollectionAssert.AreEqual(data, Encoder.Encode(Decoder.Decode(data), EncodingRules.Ber));
+
+            // They can still be replaced, or removed.
+            nodes[0].LengthOctets = [0x02];
+            Assert.AreEqual("02", Hex(nodes[0].LengthOctets!.ToArray()));
+            Assert.AreEqual("DF 82 03 02 AB CD", Hex(Encoder.Encode(nodes[0], EncodingRules.Ber)));
+            nodes[0].IdentifierOctets = null;
+            Assert.IsNull(nodes[0].IdentifierOctets);
+            Assert.AreEqual("DF 82 03 02 AB CD", Hex(Encoder.Encode(nodes[0], EncodingRules.Ber)));
+
+            // Data without contents.
+            var dol = Decoder.Decode(Hex("9F 02 06 95 05"), DecodeOptions.NoData);
+            Assert.AreEqual("9F 02", Hex(dol[0].IdentifierOctets!.ToArray()));
+            Assert.AreEqual("05", Hex(dol[1].LengthOctets!.ToArray()));
+        }
+
+        [TestMethod]
+        public void TryParseSubNodes_OnlyDataErrorsMeanFalse()
+        {
+            Assert.IsFalse(Decoder.Decode(Hex("04 02 30 05"))[0].TryParseSubNodes());
+            Assert.IsTrue(Decoder.Decode(Hex("04 02 05 00"))[0].TryParseSubNodes());
+
+            // Invalid options are an error of the caller.
+            Assert.ThrowsException<ArgumentException>(() =>
+                Decoder.Decode(Hex("04 02 05 00"))[0].TryParseSubNodes(DecodeOptions.RequireDer | DecodeOptions.RequireCer));
+        }
+
+        // ---------------------------------------------------------------
+        // Text made from untrusted data stays small.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void ErrorMessages_WithTextFromTheData_AreBoundedAndPrintable()
+        {
+            var text = "2026\r\nFAKE LOG LINE \"quoted\" " + new string('X', 100000);
+            var data = Encoder.Encode(Node.Create(Tag.GeneralizedTime, System.Text.Encoding.ASCII.GetBytes(text)));
+
+            var read = Assert.ThrowsException<Asn1ParseException>(() => Decoder.Decode(data)[0].ReadGeneralizedTime());
+            var strict = Assert.ThrowsException<Asn1ParseException>(() => Decoder.Decode(data, DecodeOptions.RequireDer));
+            var utc = Assert.ThrowsException<Asn1ParseException>(() =>
+                Decoder.Decode(Encoder.Encode(Node.Create(Tag.UtcTime, System.Text.Encoding.ASCII.GetBytes(text))), DecodeOptions.RequireDer));
+
+            foreach (var message in new[] { read.Message, strict.Message, utc.Message })
+            {
+                Assert.IsTrue(message.Length < 250, message.Length.ToString());
+                Assert.IsFalse(message.Contains('\r') || message.Contains('\n'));
+                StringAssert.Contains(message, "\"2026??FAKE LOG LINE ?quoted? XXXXXXXXXXX\"... (100029 characters)");
+            }
+
+            // Short text is quoted whole.
+            var shortTime = Assert.ThrowsException<Asn1ParseException>(() =>
+                Decoder.Decode(Hex("18 03 61 62 63"))[0].ReadGeneralizedTime());
+            StringAssert.Contains(shortTime.Message, "\"abc\"");
+        }
+
+        [TestMethod]
+        public void ElementToString_HugeInteger_WritesItsSize()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= SEQUENCE { big INTEGER, small INTEGER { one(1) } } END");
+            var contents = new byte[300000];
+            contents[0] = 0x7F;
+            var data = Encoder.Encode(Node.Sequence(Node.Create(Tag.Integer, contents), Node.Integer(1)));
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var text = schema.Decode(data, "T").ToString();
+            watch.Stop();
+
+            StringAssert.Contains(text, "big <INTEGER, 300000 bytes>");
+            StringAssert.Contains(text, "small one(1)");
+            Assert.IsTrue(watch.ElapsedMilliseconds < 2000, $"{watch.ElapsedMilliseconds} ms");
+
+            // Up to 64 octets, the number is written.
+            var sixtyFour = schema.Decode(Encoder.Encode(Node.Sequence(Node.Integer(BigInteger.Pow(2, 500)), Node.Integer(2))), "T");
+            StringAssert.Contains(sixtyFour.ToString(), BigInteger.Pow(2, 500).ToString());
+        }
+
         [TestMethod]
         public void Encode_NegativeTagNumber_Throws()
         {

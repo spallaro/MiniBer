@@ -11,11 +11,19 @@ Changed
 - Node.Create(tag, contents) copies the contents, like Node.OctetString.
 - Encoder.Encode throws InvalidOperationException for a node with a negative TagNumber, instead of writing a wrong identifier octet.
 - Generated classes: a CHOICE alternative called "none" is now None2 (it didn't compile before, see Fixed).
+- Memory: a decoded node no longer holds two lists for its identifier and length octets; they are read from the decoded data when asked for. Data made of very many small values takes about half the memory (245 MB instead of 443 MB for 2 million empty values).
+- Encoder: constructed values are written straight into the output, without a buffer per node (re-encoding 2 MB under 60 nested SEQUENCEs allocates 9 MB instead of 349 MB).
+- Encoder, DER and CER: a decoded SET whose components already are in the order of their encodings is left as it is. It may be a SET OF (the node doesn't say), and it was re-sorted by tag before, changing valid data.
+- Schema decoding computes the tags a type can start with once per type.
+- Asn1Element.ToString writes an INTEGER longer than 64 octets as its size: writing it in decimal took seconds for large values (6 s for 300 KB).
+- Exception messages quote at most 40 characters of text taken from the data, in printable ASCII only.
+- Node.TryParseSubNodes returns false only for contents that are not TLVs (Asn1ParseException); it no longer catches other exceptions, nor writes to System.Diagnostics.Trace.
 - Constructed strings: the segments must be OCTET STRINGs (BIT STRINGs for a BIT STRING) or carry the tag of the string type itself. Other values among the segments, read as contents before, throw Asn1ParseException.
 
 Fixed
 - Asn1Schema.Parse: types or values nested very deeply (some hundreds of levels) exhausted the stack and ended the process. Nesting is limited to 100 levels, with an Asn1SchemaException.
 - Asn1Schema.Parse: a CHOICE that is one of its own alternatives without a tag (A ::= CHOICE { x A, y INTEGER }) was accepted, and decoding with it exhausted the stack. It is an Asn1SchemaException.
+- CER: the segments of a character string longer than 1000 octets were written with the tag of the string type (e.g. 0C for a UTF8String) instead of OCTET STRING (04, X.690 8.23.6), and strict CER decoding expected the same. Other implementations (System.Formats.Asn1 among them) reject such data. Both now use OCTET STRING; segments with the old tags are still read as BER.
 - Asn1Schema.Encode: a BIT STRING without named bits that differed from its DEFAULT only by trailing zero bits ('1010'B against DEFAULT '101'B) was taken as equal and left out, so the value was lost. Trailing zero bits are ignored only with named bits. Strict decoding compares the same way.
 - Generator: a CHOICE with an alternative called "none" didn't compile (CS0102).
 - Asn1Schema.Decode: a SEQUENCE, SET, SEQUENCE OF or SET OF in the primitive form was read as empty and its contents ignored, also with RequireDer under an implicit tag. It throws Asn1ParseException.

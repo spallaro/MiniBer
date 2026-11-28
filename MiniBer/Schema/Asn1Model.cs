@@ -466,6 +466,14 @@ namespace MiniBer.Schema
         internal bool HasValueRange { get; set; }
 
         /// <summary>
+        /// Used by the decoder: the tags a value of this type can start with, once computed
+        /// (a set of tags, or a marker for "any tag").
+        /// </summary>
+#if !MINIBER_GENERATOR
+        internal object? FirstTagsCache;
+#endif
+
+        /// <summary>
         /// Bounds of the value range; null for MIN and MAX.
         /// </summary>
         internal BigInteger? RangeMinimum { get; set; }

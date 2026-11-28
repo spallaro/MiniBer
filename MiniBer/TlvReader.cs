@@ -93,8 +93,11 @@ namespace MiniBer
                 Offset = ctx.BaseOffset + pos
             };
 
+            int headerStart = pos;
             ReadIdentifier(data, ref pos, end, node);
+            int identifierCount = pos - headerStart;
             ReadLength(data, ref pos, end, node);
+            node.SetHeader(data, headerStart, identifierCount, pos - headerStart - identifierCount);
 
             if (ctx.Strict is EncodingRules strictHeader)
             {
@@ -203,7 +206,6 @@ namespace MiniBer
             // - Bit 6: encoding (primitive or constructed).
             // - Bit 7 to 8: class.
             byte first = ReadByte(data, ref pos, end);
-            node.IdentifierOctets = [first];
             node.ContentType = first.IsBitSet(6) ? ContentTypes.Constructed : ContentTypes.Primitive;
             node.Class = (Classes)(first >> 6);
             node.TagNumber = first & 0b00011111;
@@ -218,7 +220,6 @@ namespace MiniBer
             while (true)
             {
                 byte b = ReadByte(data, ref pos, end);
-                node.IdentifierOctets.Add(b);
 
                 if (tagNumber > (int.MaxValue >> 7))
                 {
@@ -245,7 +246,6 @@ namespace MiniBer
             Node node)
         {
             byte first = ReadByte(data, ref pos, end);
-            node.LengthOctets = [first];
 
             if (first < 0b10000000)
             {
@@ -275,7 +275,6 @@ namespace MiniBer
             for (int i = 0; i < numBytes; i++)
             {
                 byte b = ReadByte(data, ref pos, end);
-                node.LengthOctets.Add(b);
                 length = (length << 8) | b;
 
                 // Leading zero octets are allowed in BER, so check the value, not the octet count.

@@ -22,6 +22,29 @@ namespace MiniBer
 
         internal static string ToHexString(this List<byte> value) => value.ToArray().ToHexString();
 
+        /// <summary>
+        /// Text taken from the data, for an error message: at most 40 characters, and only printable
+        /// ASCII. The data is not trusted: it must not make a message of any size, nor put line
+        /// breaks or control characters into a log.
+        /// </summary>
+        internal static string ForMessage(this string text)
+        {
+            const int Max = 40;
+            var sb = new StringBuilder(Math.Min(text.Length, Max) + 32);
+            sb.Append('"');
+            for (int i = 0; i < text.Length && i < Max; i++)
+            {
+                char c = text[i];
+                sb.Append(c >= 0x20 && c <= 0x7E && c != '"' ? c : '?');
+            }
+            sb.Append('"');
+            if (text.Length > Max)
+            {
+                sb.Append("... (").Append(text.Length).Append(" characters)");
+            }
+            return sb.ToString();
+        }
+
         internal static string ToHexString(this byte[]? value)
         {
             if (value == null) return "NULL";
@@ -34,14 +57,6 @@ namespace MiniBer
             }
 
             return $"{ret}";
-        }
-
-        internal static void Trace(this Exception exception)
-        {
-            System.Diagnostics.Trace.TraceError(
-                $"{exception.GetType().Name}(): {exception.Message}");
-            System.Diagnostics.Trace.TraceError(
-                exception.StackTrace);
         }
     }
 }

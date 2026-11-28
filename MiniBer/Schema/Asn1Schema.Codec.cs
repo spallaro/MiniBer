@@ -145,7 +145,25 @@ namespace MiniBer.Schema
         }
 
         private static bool CanStart(Asn1Type type, Node node) =>
-            FirstTags(type) is not HashSet<Tag> tags || tags.Contains(node.Tag);
+            CachedFirstTags(type) is not HashSet<Tag> tags || tags.Contains(node.Tag);
+
+        private static readonly object AnyTag = new();
+
+        /// <summary>
+        /// FirstTags, computed once per type: decoding asks it for every component of every value.
+        /// The schema doesn't change after Parse, and the set is never modified once stored, so
+        /// concurrent decoders at worst compute the same set twice.
+        /// </summary>
+        private static HashSet<Tag>? CachedFirstTags(Asn1Type type)
+        {
+            var cached = Volatile.Read(ref type.FirstTagsCache);
+            if (cached == null)
+            {
+                cached = FirstTags(type) ?? AnyTag;
+                Volatile.Write(ref type.FirstTagsCache, cached);
+            }
+            return cached as HashSet<Tag>;
+        }
 
         /// <summary>
         /// The value of a DEFAULT, as the decoder would give it (null if it can't be represented).

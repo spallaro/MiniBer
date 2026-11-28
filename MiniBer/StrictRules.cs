@@ -37,14 +37,13 @@ namespace MiniBer
         /// </summary>
         internal static void CheckHeader(Node node, EncodingRules rules)
         {
-            var id = node.IdentifierOctets!;
-            if (id.Count > 1)
+            if (node.IdentifierCount > 1)
             {
                 if (node.TagNumber < 0b00011111)
                 {
                     Fail(node, rules, "tag numbers below 31 must use a single identifier octet (8.1.2.2)");
                 }
-                if (id[1] == 0x80)
+                if (node.IdentifierOctetAt(1) == 0x80)
                 {
                     Fail(node, rules, "the tag number has a leading 0x80 octet (8.1.2.4.2 c)");
                 }
@@ -64,9 +63,8 @@ namespace MiniBer
                 Fail(node, rules, "constructed encodings must use the indefinite length form (9.1)");
             }
 
-            var lengthOctets = node.LengthOctets!;
-            if (lengthOctets.Count > 1 &&
-                (node.Length < 0x80 || lengthOctets[1] == 0))
+            if (node.LengthOctetCount > 1 &&
+                (node.Length < 0x80 || node.LengthOctetAt(1) == 0))
             {
                 Fail(node, rules, $"the length must use the minimum number of octets ({(rules == EncodingRules.Der ? "10.1" : "9.1")})");
             }
@@ -205,15 +203,17 @@ namespace MiniBer
                 Fail(node, rules, "strings must use the primitive form (10.2)");
             }
 
-            // CER 9.2: primitive segments with the string's universal tag, 1000 octets each but the last.
+            // CER 9.2: primitive segments, 1000 octets each but the last. They are BIT STRINGs for a
+            // BIT STRING and OCTET STRINGs for the other types (8.6.4, 8.7.3, 8.23.6).
+            var segmentType = bitString ? UniversalTypes.BitString : UniversalTypes.OctetString;
             var segments = node.Nodes ?? new Nodes();
             int total = bitString ? 1 : 0;
             for (int i = 0; i < segments.Count; i++)
             {
                 var segment = segments[i];
-                if (segment.IsConstructed || segment.Tag != Tag.Universal(type))
+                if (segment.IsConstructed || segment.Tag != Tag.Universal(segmentType))
                 {
-                    Fail(segment, rules, $"segments of a constructed {type} must be primitive {type} (9.2)");
+                    Fail(segment, rules, $"segments of a constructed {type} must be primitive {segmentType} (9.2)");
                 }
                 if (i < segments.Count - 1 && segment.Length != CerSegmentSize)
                 {
@@ -328,7 +328,7 @@ namespace MiniBer
             var text = node.ReadString(UniversalTypes.UtcTime);
             if (text.Length != 13 || text[12] != 'Z' || !AllDigits(text, 0, 12))
             {
-                Fail(node, rules, $"UTCTime must be YYMMDDHHMMSSZ, found \"{text}\" (11.8)");
+                Fail(node, rules, $"UTCTime must be YYMMDDHHMMSSZ, found {text.ForMessage()} (11.8)");
             }
             node.ReadUtcTime(); // the date itself must be valid
         }
@@ -350,7 +350,7 @@ namespace MiniBer
             }
             if (!valid)
             {
-                Fail(node, rules, $"GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z without trailing zeros, found \"{text}\" (11.7)");
+                Fail(node, rules, $"GeneralizedTime must be YYYYMMDDHHMMSS[.f]Z without trailing zeros, found {text.ForMessage()} (11.7)");
             }
             node.ReadGeneralizedTime(); // the date itself must be valid
         }
