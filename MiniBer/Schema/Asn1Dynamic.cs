@@ -159,7 +159,10 @@ namespace MiniBer.Schema
         /// An INTEGER as int when it fits, else long, else BigInteger: whatever the variable it is
         /// assigned to (int, long, BigInteger), the assignment works when the value fits.
         /// </summary>
+        // CA1859 asks for BigInteger as the return type: the three types returned are the point.
+#pragma warning disable CA1859
         private static object Smallest(BigInteger value)
+#pragma warning restore CA1859
         {
             // Not a conditional expression: its branches would all be converted to BigInteger.
             if (value >= int.MinValue && value <= int.MaxValue)
