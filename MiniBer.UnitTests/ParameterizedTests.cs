@@ -118,7 +118,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("SIZE (1..MAX)", extensions.Constraint);
             var extension = extensions.ElementType!.Resolve()!;
             Assert.AreEqual("Extension", extension.Name);
-            CollectionAssert.AreEqual(new[] { "extnID", "critical", "extnValue" }, extension.Components.Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(Arr.Of("extnID", "critical", "extnValue"), extension.Components.Select(c => c.Name).ToArray());
             // The constraint names the object set that was given, not the parameter.
             Assert.AreEqual("(CONTAINING EXTENSION . & ExtnType ({ CertExtensions } { @ extnID }))", extension.Components[2].Type.Constraint);
 

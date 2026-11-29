@@ -44,7 +44,7 @@ namespace MiniBer.UnitTests
             Assert.AreSame(keyUsage, schema.Modules[0].Objects["ext-KeyUsage"]);
             Assert.IsFalse(schema.TryGetValue("ext-KeyUsage", out _)); // an object is not a value
 
-            CollectionAssert.AreEqual(new[] { "ExtnType", "id", "Critical" }, keyUsage.Settings.Select(s => s.Name).ToArray());
+            CollectionAssert.AreEqual(Arr.Of("ExtnType", "id", "Critical"), keyUsage.Settings.Select(s => s.Name).ToArray());
             var type = keyUsage["ExtnType"]!;
             Assert.AreSame(type, keyUsage["&ExtnType"]);
             Assert.AreSame(keyUsage.Class.GetField("ExtnType"), type.Field);
@@ -227,7 +227,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(0, schema.Diagnostics.Count);
             var all = schema.GetObjectSet("All");
             // Each object once, in the order written.
-            CollectionAssert.AreEqual(new[] { "at-name", "at-serial", "at-mail" }, all.Objects.Select(o => o.Name).ToArray());
+            CollectionAssert.AreEqual(Arr.Of("at-name", "at-serial", "at-mail"), all.Objects.Select(o => o.Name).ToArray());
             Assert.AreSame(schema.GetObject("C.at-name"), all.Objects[0]);
             Assert.IsTrue(all.IsExtensible);
             Assert.AreEqual(UniversalTypes.IA5String, all.Find("id", "1.2.840.113549.1.9.1")!["Type"]!.Type!.Resolve()!.UniversalType);

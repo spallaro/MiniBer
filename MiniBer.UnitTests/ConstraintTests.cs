@@ -140,15 +140,15 @@ namespace MiniBer.UnitTests
         [TestMethod]
         public void Lists_SizeAndElements()
         {
-            Accepted("Shorts", new[] { "a", "abc" });
-            StringAssert.Contains(Rejected("Shorts", new[] { "a", "abcd" }), "Shorts[1]");
+            Accepted("Shorts", Arr.Of("a", "abc"));
+            StringAssert.Contains(Rejected("Shorts", Arr.Of("a", "abcd")), "Shorts[1]");
 
-            Accepted("Positives", new[] { 1, 2 });
-            StringAssert.Contains(Rejected("Positives", new[] { 1, 2, 3 }), "the size 3");
-            StringAssert.Contains(Rejected("Positives", new[] { 0 }), "Positives[0]");
+            Accepted("Positives", Arr.Of(1, 2));
+            StringAssert.Contains(Rejected("Positives", Arr.Of(1, 2, 3)), "the size 3");
+            StringAssert.Contains(Rejected("Positives", Arr.Of(0)), "Positives[0]");
 
-            Accepted("Limited", new[] { 0, 9 });
-            Rejected("Limited", new[] { 0, 10 });
+            Accepted("Limited", Arr.Of(0, 9));
+            Rejected("Limited", Arr.Of(0, 10));
         }
 
         [TestMethod]

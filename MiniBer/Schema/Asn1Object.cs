@@ -115,11 +115,8 @@ namespace MiniBer.Schema
         {
             get
             {
-                if (field == null)
-                {
-                    throw new ArgumentNullException(nameof(field));
-                }
-                if (field.StartsWith("&", StringComparison.Ordinal))
+                _ = field ?? throw new ArgumentNullException(nameof(field));
+                if (field.Length > 0 && field[0] == '&')
                 {
                     field = field.Substring(1);
                 }
@@ -199,10 +196,7 @@ namespace MiniBer.Schema
         /// </summary>
         public Asn1Object? Find(string field, string objectIdentifier)
         {
-            if (objectIdentifier == null)
-            {
-                throw new ArgumentNullException(nameof(objectIdentifier));
-            }
+            _ = objectIdentifier ?? throw new ArgumentNullException(nameof(objectIdentifier));
             return objects.FirstOrDefault(o => o[field]?.Value?.ObjectIdentifier == objectIdentifier);
         }
 

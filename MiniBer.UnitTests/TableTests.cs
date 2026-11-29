@@ -121,7 +121,7 @@ namespace MiniBer.UnitTests
                 ("extensions", new object[]
                 {
                     Values(("extnID", "2.5.29.19"), ("critical", true), ("extnValue", Values(("cA", true), ("pathLen", 3)))),
-                    Values(("extnID", "2.5.29.15"), ("extnValue", new[] { "keyCertSign" })),
+                    Values(("extnID", "2.5.29.15"), ("extnValue", Arr.Of("keyCertSign"))),
                     Values(("extnID", "1.2.3"), ("extnValue", new byte[] { 5, 0 })),
                 })));
             CollectionAssert.AreEqual(Hex(
@@ -134,12 +134,12 @@ namespace MiniBer.UnitTests
             // An open type: the node, and the value of the type the object set gives for the identifier.
             var name = tbs["name"]!["value"]!;
             Assert.AreEqual(Asn1TypeKind.OpenType, name.Kind);
-            Assert.IsInstanceOfType(name.Value, typeof(Node));
+            Assert.IsInstanceOfType<Node>(name.Value);
             Assert.AreEqual("Mario", name.DefinedValue!.Text);
 
             // SET OF open type: each value.
             var numbers = tbs["attrs"]!["values"]!.Items;
-            CollectionAssert.AreEqual(new[] { 1, 2 }, numbers.Select(i => i.DefinedValue!.Int32).ToArray());
+            CollectionAssert.AreEqual(Arr.Of(1, 2), numbers.Select(i => i.DefinedValue!.Int32).ToArray());
 
             // OCTET STRING (CONTAINING ...): the bytes, and the value encoded in them.
             var extensions = tbs["extensions"]!.Items;
@@ -147,7 +147,7 @@ namespace MiniBer.UnitTests
             CollectionAssert.AreEqual(Hex("30 06 01 01 FF 02 01 03"), basic.Bytes);
             Assert.IsTrue(basic.DefinedValue!["cA"]!.Boolean);
             Assert.AreEqual(3, basic.DefinedValue["pathLen"]!.Int32);
-            CollectionAssert.AreEqual(new[] { "keyCertSign" }, extensions[1]["extnValue"]!.DefinedValue!.NamedBits.ToArray());
+            CollectionAssert.AreEqual(Arr.Of("keyCertSign"), extensions[1]["extnValue"]!.DefinedValue!.NamedBits.ToArray());
 
             // An identifier the set doesn't have (it is extensible): the bytes alone.
             Assert.IsNull(extensions[2]["extnValue"]!.DefinedValue);
@@ -239,7 +239,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(42, decoded["bits"]!.DefinedValue!.Int32);
 
             // Contents that are not one value of the type.
-            foreach (string contents in new[] { "04 01 FF", "04 03 02 01 05", "04 04 30 00 30 00", "04 00" })
+            foreach (string contents in Arr.Of("04 01 FF", "04 03 02 01 05", "04 04 30 00 30 00", "04 00"))
             {
                 Assert.IsNull(schema.Decode(Hex(contents), "Envelope").DefinedValue, contents);
                 var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex(contents), "Envelope", DecodeOptions.CheckConstraints), contents);
@@ -365,7 +365,7 @@ namespace MiniBer.UnitTests
             var messages = schema.Diagnostics.Select(d => d.Message).ToList();
             Assert.AreEqual(5, messages.Count, string.Join("\n", messages));
             Assert.IsTrue(messages.Any(m => m.StartsWith("The table constraint of THING.&Type is not supported (")));
-            foreach (string field in new[] { "THING.&Missing", "THING.&Set", "THING.&inner.&id", "UNKNOWN.&Type" })
+            foreach (string field in Arr.Of("THING.&Missing", "THING.&Set", "THING.&inner.&id", "UNKNOWN.&Type"))
             {
                 CollectionAssert.Contains(messages, $"Information object class field {field} is not supported: its values are kept as plain nodes.");
             }
@@ -386,7 +386,7 @@ namespace MiniBer.UnitTests
                 ("extensions", new object[]
                 {
                     Values(("extnID", "2.5.29.19"), ("critical", true), ("extnValue", Values(("cA", true), ("pathLen", 3)))),
-                    Values(("extnID", "2.5.29.15"), ("extnValue", new[] { "keyCertSign" })),
+                    Values(("extnID", "2.5.29.15"), ("extnValue", Arr.Of("keyCertSign"))),
                     Values(("extnID", "1.2.3"), ("extnValue", new byte[] { 5, 0 })),
                 })));
             var tbs = schema.Decode(der, "TBS");
@@ -455,7 +455,7 @@ namespace MiniBer.UnitTests
 
             // The classes every module has, and other names for them.
             var typeIdentifier = schema.GetClass("TYPE-IDENTIFIER");
-            CollectionAssert.AreEqual(new[] { "id", "Type" }, typeIdentifier.Fields.Select(f => f.Name).ToArray());
+            CollectionAssert.AreEqual(Arr.Of("id", "Type"), typeIdentifier.Fields.Select(f => f.Name).ToArray());
             Assert.IsTrue(typeIdentifier.GetField("id")!.IsUnique);
             Assert.AreEqual("&Type IDENTIFIED BY &id", string.Join(" ", typeIdentifier.Syntax!));
             Assert.AreSame(typeIdentifier, schema.GetClass("OTHER-NAME"));
@@ -472,7 +472,7 @@ namespace MiniBer.UnitTests
             var anything = schema.GetType("Anything");
             Assert.AreEqual(Asn1TypeKind.Sequence, anything.Kind);
             Assert.AreEqual(Tag.Universal(UniversalTypes.External), anything.Tag);
-            CollectionAssert.AreEqual(new[] { "type-id", "value" }, anything.Components.Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(Arr.Of("type-id", "value"), anything.Components.Select(c => c.Name).ToArray());
             var raw = schema.Decode(Hex("28 09 06 02 2A 03 A0 03 02 01 05"), "Anything", DecodeOptions.RequireDer);
             Assert.AreEqual("1.2.3", raw["type-id"]!.ObjectIdentifier);
             Assert.IsNull(raw["value"]!.DefinedValue); // no object set says what it is
@@ -615,7 +615,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(Asn1TypeKind.Null, now["tbsCertificate"]!["subjectPublicKeyInfo"]!["algorithm"]!["parameters"]!.DefinedValue!.Kind);
 
             // The names: each attribute decoded by itself here, by hand there.
-            foreach (string who in new[] { "issuer", "subject" })
+            foreach (string who in Arr.Of("issuer", "subject"))
             {
                 var nowName = now["tbsCertificate"]![who]!.Chosen!.Items;
                 var thenName = then["tbsCertificate"]![who]!.Chosen!.Items;
@@ -647,7 +647,7 @@ namespace MiniBer.UnitTests
                 Assert.AreEqual(byHand.ToString(), nowExtensions[i]["extnValue"]!.DefinedValue!.ToString());
             }
             Assert.IsTrue(nowExtensions[0]["extnValue"]!.DefinedValue!["cA"]!.Boolean);
-            CollectionAssert.AreEqual(new[] { "digitalSignature", "keyCertSign" }, nowExtensions[1]["extnValue"]!.DefinedValue!.NamedBits.ToArray());
+            CollectionAssert.AreEqual(Arr.Of("digitalSignature", "keyCertSign"), nowExtensions[1]["extnValue"]!.DefinedValue!.NamedBits.ToArray());
 
             // Encoded again: the certificate, byte for byte. Also through JSON and XML, which have the
             // values found: the names as text, the extensions as their values.
@@ -664,7 +664,7 @@ namespace MiniBer.UnitTests
             var built = modern.Encode(modern.GetType("TBSCertificate").Components.Single(c => c.Name == "extensions").Type, new object[]
             {
                 new Dictionary<string, object?> { ["extnID"] = "2.5.29.19", ["critical"] = true, ["extnValue"] = new Dictionary<string, object?> { ["cA"] = true } },
-                new Dictionary<string, object?> { ["extnID"] = "2.5.29.15", ["critical"] = true, ["extnValue"] = new[] { "digitalSignature", "keyCertSign" } },
+                new Dictionary<string, object?> { ["extnID"] = "2.5.29.15", ["critical"] = true, ["extnValue"] = Arr.Of("digitalSignature", "keyCertSign") },
             });
             CollectionAssert.AreEqual(Encoder.Encode(now["tbsCertificate"]!["extensions"]!.Node!, EncodingRules.Ber), built);
         }

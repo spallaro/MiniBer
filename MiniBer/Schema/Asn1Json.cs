@@ -214,6 +214,32 @@ namespace MiniBer.Schema
             return json.Substring(start, pos - start);
         }
 
+        /// <summary>
+        /// The number written with digits alone (no sign, no spaces) in a part of a text, in base 10 or 16.
+        /// </summary>
+        internal static bool TryNumber(string text, int start, int count, int numberBase, out int value)
+        {
+            value = 0;
+            if (count <= 0 || count > 7)
+            {
+                return false;
+            }
+            for (int i = start; i < start + count; i++)
+            {
+                char c = text[i];
+                int digit = c >= '0' && c <= '9' ? c - '0'
+                    : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                    : 16;
+                if (digit >= numberBase)
+                {
+                    return false;
+                }
+                value = value * numberBase + digit;
+            }
+            return true;
+        }
+
         private static string ReadString(string json, ref int pos)
         {
             int start = pos++;
@@ -254,8 +280,7 @@ namespace MiniBer.Schema
                     case 'r': sb.Append('\r'); break;
                     case 't': sb.Append('\t'); break;
                     case 'u':
-                        if (pos + 4 > json.Length ||
-                            !ushort.TryParse(json.Substring(pos, 4), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out ushort unit))
+                        if (pos + 4 > json.Length || !TryNumber(json, pos, 4, 16, out int unit))
                         {
                             throw Error("invalid \\u escape", pos - 2);
                         }
@@ -342,6 +367,9 @@ namespace MiniBer.Schema
         // JSON Encoding Rules (X.697).
         // ---------------------------------------------------------------
 
+        // CA1822 asks for a static method: it is part of the public API of a schema, beside FromJson,
+        // ToXml and Encode, and stays a method of the schema.
+#pragma warning disable CA1822
         /// <summary>
         /// The value as JSON, with the JSON Encoding Rules (JER, X.697).
         /// </summary>
@@ -365,14 +393,12 @@ namespace MiniBer.Schema
         /// <param name="indented">Line breaks and two spaces per level, for people; otherwise no white space.</param>
         public string ToJson(Asn1Element element, bool indented = false)
         {
-            if (element == null)
-            {
-                throw new ArgumentNullException(nameof(element));
-            }
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             var writer = new JsonValue.Writer(indented);
             WriteJson(writer, element, element.Type);
             return writer.ToString();
         }
+#pragma warning restore CA1822
 
         /// <summary>
         /// A value of the given type as JSON: the value is given as for Encode.
@@ -399,14 +425,8 @@ namespace MiniBer.Schema
         /// </summary>
         public Asn1Element FromJson(string json, Asn1Type type, DecodeOptions options = DecodeOptions.None)
         {
-            if (json == null)
-            {
-                throw new ArgumentNullException(nameof(json));
-            }
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
+            _ = json ?? throw new ArgumentNullException(nameof(json));
+            _ = type ?? throw new ArgumentNullException(nameof(type));
             string name = type.Name ?? type.ToString();
             object? value = JsonToValue(JsonValue.Parse(json), type, name);
             Node node;
@@ -442,7 +462,7 @@ namespace MiniBer.Schema
             {
                 var text = type.Constraint?.Replace(" ", "");
                 if (text != null && text.StartsWith("(SIZE(", StringComparison.Ordinal) && text.EndsWith("))", StringComparison.Ordinal) &&
-                    int.TryParse(text.Substring(6, text.Length - 8), NumberStyles.None, CultureInfo.InvariantCulture, out int size))
+                    JsonValue.TryNumber(text, 6, text.Length - 8, 10, out int size))
                 {
                     return size;
                 }
@@ -451,7 +471,7 @@ namespace MiniBer.Schema
             return null;
         }
 
-        private void WriteJson(JsonValue.Writer w, Asn1Element e, Asn1Type position)
+        private static void WriteJson(JsonValue.Writer w, Asn1Element e, Asn1Type position)
         {
             switch (e.Kind)
             {
@@ -574,10 +594,11 @@ namespace MiniBer.Schema
             var bytes = new byte[hex.Length / 2];
             for (int i = 0; i < bytes.Length; i++)
             {
-                if (!byte.TryParse(hex.Substring(i * 2, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out bytes[i]))
+                if (!JsonValue.TryNumber(hex, i * 2, 2, 16, out int octet))
                 {
                     throw new Asn1ParseException($"{path}: hexadecimal digits expected (position {at.Position}).");
                 }
+                bytes[i] = (byte)octet;
             }
             return bytes;
         }

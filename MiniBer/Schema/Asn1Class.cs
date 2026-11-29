@@ -199,11 +199,8 @@ namespace MiniBer.Schema
         /// </summary>
         public Asn1ClassField? GetField(string name)
         {
-            if (name == null)
-            {
-                throw new ArgumentNullException(nameof(name));
-            }
-            if (name.StartsWith("&", StringComparison.Ordinal))
+            _ = name ?? throw new ArgumentNullException(nameof(name));
+            if (name.Length > 0 && name[0] == '&')
             {
                 name = name.Substring(1);
             }

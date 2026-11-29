@@ -519,7 +519,7 @@ namespace MiniBer.Schema
                 return new ValueRange(low, lowOpen, high, highOpen);
             }
 
-            private Asn1Constraint ContainedType()
+            private Contained ContainedType()
             {
                 var name = Next();
                 if (!name.IsTypeReference) throw new NotUnderstood();
@@ -533,7 +533,7 @@ namespace MiniBer.Schema
             }
 
             /// <summary>"{" [ "..." "," ] name [ "(" constraint ")" ] [ PRESENT | ABSENT | OPTIONAL ] "," ... "}"</summary>
-            private Asn1Constraint Components()
+            private WithComponents Components()
             {
                 Expect("{");
                 bool partial = false;

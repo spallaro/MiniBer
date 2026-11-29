@@ -34,7 +34,7 @@ namespace MiniBer.UnitTests
             Assert.AreSame(c, schema.GetClass("M.EXTENSION"));
             Assert.AreSame(c, schema.Modules[0].Classes["EXTENSION"]);
             Assert.AreEqual(2, c.Line);
-            CollectionAssert.AreEqual(new[] { "id", "ExtnType", "Critical" }, c.Fields.Select(f => f.Name).ToArray());
+            CollectionAssert.AreEqual(Arr.Of("id", "ExtnType", "Critical"), c.Fields.Select(f => f.Name).ToArray());
 
             var id = c.GetField("&id")!;
             Assert.AreSame(id, c.GetField("id"));

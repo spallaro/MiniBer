@@ -43,10 +43,7 @@ namespace MiniBer.Schema
         /// <exception cref="ArgumentException">A string holds a character that XML can't.</exception>
         public string ToXml(Asn1Element element, bool indented = false)
         {
-            if (element == null)
-            {
-                throw new ArgumentNullException(nameof(element));
-            }
+            _ = element ?? throw new ArgumentNullException(nameof(element));
             var sb = new StringBuilder();
             WriteXmlElement(sb, XmlNameOf(element.Type), element, element.Type, indented, 0);
             return sb.ToString();
@@ -77,14 +74,8 @@ namespace MiniBer.Schema
         /// </summary>
         public Asn1Element FromXml(string xml, Asn1Type type, DecodeOptions options = DecodeOptions.None)
         {
-            if (xml == null)
-            {
-                throw new ArgumentNullException(nameof(xml));
-            }
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
+            _ = xml ?? throw new ArgumentNullException(nameof(xml));
+            _ = type ?? throw new ArgumentNullException(nameof(type));
 
             XElement root;
             try

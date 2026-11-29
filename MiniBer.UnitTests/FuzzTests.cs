@@ -122,6 +122,7 @@ namespace MiniBer.UnitTests
         public void Decoder_RandomBytes_ThrowsOnlyAsn1ParseException()
         {
             var random = new Random(20261130);
+            int accepted = 0, rejected = 0;
             for (int i = 0; i < 20000; i++)
             {
                 var data = new byte[random.Next(0, 40)];
@@ -135,12 +136,17 @@ namespace MiniBer.UnitTests
                 try
                 {
                     ReadEverything(Decoder.Decode(data));
+                    accepted++;
                 }
                 catch (Asn1ParseException)
                 {
-                    // Rejected: fine.
+                    rejected++;
                 }
             }
+
+            // Any other exception fails the test; some of the data is valid, most is not.
+            Assert.AreEqual(20000, accepted + rejected);
+            Assert.IsTrue(accepted > 100 && rejected > 100, $"{accepted} accepted, {rejected} rejected");
         }
 
         [TestMethod]
@@ -272,6 +278,7 @@ namespace MiniBer.UnitTests
             string[] pieces = ["{", "}", "(", ")", "[", "]", "::=", "...", "..", ",", "|", "\"", "'", "--", "/*", "*/",
                 " SEQUENCE ", " CHOICE ", " OF ", " OPTIONAL ", " DEFAULT ", " SIZE ", " IMPLICIT ", " END ", " BEGIN ", " 99999999999999999999 "];
 
+            int accepted = 0, rejected = 0;
             for (int i = 0; i < 400; i++)
             {
                 var text = new System.Text.StringBuilder(modules[random.Next(modules.Count)]);
@@ -293,12 +300,17 @@ namespace MiniBer.UnitTests
                     {
                         foreach (var type in module.Types.Values) _ = type.ToString();
                     }
+                    accepted++;
                 }
                 catch (Asn1SchemaException)
                 {
-                    // Rejected: fine.
+                    rejected++;
                 }
             }
+
+            // Any other exception fails the test; some changes leave a module that can be read.
+            Assert.AreEqual(400, accepted + rejected);
+            Assert.IsTrue(accepted > 10 && rejected > 10, $"{accepted} accepted, {rejected} rejected");
         }
     }
 }
