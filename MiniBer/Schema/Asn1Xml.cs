@@ -319,6 +319,11 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.BitString:
                     sb.Append(e.Bits.ToString());
                     return false;
+                case Asn1TypeKind.OctetString when e.DefinedValue != null:
+                    // OCTET STRING (CONTAINING Type): the value in it, as an element.
+                    XmlIndent(sb, indented, level);
+                    WriteXmlElement(sb, XmlNameOf(e.DefinedValue.Type), e.DefinedValue, e.DefinedValue.Type, indented, level);
+                    return true;
                 case Asn1TypeKind.OctetString:
                     sb.Append(HexOf(e.Bytes));
                     return false;
@@ -330,7 +335,7 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.Time:
                     XmlText(sb, e.Text);
                     return false;
-                case Asn1TypeKind.Any when e.DefinedValue != null:
+                case Asn1TypeKind.Any or Asn1TypeKind.OpenType when e.DefinedValue != null:
                     XmlIndent(sb, indented, level);
                     WriteXmlElement(sb, XmlNameOf(e.DefinedValue.Type), e.DefinedValue, e.DefinedValue.Type, indented, level);
                     return true;
@@ -438,6 +443,7 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.Set:
                 {
                     var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    List<KeyValuePair<Asn1Component, XElement>>? fromTable = null;
                     foreach (var child in element.Elements())
                     {
                         string name = child.Name.LocalName;
@@ -448,11 +454,37 @@ namespace MiniBer.Schema
                             if (t.IsExtensible) continue;
                             throw XmlError(child, path, $"<{name.ForMessage().Trim('"')}> is not a component of {t}");
                         }
-                        if (fields.ContainsKey(name))
+                        if (fields.ContainsKey(name) || fromTable?.Any(f => f.Key == component) == true)
                         {
                             throw XmlError(child, path, $"<{name}> is repeated");
                         }
+                        if (TableOfComponent(component.Type, out _) != null)
+                        {
+                            // Its type is said by another component: read after the others.
+                            (fromTable ??= []).Add(new KeyValuePair<Asn1Component, XElement>(component, child));
+                            continue;
+                        }
                         fields[name] = XmlToValue(child, component.Type, $"{path}.{name}", depth + 1);
+                    }
+                    foreach (var pending in fromTable ?? [])
+                    {
+                        var component = pending.Key;
+                        var child = pending.Value;
+                        var open = TableOfComponent(component.Type, out var shape)!;
+                        var found = fields.TryGetValue(open.DefinedBy!, out var key) ? TypeFromTable(open, t, key, out _) : null;
+                        string childPath = $"{path}.{component.Name}";
+                        if (shape == TableShape.Items && found != null)
+                        {
+                            var elementType = component.Type.Resolve()!.ElementType!;
+                            fields[component.Name] = child.Elements()
+                                .Select((item, i) => XmlOfFound(item, found, elementType, $"{childPath}[{i}]", depth + 2, contents: false))
+                                .ToList();
+                        }
+                        else
+                        {
+                            fields[component.Name] = XmlOfFound(
+                                child, shape == TableShape.Items ? null : found, component.Type, childPath, depth + 1, shape == TableShape.Contents);
+                        }
                     }
                     return fields;
                 }
@@ -540,6 +572,9 @@ namespace MiniBer.Schema
                     }
                     return new BitString(bytes, bytes.Length * 8 - bits.Count);
                 }
+                case Asn1TypeKind.OctetString when element.HasElements && PlainContained(position) is Asn1Type inside:
+                    // OCTET STRING (CONTAINING Type): the value in it, as an element.
+                    return XmlOfFound(element, inside, position, path, depth, contents: true);
                 case Asn1TypeKind.OctetString:
                     return XmlHex(element, path);
                 case Asn1TypeKind.ObjectIdentifier:
@@ -553,6 +588,21 @@ namespace MiniBer.Schema
                     // ANY, open types, types of modules not given: the BER encoding, as hexadecimal digits.
                     return XmlHex(element, path);
             }
+        }
+
+        /// <summary>
+        /// A value whose type was found: the element inside, read with that type. Without a type, or
+        /// with digits in place of an element, the hexadecimal digits of an encoding, as the position says.
+        /// </summary>
+        private object? XmlOfFound(XElement element, Asn1Type? found, Asn1Type position, string path, int depth, bool contents)
+        {
+            var inner = found != null && element.HasElements ? XmlOnlyChild(element, path) : null;
+            if (inner == null)
+            {
+                return found != null && contents ? XmlHex(element, path) : XmlToValue(element, position, path, depth);
+            }
+            var node = NodeFromText(found!, XmlToValue(inner, found!, path, depth + 1), path, "XML");
+            return contents ? Encoder.Encode(node, EncodingRules.Der) : node;
         }
 
         /// <summary>

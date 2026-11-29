@@ -560,7 +560,11 @@ namespace MiniBer.Schema
 
         // CLASS.&field as written, until the modules are resolved.
         internal string? classReference;
+        internal string? classModule;
         internal string? classFieldPath;
+
+        // The class of an INSTANCE OF, on the two components it stands for.
+        internal string? instanceOf;
 
         // ({ObjectSet}...): where the "{" is among the tokens of the module.
         internal int tableStart = -1;

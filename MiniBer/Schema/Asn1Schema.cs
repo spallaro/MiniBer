@@ -29,7 +29,27 @@ namespace MiniBer.Schema
         {
             this.modules = modules;
             this.diagnostics = diagnostics;
+            builtin = Asn1Parser.Parse(BuiltinClasses, [])[0];
         }
+
+        /// <summary>
+        /// The classes every module has without defining or importing them (X.681 annex A and B).
+        /// </summary>
+        private const string BuiltinClasses = @"
+            ASN1 DEFINITIONS ::= BEGIN
+                TYPE-IDENTIFIER ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type }
+                    WITH SYNTAX { &Type IDENTIFIED BY &id }
+                ABSTRACT-SYNTAX ::= CLASS {
+                    &id OBJECT IDENTIFIER UNIQUE,
+                    &Type,
+                    &property BIT STRING { handles-invalid-encodings(0) } DEFAULT {}
+                } WITH SYNTAX { &Type IDENTIFIED BY &id [HAS PROPERTY &property] }
+            END";
+
+        // Not one of Modules: it holds the built-in classes alone.
+        private readonly Asn1Module builtin;
+
+        private static bool IsBuiltinClass(string name) => name is "TYPE-IDENTIFIER" or "ABSTRACT-SYNTAX";
 
         /// <summary>
         /// The modules, in the order given.
@@ -51,13 +71,7 @@ namespace MiniBer.Schema
         /// Parses ASN.1 modules. Each text can hold one or more modules; modules can import from each other.
         /// </summary>
         /// <exception cref="Asn1SchemaException">Syntax error, unknown reference, invalid value.</exception>
-#if MINIBER_GENERATOR
-        public static Asn1Schema Parse(IEnumerable<string> texts) => Parse(texts, expandParameterized: false);
-#else
-        public static Asn1Schema Parse(IEnumerable<string> texts) => Parse(texts, expandParameterized: true);
-#endif
-
-        private static Asn1Schema Parse(IEnumerable<string> texts, bool expandParameterized)
+        public static Asn1Schema Parse(IEnumerable<string> texts)
         {
             if (texts == null)
             {
@@ -77,16 +91,9 @@ namespace MiniBer.Schema
             }
 
             var schema = new Asn1Schema(modules, diagnostics);
-            new Resolver(schema, expandParameterized).Run();
+            new Resolver(schema).Run();
             return schema;
         }
-
-        /// <summary>
-        /// For the code written by MiniBer.Generator, not for other use: as Parse, but parameterized
-        /// types are kept as plain nodes where they are used, as the generated classes expect.
-        /// </summary>
-        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
-        public static Asn1Schema ParseForGeneratedCode(IEnumerable<string> texts) => Parse(texts, expandParameterized: false);
 
         /// <summary>
         /// The module with the given name, or null.
@@ -124,13 +131,22 @@ namespace MiniBer.Schema
         /// </summary>
         /// <exception cref="KeyNotFoundException">No such class, or "CLASS" is defined in more modules.</exception>
         public Asn1Class GetClass(string name) =>
-            TryFind(name, m => m.classes, out var found, out var error) ? found! : throw new KeyNotFoundException(error);
+            TryGetClass(name, out var found) ? found! : throw new KeyNotFoundException(
+                TryFind(name, m => m.classes, out _, out var error) ? $"{name} not found." : error);
 
         /// <summary>
         /// An information object class by name: "CLASS" (defined in a single module) or "Module.CLASS".
         /// </summary>
-        public bool TryGetClass(string name, out Asn1Class? found) =>
-            TryFind(name, m => m.classes, out found, out _);
+        public bool TryGetClass(string name, out Asn1Class? found)
+        {
+            if (TryFind(name, m => m.classes, out found, out _))
+            {
+                return true;
+            }
+            // TYPE-IDENTIFIER and ABSTRACT-SYNTAX, unless a module defines its own.
+            return name != null && IsBuiltinClass(name) && !modules.Any(m => m.classes.ContainsKey(name)) &&
+                   builtin.classes.TryGetValue(name, out found);
+        }
 
         /// <summary>
         /// An information object by name: "name" (defined in a single module) or "Module.name".
@@ -195,7 +211,7 @@ namespace MiniBer.Schema
         // Resolution.
         // ---------------------------------------------------------------
 
-        private sealed class Resolver(Asn1Schema schema, bool expandParameterized)
+        private sealed class Resolver(Asn1Schema schema)
         {
             private readonly HashSet<string> reportedMissingModules = [];
             private readonly HashSet<Asn1Type> expanded = [];
@@ -212,6 +228,36 @@ namespace MiniBer.Schema
                             schema.diagnostics.Add(new Asn1Diagnostic(
                                 $"Module {imported.Module} is not given: types imported from it can't be resolved.",
                                 module.Name, imported.Line, imported.Column));
+                        }
+                    }
+                }
+
+                // The classes every module has: their fields have types of their own.
+                foreach (var type in ClassTypes(schema.builtin))
+                {
+                    Walk(type, LinkReference);
+                    Walk(type, Expand);
+                    Walk(type, Finish);
+                }
+                schema.builtin.tokens = null;
+
+                // OTHER-NAME ::= TYPE-IDENTIFIER: another name for a class, read as a type that is a
+                // reference. Known only now that every module is there.
+                for (int round = 0, renamed = 1; renamed > 0 && round < 100; round++)
+                {
+                    renamed = 0;
+                    foreach (var module in schema.modules)
+                    {
+                        foreach (var type in module.types.Values.ToList())
+                        {
+                            if (type is { Kind: Asn1TypeKind.Reference, Tag: null, Constraint: null, Target: null, argumentsStart: < 0 } &&
+                                FindClass(type.ReferenceName!, type.ReferenceModule, module) is Asn1Class same)
+                            {
+                                module.types.Remove(type.Name!);
+                                module.classes[type.Name!] = same;
+                                module.unsupportedNames.Add(type.Name!);
+                                renamed++;
+                            }
                         }
                     }
                 }
@@ -381,8 +427,17 @@ namespace MiniBer.Schema
                 {
                     return found;
                 }
-                return !module.types.ContainsKey(name) && module.imports.TryGetValue(name, out var from) &&
-                       schema.GetModule(from)?.classes.TryGetValue(name, out found) == true ? found : null;
+                if (module.types.ContainsKey(name))
+                {
+                    return null;
+                }
+                if (module.imports.TryGetValue(name, out var from) &&
+                    schema.GetModule(from)?.classes.TryGetValue(name, out found) == true)
+                {
+                    return found;
+                }
+                // The classes every module has (X.681 annex A and B).
+                return IsBuiltinClass(name) && schema.builtin.classes.TryGetValue(name, out found) ? found : null;
             }
 
             private void ReadObjects()
@@ -480,8 +535,7 @@ namespace MiniBer.Schema
                         continue;
                     }
                     string name = use.ReferenceModule != null ? $"{use.ReferenceModule}.{use.ReferenceName}" : use.ReferenceName!;
-                    // For generated classes, which have none for them yet, their values stay nodes.
-                    var definition = expandParameterized ? FindNamed(name, use.Module, m => m.parameterized) : null;
+                    var definition = FindNamed(name, use.Module, m => m.parameterized);
                     string reason = "";
                     if (definition != null)
                     {
@@ -534,12 +588,19 @@ namespace MiniBer.Schema
                 foreach (var type in found.Distinct())
                 {
                     string written = $"{type.classReference}.{type.classFieldPath}";
-                    var objectClass = FindClass(type.classReference!, null, type.Module);
+                    var objectClass = FindClass(type.classReference!, type.classModule, type.Module);
                     var field = objectClass?.GetField(type.classFieldPath!);
                     if (field == null || field.Kind is not (Asn1FieldKind.Type or Asn1FieldKind.FixedTypeValue or Asn1FieldKind.VariableTypeValue))
                     {
                         // A class that is not there, a field of a field, a set: an open type, as before.
-                        Warn($"Information object class field {written} is not supported: its values are kept as plain nodes.", type);
+                        if (type.instanceOf == null)
+                        {
+                            Warn($"Information object class field {written} is not supported: its values are kept as plain nodes.", type);
+                        }
+                        else if (type.classFieldPath == "&id")
+                        {
+                            Warn($"INSTANCE OF {type.instanceOf} is not supported: its values are kept as plain nodes.", type);
+                        }
                         type.DefinedBy = null;
                         continue;
                     }
@@ -622,6 +683,12 @@ namespace MiniBer.Schema
                     if (type.Kind == Asn1TypeKind.Reference && type.Tag == null && type.Constraint == null && type.argumentsStart < 0)
                     {
                         return $"type {type.Module.Name}:{type.ReferenceModule}.{type.ReferenceName}";
+                    }
+                    if (type.Kind != Asn1TypeKind.Reference && type.Tag == null && type.ParsedComponents.Count == 0 &&
+                        type.ElementType == null && type.NamedNumbers.Count == 0)
+                    {
+                        // BOOLEAN, UTF8String (SIZE (1..8)): written again, it is the same type.
+                        return $"plain {type.Module.Name}:{type} {type.Constraint}";
                     }
                     thing = type;
                 }
@@ -882,27 +949,8 @@ namespace MiniBer.Schema
                     return;
                 }
                 string name = reference.ReferenceName!;
-                Asn1Class? found = null;
-                bool isClass;
-                if (reference.ReferenceModule != null)
-                {
-                    isClass = schema.GetModule(reference.ReferenceModule)?.classes.TryGetValue(name, out found) == true;
-                }
-                else if (module.classes.TryGetValue(name, out found))
-                {
-                    isClass = true;
-                }
-                else if (!module.types.ContainsKey(name) && module.imports.TryGetValue(name, out var from) &&
-                         schema.GetModule(from)?.classes.TryGetValue(name, out found) == true)
-                {
-                    isClass = true;
-                }
-                else
-                {
-                    // The classes every module has (X.681 annex A and B).
-                    isClass = !module.types.ContainsKey(name) && name is "TYPE-IDENTIFIER" or "ABSTRACT-SYNTAX";
-                }
-                if (!isClass)
+                var found = FindClass(name, reference.ReferenceModule, module);
+                if (found == null)
                 {
                     return;
                 }

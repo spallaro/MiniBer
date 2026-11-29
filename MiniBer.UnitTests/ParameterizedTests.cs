@@ -282,19 +282,38 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void GeneratedClasses_KeepParameterizedTypesAsNodes()
+        public void GeneratedClasses_OneClassForEachWayATypeIsUsed()
         {
-            // No class is generated for a parameterized type yet: the property is a Node, as before.
+            // Pair{BOOLEAN} twice is one class, Pair{UTF8String} another, beside the types of the module.
             var holder = new Holder
             {
                 Id = 5,
-                Pair = Node.Create(Tag.Context(1), [Node.Boolean(true).Implicit(Tag.Context(0)), Node.Boolean(false).Implicit(Tag.Context(1))]),
+                Pair = new Pair { First = true, Second = false },
+                Same = new Pair { First = false, Second = true },
+                Other = new Pair2 { First = "a", Second = "b" }, // named after the type, with a number to tell them apart
             };
             byte[] der = holder.Encode();
-            var back = Holder.Decode(der, DecodeOptions.RequireDer);
+            var back = Holder.Decode(der, DecodeOptions.RequireDer | DecodeOptions.CheckConstraints);
             Assert.AreEqual(5, back.Id);
-            Assert.AreEqual(2, back.Pair.Nodes!.Count);
+            Assert.IsTrue(back.Pair.First);
+            Assert.IsTrue(back.Same!.Second);
+            Assert.AreEqual("b", back.Other!.Second);
             CollectionAssert.AreEqual(der, back.Encode());
+            CollectionAssert.AreEqual(der, Holder.FromJson(holder.ToJson()).Encode());
+            CollectionAssert.AreEqual(der, Holder.FromXml(holder.ToXml()).Encode());
+
+            // A parameterized type that uses itself: the class has a property of its own type.
+            var numbers = new Chain { Head = 1, Tail = new Chain { Head = 2, Tail = new Chain { Head = 3 } } };
+            var chain = MiniBerChecksModule.DecodeNumbers(MiniBerChecksModule.EncodeNumbers(numbers));
+            Assert.AreEqual(3, chain.Tail!.Tail!.Head);
+            Assert.IsNull(chain.Tail.Tail.Tail);
+
+            // A value given for a parameter is in the constraint: the property is an int.
+            var capped = new Capped { Value = 1000, Values = [1, 2] };
+            int read = Capped.Decode(capped.Encode(), DecodeOptions.CheckConstraints).Values[1];
+            Assert.AreEqual(2, read);
+            capped.Value = 1001;
+            Assert.ThrowsException<Asn1ParseException>(() => Capped.Decode(capped.Encode(), DecodeOptions.CheckConstraints));
         }
     }
 }

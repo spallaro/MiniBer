@@ -242,6 +242,16 @@ namespace MiniBer.Generator
                 t = t.Target;
             }
 
+            // A type with a name that is not a type of a module (those were found above): a
+            // parameterized type, read for the parameters given here. One class for every use with
+            // the same parameters, beside the types of the module, named after the parameterized type.
+            if (t.Name != null && DeclKindOf(t) != null)
+            {
+                owner = null;
+                baseName = Names.Pascal(t.Name);
+                return DeclType(Inline(t, owner, baseName, DeclKindOf(t)!.Value));
+            }
+
             switch (t.Kind)
             {
                 case Asn1TypeKind.Boolean:
@@ -471,7 +481,7 @@ namespace MiniBer.Generator
             w.Open($"namespace {rootNamespace}");
             w.Line("/// <summary>The ASN.1 modules the classes were generated from.</summary>");
             w.Open($"internal static class {Holder}");
-            w.Line("private static readonly global::System.Lazy<global::MiniBer.Schema.Asn1Schema> schema = new(() => global::MiniBer.Schema.Asn1Schema.ParseForGeneratedCode(new string[]");
+            w.Line("private static readonly global::System.Lazy<global::MiniBer.Schema.Asn1Schema> schema = new(() => global::MiniBer.Schema.Asn1Schema.Parse(new string[]");
             w.Line("{");
             foreach (var text in texts)
             {

@@ -14,9 +14,13 @@ MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
     option-level OPTION ::= { ID 1 TYPE Level }
     option-plain OPTION ::= { ID 2 }
     Options OPTION ::= { option-level | option-plain, ... }
-    -- A parameterized type gives no class yet: where it is used, the property is a Node.
+    -- A parameterized type gives a class for each way it is used.
     Pair{T} ::= SEQUENCE { first T, second T }
-    Holder ::= SEQUENCE { id INTEGER, pair Pair{BOOLEAN} }
+    Holder ::= SEQUENCE { id INTEGER, pair Pair{BOOLEAN}, same Pair{BOOLEAN} OPTIONAL, other Pair{UTF8String} OPTIONAL }
+    Chain{T} ::= SEQUENCE { head T, tail Chain{T} OPTIONAL }
+    Numbers ::= Chain{INTEGER (0..100)}
+    Limited{INTEGER:max} ::= INTEGER (0..max)
+    Capped ::= SEQUENCE { value Limited{1000}, values SEQUENCE OF Limited{1000} }
     -- Fields of a class as types: the type of the field (a long), and an open type (a Node).
     Choice ::= SEQUENCE { id OPTION.&id({Options}), value OPTION.&Type({Options}{@id}) OPTIONAL }
     Boxed ::= SEQUENCE { level OCTET STRING (CONTAINING Level) }

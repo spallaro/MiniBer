@@ -429,7 +429,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(Asn1TypeKind.OpenType, Component(s, "parameters").Type.Kind);
             Assert.AreSame(schema.GetObjectSet("SupportedAlgorithms"), Component(s, "parameters").Type.ObjectSet);
             Assert.AreEqual("algorithm", Component(s, "parameters").Type.DefinedBy);
-            Assert.AreEqual(Asn1TypeKind.OpenType, Component(s, "i").Type.Kind);
+            Assert.AreEqual(Asn1TypeKind.Sequence, Component(s, "i").Type.Kind); // INSTANCE OF: see TableTests
             Assert.AreEqual(Asn1TypeKind.Sequence, Component(s, "p").Type.Resolve()!.Kind); // a parameterized type is read
             Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
             Assert.IsFalse(schema.TryGetType("Param", out _));
@@ -440,7 +440,6 @@ namespace MiniBer.UnitTests
             Assert.IsFalse(messages.Contains("Parameterized"));
             Assert.IsFalse(messages.Contains("class field"));
             StringAssert.Contains(messages, "MACRO OPERATION");
-            StringAssert.Contains(messages, "INSTANCE OF");
             StringAssert.Contains(messages, "Information object instance");
             Assert.IsFalse(schema.TryGetValue("rsa", out _)); // an object, not a value
             Assert.AreEqual("1.2.840.113549.1.1.1", schema.GetObject("rsa")["id"]!.Value!.ObjectIdentifier);

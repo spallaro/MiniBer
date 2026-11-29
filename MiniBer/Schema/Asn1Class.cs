@@ -71,8 +71,7 @@ namespace MiniBer.Schema
         public string? ClassName { get; internal set; }
 
         /// <summary>
-        /// The class of the objects, if it is among the given modules (null for the built-in
-        /// TYPE-IDENTIFIER and ABSTRACT-SYNTAX, and for classes of modules not given).
+        /// The class of the objects; null if it is of a module that was not given.
         /// </summary>
         public Asn1Class? Class { get; internal set; }
 

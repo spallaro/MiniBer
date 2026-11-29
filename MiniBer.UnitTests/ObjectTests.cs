@@ -353,7 +353,7 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void NotObjects_AsBefore()
+        public void ValuesInBraces_AndSetsOfValues_AreNotObjects()
         {
             var schema = Asn1Schema.Parse(@"
                 M DEFINITIONS ::= BEGIN
@@ -368,15 +368,12 @@ namespace MiniBer.UnitTests
             // A value in braces of a type is still a value.
             Assert.AreEqual(Asn1ValueKind.Braces, schema.GetValue("origin").Value.Kind);
             Assert.AreEqual("1.2", schema.GetValue("root").Value.ObjectIdentifier);
-            Assert.AreEqual(0, schema.Modules[0].Objects.Count);
-            Assert.AreEqual(0, schema.Modules[0].ObjectSets.Count);
+            // The objects of the classes every module has are objects.
+            Assert.AreEqual("1.2.3", schema.GetObject("instance")["id"]!.Value!.ObjectIdentifier);
+            Assert.AreSame(schema.GetObject("instance"), schema.GetObjectSet("Instances").Objects.Single());
 
-            // A value set of a type, and the objects of the classes every module has: not read.
-            var messages = schema.Diagnostics.Select(d => d.Message).ToList();
-            CollectionAssert.Contains(messages, "Information object (set) Small is not supported: skipped.");
-            CollectionAssert.Contains(messages, "Information object (set) Instances is not supported: skipped.");
-            CollectionAssert.Contains(messages, "Information object instance is not supported: skipped.");
-            Assert.AreEqual(3, messages.Count);
+            // A value set of a type: not read.
+            Assert.AreEqual("Information object (set) Small is not supported: skipped.", schema.Diagnostics.Single().Message);
         }
 
         [TestMethod]

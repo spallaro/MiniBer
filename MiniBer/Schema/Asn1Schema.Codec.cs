@@ -369,6 +369,66 @@ namespace MiniBer.Schema
             return typeField != null ? found[typeField]?.Type : null;
         }
 
+        /// <summary>How a component holds the values whose type an object set gives.</summary>
+        private enum TableShape
+        {
+            /// <summary>The component is the open type.</summary>
+            Value,
+
+            /// <summary>An OCTET STRING, with the value encoded in it.</summary>
+            Contents,
+
+            /// <summary>A SEQUENCE OF or SET OF the open type.</summary>
+            Items,
+        }
+
+        /// <summary>
+        /// The open type that says, with another component, the type of the values of a component;
+        /// null if the component is not one of these.
+        /// </summary>
+        private static Asn1Type? TableOfComponent(Asn1Type type, out TableShape shape)
+        {
+            var definition = type.Resolve();
+            switch (definition?.Kind)
+            {
+                case Asn1TypeKind.OctetString:
+                    shape = TableShape.Contents;
+                    return TableOf(ContainedOf(type));
+                case Asn1TypeKind.SequenceOf:
+                case Asn1TypeKind.SetOf:
+                    shape = TableShape.Items;
+                    return TableOf(definition.ElementType);
+                default:
+                    shape = TableShape.Value;
+                    return definition?.Kind == Asn1TypeKind.OpenType ? TableOf(type) : null;
+            }
+        }
+
+        /// <summary>
+        /// The type of a contents constraint that needs nothing else to be known: OCTET STRING
+        /// (CONTAINING Type), with a type that is not open.
+        /// </summary>
+        private static Asn1Type? PlainContained(Asn1Type position) =>
+            ContainedOf(position) is Asn1Type contained && TableOf(contained) == null &&
+            contained.Resolve()?.Kind is not (null or Asn1TypeKind.OpenType or Asn1TypeKind.Any)
+                ? contained
+                : null;
+
+        /// <summary>
+        /// A value read from JSON or XML, of a type found for it: as a node, which says by itself what it is.
+        /// </summary>
+        private static Node NodeFromText(Asn1Type type, object? value, string path, string format)
+        {
+            try
+            {
+                return new SchemaEncoder().Build(type, value, path);
+            }
+            catch (ArgumentException ex)
+            {
+                throw new Asn1ParseException($"Invalid {format} value: {ex.Message}", ex);
+            }
+        }
+
         // ---------------------------------------------------------------
         // Shared helpers.
         // ---------------------------------------------------------------
@@ -503,7 +563,7 @@ namespace MiniBer.Schema
                     {
                         element.containedType = contained; // found with another component: see ResolveTables
                     }
-                    else if (contained.Resolve()?.Kind is not (null or Asn1TypeKind.OpenType or Asn1TypeKind.Any))
+                    else if (PlainContained(position) != null)
                     {
                         DecodeContained(element, contained, path);
                     }

@@ -536,6 +536,10 @@ namespace MiniBer.Schema
                     }
                     break;
                 }
+                case Asn1TypeKind.OctetString when e.DefinedValue != null:
+                    // OCTET STRING (CONTAINING Type): the value in it (X.697 24.2).
+                    WriteJson(w, e.DefinedValue, e.DefinedValue.Type);
+                    break;
                 case Asn1TypeKind.OctetString:
                     w.String(HexOf(e.Bytes));
                     break;
@@ -547,7 +551,7 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.Time:
                     w.String(e.Text);
                     break;
-                case Asn1TypeKind.Any when e.DefinedValue != null:
+                case Asn1TypeKind.Any or Asn1TypeKind.OpenType when e.DefinedValue != null:
                     WriteJson(w, e.DefinedValue, e.DefinedValue.Type);
                     break;
                 default:
@@ -597,6 +601,7 @@ namespace MiniBer.Schema
                 {
                     if (json.Kind != JsonValue.Kinds.Object) throw JsonError(path, "an object", json);
                     var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    List<KeyValuePair<Asn1Component, JsonValue>>? fromTable = null;
                     foreach (var member in json.Members)
                     {
                         var component = t.Components.FirstOrDefault(c => c.Name == member.Key);
@@ -606,7 +611,33 @@ namespace MiniBer.Schema
                             if (t.IsExtensible) continue;
                             throw new Asn1ParseException($"{path}: {member.Key.ForMessage()} is not a component of {t} (position {member.Value.Position}).");
                         }
+                        if (TableOfComponent(component.Type, out _) != null)
+                        {
+                            // Its type is said by another component: read after the others.
+                            (fromTable ??= []).Add(new KeyValuePair<Asn1Component, JsonValue>(component, member.Value));
+                            continue;
+                        }
                         fields[component.Name] = JsonToValue(member.Value, component.Type, $"{path}.{component.Name}");
+                    }
+                    foreach (var pending in fromTable ?? [])
+                    {
+                        var component = pending.Key;
+                        var member = pending.Value;
+                        var open = TableOfComponent(component.Type, out var shape)!;
+                        var found = fields.TryGetValue(open.DefinedBy!, out var key) ? TypeFromTable(open, t, key, out _) : null;
+                        string memberPath = $"{path}.{component.Name}";
+                        if (shape == TableShape.Items && found != null && member.Kind == JsonValue.Kinds.Array)
+                        {
+                            var elementType = component.Type.Resolve()!.ElementType!;
+                            fields[component.Name] = member.Items
+                                .Select((item, i) => JsonOfFound(item, found, elementType, $"{memberPath}[{i}]", contents: false))
+                                .ToList();
+                        }
+                        else
+                        {
+                            fields[component.Name] = JsonOfFound(
+                                member, shape == TableShape.Items ? null : found, component.Type, memberPath, shape == TableShape.Contents);
+                        }
                     }
                     return fields;
                 }
@@ -680,6 +711,9 @@ namespace MiniBer.Schema
                     }
                     return BitsOf(BytesOf(value.Text, path, value), bitLength, path, json);
                 }
+                case Asn1TypeKind.OctetString when PlainContained(position) is Asn1Type inside && (json.Kind != JsonValue.Kinds.String || JsonIsString(inside)):
+                    // OCTET STRING (CONTAINING Type): the value in it.
+                    return Encoder.Encode(NodeFromText(inside, JsonToValue(json, inside, path), path, "JSON"), EncodingRules.Der);
                 case Asn1TypeKind.OctetString:
                     return json.Kind == JsonValue.Kinds.String ? BytesOf(json.Text, path, json) : throw JsonError(path, "hexadecimal digits", json);
                 case Asn1TypeKind.ObjectIdentifier:
@@ -693,6 +727,28 @@ namespace MiniBer.Schema
                         ? BytesOf(json.Text, path, json)
                         : throw JsonError(path, "the hexadecimal digits of a BER encoding", json);
             }
+        }
+
+        /// <summary>
+        /// True if a value of the type can be a JSON string: then a string is the value, and can't be
+        /// told from the hexadecimal digits of an encoding.
+        /// </summary>
+        private static bool JsonIsString(Asn1Type type) => type.Resolve()?.Kind is not (
+            Asn1TypeKind.Sequence or Asn1TypeKind.Set or Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf or
+            Asn1TypeKind.Choice or Asn1TypeKind.Boolean or Asn1TypeKind.Integer or Asn1TypeKind.Null);
+
+        /// <summary>
+        /// A value whose type was found in an object set: read with that type. Without one, or for a
+        /// string where the type has none, the hexadecimal digits of an encoding, as the position says.
+        /// </summary>
+        private object? JsonOfFound(JsonValue json, Asn1Type? found, Asn1Type position, string path, bool contents)
+        {
+            if (found == null || (json.Kind == JsonValue.Kinds.String && !JsonIsString(found)))
+            {
+                return JsonToValue(json, position, path);
+            }
+            var node = NodeFromText(found, JsonToValue(json, found, path), path, "JSON");
+            return contents ? Encoder.Encode(node, EncodingRules.Der) : node;
         }
 
         private static BigInteger IntegerOf(JsonValue json, string path)

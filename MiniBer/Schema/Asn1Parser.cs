@@ -14,8 +14,7 @@ namespace MiniBer.Schema
     /// </summary>
     /// <remarks>
     /// MACROs and parameterized assignments other than types are skipped with a diagnostic. Inside
-    /// types, class field references (CLASS.&amp;field), INSTANCE OF and selection types become open
-    /// types, with a diagnostic.
+    /// types, selection types become open types, with a diagnostic.
     /// References are resolved afterwards by Asn1Schema.
     /// </remarks>
     internal sealed class Asn1Parser
@@ -1359,10 +1358,41 @@ namespace MiniBer.Schema
                 {
                     Next();
                     Expect("OF");
-                    ParseUntaggedType();
-                    while (Peek().Is("(")) ParseConstraintText();
-                    Warn("INSTANCE OF is not supported: its values are kept as plain nodes.", t);
-                    return NewType(Asn1TypeKind.OpenType, t);
+                    var named = ParseUntaggedType(); // the class, written as a type would be
+                    if (named.Kind != Asn1TypeKind.Reference || named.argumentsStart >= 0 || named.Target != null)
+                    {
+                        while (Peek().Is("(")) ParseConstraintText();
+                        Warn("INSTANCE OF is not supported: its values are kept as plain nodes.", t);
+                        return NewType(Asn1TypeKind.OpenType, t);
+                    }
+
+                    // X.681 annex C: INSTANCE OF CLASS is
+                    // [UNIVERSAL 8] IMPLICIT SEQUENCE { type-id CLASS.&id, value [0] EXPLICIT CLASS.&Type },
+                    // and a table constraint on it is on both components, the value identified by type-id.
+                    Asn1Type Field(string field)
+                    {
+                        var type = NewType(Asn1TypeKind.OpenType, t);
+                        type.classReference = named.ReferenceName;
+                        type.classModule = named.ReferenceModule;
+                        type.classFieldPath = field;
+                        type.instanceOf = named.ToString();
+                        return type;
+                    }
+                    var id = Field("&id");
+                    var value = Field("&Type");
+                    value.Tag = Tag.Context(0);
+                    value.WrittenTagMode = Asn1TagMode.Explicit;
+                    if (Peek().Is("(") && Peek(1).Is("{"))
+                    {
+                        id.tableStart = value.tableStart = pos + 1;
+                        value.DefinedBy = "type-id";
+                    }
+                    var instance = NewType(Asn1TypeKind.Sequence, t, UniversalTypes.Sequence);
+                    instance.ParsedComponents.Add(new Asn1Component("type-id", id, false, null, false, t.Line, t.Column));
+                    instance.ParsedComponents.Add(new Asn1Component("value", value, false, null, false, t.Line, t.Column));
+                    instance.Tag = Tag.Universal(UniversalTypes.External);
+                    instance.WrittenTagMode = Asn1TagMode.Implicit;
+                    return instance;
                 }
 
                 case "CLASS":

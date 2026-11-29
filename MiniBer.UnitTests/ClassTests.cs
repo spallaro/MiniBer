@@ -134,10 +134,10 @@ namespace MiniBer.UnitTests
             Assert.AreSame(schema.GetClass("OTHER"), F("Objs").Class);
             Assert.IsTrue(F("Objs").HasDefault);
 
-            // A class every module has: no definition to point to.
+            // A class every module has.
             Assert.AreEqual(Asn1FieldKind.Object, F("ti").Kind);
             Assert.AreEqual("TYPE-IDENTIFIER", F("ti").ClassName);
-            Assert.IsNull(F("ti").Class);
+            Assert.AreSame(schema.GetClass("TYPE-IDENTIFIER"), F("ti").Class);
 
             Assert.AreEqual("&obj.&id", F("deep").TypeField);
 

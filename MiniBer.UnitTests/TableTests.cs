@@ -75,6 +75,9 @@ namespace MiniBer.UnitTests
                 }
             END"));
 
+        // JSON text, with apostrophes for the quotation marks.
+        private static string Q(string text) => text.Replace('\'', '"');
+
         private static Dictionary<string, object?> Values(params (string Name, object? Value)[] fields) =>
             fields.ToDictionary(f => f.Name, f => f.Value);
 
@@ -360,9 +363,9 @@ namespace MiniBer.UnitTests
             Assert.IsNull(s.Components[6].Type.ClassField);
 
             var messages = schema.Diagnostics.Select(d => d.Message).ToList();
-            Assert.AreEqual(6, messages.Count, string.Join("\n", messages));
+            Assert.AreEqual(5, messages.Count, string.Join("\n", messages));
             Assert.IsTrue(messages.Any(m => m.StartsWith("The table constraint of THING.&Type is not supported (")));
-            foreach (string field in new[] { "THING.&Missing", "THING.&Set", "THING.&inner.&id", "UNKNOWN.&Type", "TYPE-IDENTIFIER.&Type" })
+            foreach (string field in new[] { "THING.&Missing", "THING.&Set", "THING.&inner.&id", "UNKNOWN.&Type" })
             {
                 CollectionAssert.Contains(messages, $"Information object class field {field} is not supported: its values are kept as plain nodes.");
             }
@@ -370,6 +373,131 @@ namespace MiniBer.UnitTests
             // Nothing identifies the type: nodes.
             var decoded = schema.Decode(Hex("30 0D 02 01 01 A0 03 01 01 FF A1 03 01 01 FF"), "S", DecodeOptions.CheckConstraints);
             Assert.IsTrue(decoded.Fields.Skip(1).All(f => f.DefinedValue == null && f.Value is Node));
+        }
+
+        [TestMethod]
+        public void JsonAndXml_WriteTheValuesFound_AndReadThemBack()
+        {
+            var schema = Schema.Value;
+            byte[] der = schema.Encode("TBS", Values(
+                ("serial", 7),
+                ("name", Values(("type", "2.5.4.3"), ("value", "CAFE"))), // a text that could be hexadecimal digits
+                ("attrs", Values(("type", "2.5.4.99"), ("values", new object[] { 1, 2 }))),
+                ("extensions", new object[]
+                {
+                    Values(("extnID", "2.5.29.19"), ("critical", true), ("extnValue", Values(("cA", true), ("pathLen", 3)))),
+                    Values(("extnID", "2.5.29.15"), ("extnValue", new[] { "keyCertSign" })),
+                    Values(("extnID", "1.2.3"), ("extnValue", new byte[] { 5, 0 })),
+                })));
+            var tbs = schema.Decode(der, "TBS");
+
+            string json = schema.ToJson(tbs);
+            StringAssert.Contains(json, Q("'name':{'type':'2.5.4.3','value':'CAFE'}"));
+            StringAssert.Contains(json, Q("'attrs':{'type':'2.5.4.99','values':[1,2]}"));
+            StringAssert.Contains(json, """{"extnID":"2.5.29.19","critical":true,"extnValue":{"cA":true,"pathLen":3}}""");
+            StringAssert.Contains(json, """{"extnID":"1.2.3","extnValue":"0500"}"""); // not in the set: the bytes
+            CollectionAssert.AreEqual(der, schema.Encode(schema.FromJson(json, "TBS", DecodeOptions.CheckConstraints)));
+
+            string xml = schema.ToXml(tbs);
+            StringAssert.Contains(xml, "<name><type>2.5.4.3</type><value><UTF8String>CAFE</UTF8String></value></name>");
+            StringAssert.Contains(xml, "<extnValue><BasicConstraints><cA><true/></cA><pathLen>3</pathLen></BasicConstraints></extnValue>");
+            StringAssert.Contains(xml, "<extnID>1.2.3</extnID><extnValue>0500</extnValue>");
+            CollectionAssert.AreEqual(der, schema.Encode(schema.FromXml(xml, "TBS", DecodeOptions.CheckConstraints)));
+            CollectionAssert.AreEqual(der, schema.Encode(schema.FromXml(schema.ToXml(tbs, indented: true), "TBS")));
+            CollectionAssert.AreEqual(der, schema.Encode(schema.FromJson(schema.ToJson(tbs, indented: true), "TBS")));
+
+            // The encoding is still read where a value could be written, when it can be told from one.
+            CollectionAssert.AreEqual(der, schema.Encode(schema.FromJson(json.Replace("""{"cA":true,"pathLen":3}""", "\"30060101FF020103\""), "TBS")));
+            CollectionAssert.AreEqual(der, schema.Encode(schema.FromXml(
+                xml.Replace("<BasicConstraints><cA><true/></cA><pathLen>3</pathLen></BasicConstraints>", "30060101FF020103")
+                   .Replace("<UTF8String>CAFE</UTF8String>", "0C0443414645"), "TBS")));
+
+            // A value that is not of the type found: an error of the text.
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromJson(json.Replace(Q("'pathLen':3"), Q("'pathLen':'x'")), "TBS"));
+            StringAssert.Contains(ex.Message, "extnValue.pathLen");
+            Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(xml.Replace("<UTF8String>CAFE</UTF8String>", "<INTEGER>5</INTEGER><INTEGER>6</INTEGER>"), "TBS"));
+
+            // A contents constraint by itself, a number that identifies, INSTANCE OF.
+            var envelope = schema.Decode(Hex("04 08 30 06 01 01 FF 02 01 02"), "Envelope");
+            Assert.AreEqual("""{"cA":true,"pathLen":2}""", schema.ToJson(envelope));
+            Assert.AreEqual("<Envelope><BasicConstraints><cA><true/></cA><pathLen>2</pathLen></BasicConstraints></Envelope>", schema.ToXml(envelope));
+            CollectionAssert.AreEqual(envelope.Bytes, schema.FromJson(schema.ToJson(envelope), "Envelope").Bytes);
+            CollectionAssert.AreEqual(envelope.Bytes, schema.FromXml(schema.ToXml(envelope), "Envelope").Bytes);
+            CollectionAssert.AreEqual(envelope.Bytes, schema.FromJson("\"30060101FF020102\"", "Envelope").Bytes);
+            CollectionAssert.AreEqual(envelope.Bytes, schema.FromXml("<Envelope>30060101FF020102</Envelope>", "Envelope").Bytes);
+            Assert.AreEqual("\"FF\"", schema.ToJson(schema.Decode(Hex("04 01 FF"), "Envelope"))); // not a value of the type: the bytes
+
+            byte[] invoke = schema.Encode("Invoke", Values(("code", 1), ("argument", Values(("a", 2), ("b", 3)))));
+            string invokeJson = schema.ToJson(schema.Decode(invoke, "Invoke"));
+            Assert.AreEqual("""{"code":1,"argument":{"a":2,"b":3}}""", invokeJson);
+            CollectionAssert.AreEqual(invoke, schema.Encode(schema.FromJson(invokeJson, "Invoke")));
+            // The identifying component can come after the value it identifies.
+            CollectionAssert.AreEqual(invoke, schema.Encode(schema.FromJson("""{"argument":{"a":2,"b":3},"code":1}""", "Invoke")));
+            CollectionAssert.AreEqual(invoke, schema.Encode(schema.FromXml(schema.ToXml(schema.Decode(invoke, "Invoke")), "Invoke")));
+        }
+
+        [TestMethod]
+        public void BuiltinClasses_AndInstanceOf()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS IMPLICIT TAGS ::= BEGIN
+                    OTHER-NAME ::= TYPE-IDENTIFIER
+                    STILL-OTHER ::= OTHER-NAME
+                    on-upn OTHER-NAME ::= { UTF8String IDENTIFIED BY { 1 3 6 1 4 1 311 20 2 3 } }
+                    on-number TYPE-IDENTIFIER ::= { INTEGER IDENTIFIED BY { 1 2 3 } }
+                    KnownNames STILL-OTHER ::= { on-upn | on-number }
+                    GeneralName ::= CHOICE { otherName [0] INSTANCE OF OTHER-NAME({KnownNames}), dNSName [2] IA5String }
+                    Anything ::= INSTANCE OF TYPE-IDENTIFIER
+                    syntax ABSTRACT-SYNTAX ::= { INTEGER IDENTIFIED BY { 1 2 4 } HAS PROPERTY { handles-invalid-encodings } }
+                    Holder ::= SEQUENCE { id TYPE-IDENTIFIER.&id, value TYPE-IDENTIFIER.&Type }
+                END");
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+
+            // The classes every module has, and other names for them.
+            var typeIdentifier = schema.GetClass("TYPE-IDENTIFIER");
+            CollectionAssert.AreEqual(new[] { "id", "Type" }, typeIdentifier.Fields.Select(f => f.Name).ToArray());
+            Assert.IsTrue(typeIdentifier.GetField("id")!.IsUnique);
+            Assert.AreEqual("&Type IDENTIFIED BY &id", string.Join(" ", typeIdentifier.Syntax!));
+            Assert.AreSame(typeIdentifier, schema.GetClass("OTHER-NAME"));
+            Assert.AreSame(typeIdentifier, schema.GetClass("M.STILL-OTHER"));
+            Assert.IsFalse(schema.TryGetType("OTHER-NAME", out _));
+            Assert.AreEqual(3, schema.GetClass("ABSTRACT-SYNTAX").Fields.Count);
+            Assert.IsTrue(schema.TryGetClass("ABSTRACT-SYNTAX", out _));
+            Assert.AreEqual("1.2.4", schema.GetObject("syntax")["id"]!.Value!.ObjectIdentifier);
+            Assert.IsNotNull(schema.GetObject("syntax")["property"]);
+            Assert.AreEqual(2, schema.GetObjectSet("KnownNames").Objects.Count);
+            Assert.AreEqual(Asn1TypeKind.ObjectIdentifier, schema.GetType("Holder").Components[0].Type.Resolve()!.Kind);
+
+            // INSTANCE OF: [UNIVERSAL 8] IMPLICIT SEQUENCE { type-id, value [0] EXPLICIT }.
+            var anything = schema.GetType("Anything");
+            Assert.AreEqual(Asn1TypeKind.Sequence, anything.Kind);
+            Assert.AreEqual(Tag.Universal(UniversalTypes.External), anything.Tag);
+            CollectionAssert.AreEqual(new[] { "type-id", "value" }, anything.Components.Select(c => c.Name).ToArray());
+            var raw = schema.Decode(Hex("28 09 06 02 2A 03 A0 03 02 01 05"), "Anything", DecodeOptions.RequireDer);
+            Assert.AreEqual("1.2.3", raw["type-id"]!.ObjectIdentifier);
+            Assert.IsNull(raw["value"]!.DefinedValue); // no object set says what it is
+
+            // With an object set, the value is of the type the set gives for type-id.
+            byte[] der = schema.Encode("GeneralName", new Asn1Choice("otherName", Values(
+                ("type-id", "1.3.6.1.4.1.311.20.2.3"), ("value", "a@b"))));
+            CollectionAssert.AreEqual(Hex("A0 13 06 0A 2B 06 01 04 01 82 37 14 02 03 A0 05 0C 03 61 40 62"), der);
+            var name = schema.Decode(der, "GeneralName", DecodeOptions.RequireDer | DecodeOptions.CheckConstraints);
+            Assert.AreEqual("otherName", name.Choice);
+            Assert.AreEqual("a@b", name["value"]!.DefinedValue!.Text);
+            CollectionAssert.AreEqual(der, schema.Encode(name));
+            Assert.AreEqual(7, schema.Decode(schema.Encode("GeneralName", new Asn1Choice("otherName", Values(
+                ("type-id", "1.2.3"), ("value", 7)))), "GeneralName")["value"]!.DefinedValue!.Int32);
+
+            // A class that is not there, a module with a TYPE-IDENTIFIER of its own.
+            var other = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    X ::= INSTANCE OF MISSING
+                    TYPE-IDENTIFIER ::= CLASS { &code INTEGER UNIQUE }
+                    mine TYPE-IDENTIFIER ::= { &code 5 }
+                END");
+            Assert.AreEqual("INSTANCE OF MISSING is not supported: its values are kept as plain nodes.", other.Diagnostics.Single().Message);
+            Assert.AreEqual(1, other.GetClass("TYPE-IDENTIFIER").Fields.Count);
+            Assert.AreEqual(5, other.GetObject("mine")["code"]!.Value!.Number);
         }
 
         [TestMethod]
@@ -521,8 +649,16 @@ namespace MiniBer.UnitTests
             Assert.IsTrue(nowExtensions[0]["extnValue"]!.DefinedValue!["cA"]!.Boolean);
             CollectionAssert.AreEqual(new[] { "digitalSignature", "keyCertSign" }, nowExtensions[1]["extnValue"]!.DefinedValue!.NamedBits.ToArray());
 
-            // Encoded again: the certificate, byte for byte.
+            // Encoded again: the certificate, byte for byte. Also through JSON and XML, which have the
+            // values found: the names as text, the extensions as their values.
             CollectionAssert.AreEqual(der, modern.Encode(now));
+            string json = modern.ToJson(now);
+            StringAssert.Contains(json, """{"extnID":"2.5.29.19","critical":true,"extnValue":{"cA":true}}""");
+            StringAssert.Contains(json, Q("'parameters':null"));
+            CollectionAssert.AreEqual(der, modern.Encode(modern.FromJson(json, "Certificate", DecodeOptions.CheckConstraints)));
+            string xml = modern.ToXml(now);
+            StringAssert.Contains(xml, "<extnValue><BasicConstraints><cA><true/></cA></BasicConstraints></extnValue>");
+            CollectionAssert.AreEqual(der, modern.Encode(modern.FromXml(xml, "Certificate", DecodeOptions.CheckConstraints)));
 
             // And the extensions built from their values give the same bytes as those of the certificate.
             var built = modern.Encode(modern.GetType("TBSCertificate").Components.Single(c => c.Name == "extensions").Type, new object[]
