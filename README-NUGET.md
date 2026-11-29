@@ -7,13 +7,15 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 ## Features
 
 * **Decoding**: BER, DER and CER data; optionally reject data that is not valid DER or CER, with the X.690 clause in the error.
-* **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
+* **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, REAL, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: named, typed values that follow the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
+* **Constraints**: optionally check values against the value ranges and SIZE constraints of the schema.
+* **The dynamic keyword**: read decoded values as members (`order.customer`), and build values to encode the same way.
 * **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode`.
-* **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
-* **Compatibility**: .NET 10, 8 and 6, .NET Framework 4.7.2 and 4.6.2. No dependencies. Native AOT on .NET 8 and 10 (no reflection), trimming from .NET 6.
+* **Safe on untrusted data**: malformed lengths, excessive nesting and, on request, too many values throw `Asn1ParseException`, instead of exhausting memory or the stack.
+* **Compatibility**: .NET 10, 8 and 6, .NET Framework 4.7.2 and 4.6.2. No dependencies. Native AOT on .NET 8 and 10 (no reflection), trimming from .NET 6. Strong-named, with Source Link.
 
 ## Decoding and reading values
 
@@ -37,12 +39,19 @@ bool flag = seq[3].ReadBoolean();           // true
 MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.RequireDer);
 ```
 
+For data from the outside, the nesting and the number of values can be limited:
+
+```csharp
+MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.None, maxDepth: 32, maxNodes: 10000);
+```
+
 ## Building and encoding
 
 ```csharp
 MiniBer.Node node = MiniBer.Node.Sequence(
     MiniBer.Node.ObjectIdentifier("1.2.840.113549.1.1.1"),
     MiniBer.Node.Null(),
+    MiniBer.Node.Real(1.5),
     MiniBer.Node.Integer(5).Implicit(MiniBer.Tag.Context(0)));
 
 byte[] der = MiniBer.Encoder.Encode(node);                            // DER
@@ -55,8 +64,8 @@ byte[] cer = MiniBer.Encoder.Encode(node, MiniBer.EncodingRules.Cer); // CER
 var schema = MiniBer.Schema.Asn1Schema.Parse(@"
     Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
         Order ::= SEQUENCE {
-            id       INTEGER,
-            customer UTF8String,
+            id       INTEGER (1..99999),
+            customer UTF8String (SIZE (1..40)),
             express  BOOLEAN DEFAULT FALSE
         }
     END");
@@ -71,6 +80,29 @@ MiniBer.Schema.Asn1Element order = schema.Decode(der, "Order", MiniBer.DecodeOpt
 string customer = order["customer"]!.Text;   // "Mario Rossi"
 bool express = order["express"]!.Boolean;    // false, from the DEFAULT
 ```
+
+`DecodeOptions.CheckConstraints` also checks the values against the constraints of the schema: an `id` of 0, or an empty `customer`, throws `Asn1ParseException`.
+
+```csharp
+schema.Decode(der, "Order", MiniBer.DecodeOptions.CheckConstraints);
+```
+
+## With the dynamic keyword
+
+```csharp
+dynamic order = schema.Decode(der, "Order").AsDynamic()!;
+
+int id = order.id;                 // 42
+string customer = order.customer;  // "Mario Rossi"
+
+// And the other way: a value built with dynamic, then encoded.
+dynamic built = new System.Dynamic.ExpandoObject();
+built.id = 43;
+built.customer = "Anna Bianchi";
+byte[] encoded = schema.Encode("Order", (object)built);
+```
+
+Members give plain values (`int`, `string`, `bool`, lists...). An absent OPTIONAL component is `null`; a name that is not in the schema throws. This part is optional: `dynamic` is not available with Native AOT, and the rest of the library doesn't depend on it.
 
 ## Generated C# classes
 
@@ -92,4 +124,4 @@ The classes go in the namespace `<RootNamespace>.Asn1.<Module>` (or the MSBuild 
 
 ## Documentation
 
-The full documentation, with the API reference, the supported ASN.1 constructs and the limits, is on GitHub: [github.com/spallaro/MiniBer](https://github.com/spallaro/MiniBer#readme). Changes are listed in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.txt).
+The full guide, with the API reference, the supported ASN.1 constructs and the limits, is on GitHub: [github.com/spallaro/MiniBer](https://github.com/spallaro/MiniBer#readme). Changes are listed in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.txt).
