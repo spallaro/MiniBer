@@ -168,6 +168,36 @@ namespace MiniBer
         public Node Explicit(Tag tag) => Create(tag, this);
 
         // ---------------------------------------------------------------
+        // Copies with something changed: nodes themselves don't change.
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// A primitive node with the same tag and the given contents.
+        /// </summary>
+        public Node WithContents(byte[] contents)
+        {
+            var node = Create(Tag, contents);
+            node.ImplicitBaseType = ImplicitBaseType;
+            return node;
+        }
+
+        /// <summary>
+        /// A constructed node with the same tag and the given inner nodes: the way to replace, add or
+        /// remove a node inside a tree. Length and contents are those of the new inner nodes.
+        /// </summary>
+        public Node WithNodes(IEnumerable<Node> nodes)
+        {
+            var node = CreateConstructed(Tag, nodes, IsSetOf);
+            node.ImplicitBaseType = ImplicitBaseType;
+            return node;
+        }
+
+        /// <summary>
+        /// A constructed node with the same tag and the given inner nodes.
+        /// </summary>
+        public Node WithNodes(params Node[] nodes) => WithNodes((IEnumerable<Node>)nodes);
+
+        // ---------------------------------------------------------------
         // Universal types.
         // ---------------------------------------------------------------
 

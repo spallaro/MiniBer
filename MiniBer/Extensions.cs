@@ -20,7 +20,7 @@ namespace MiniBer
         internal static bool IsBitSet(this byte value, int bitNumber) =>
             (value & (1 << bitNumber - 1)) != 0;
 
-        internal static string ToHexString(this List<byte> value) => value.ToArray().ToHexString();
+        internal static string ToHexString(this IReadOnlyList<byte> value) => value.ToArray().ToHexString();
 
         /// <summary>
         /// Text taken from the data, for an error message: at most 40 characters, and only printable

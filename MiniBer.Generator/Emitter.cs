@@ -15,7 +15,7 @@ namespace MiniBer.Generator
     /// </summary>
     internal enum ValueKind
     {
-        Bool, Int32, Int64, BigInt, Text, Oid, Bytes, Bits, Time, TimeText, Null, Node,
+        Bool, Int32, Int64, BigInt, Real, Text, Oid, Bytes, Bits, Time, TimeText, Null, Node,
         /// <summary>OCTET STRING implicitly tagged as a string type (1988 modules, e.g. PKIX UTF8String).</summary>
         OctetText,
         Class, Enum, Flags, List
@@ -255,6 +255,8 @@ namespace MiniBer.Generator
                     };
                 case Asn1TypeKind.Null:
                     return Simple(ValueKind.Null, "global::MiniBer.Schema.Asn1Null", true);
+                case Asn1TypeKind.Real:
+                    return Simple(ValueKind.Real, "double", true);
                 case Asn1TypeKind.OctetString when implicitString != 0:
                     return new CsType { Kind = ValueKind.OctetText, Name = "string", Universal = implicitString };
                 case Asn1TypeKind.OctetString:
@@ -414,6 +416,7 @@ namespace MiniBer.Generator
             ValueKind.Int32 => $"{e}.Int32",
             ValueKind.Int64 => $"{e}.Int64",
             ValueKind.BigInt => $"{e}.Integer",
+            ValueKind.Real => $"{e}.Real",
             ValueKind.Text or ValueKind.TimeText => $"{e}.Text",
             ValueKind.Oid => $"{e}.ObjectIdentifier",
             ValueKind.Bytes => $"{e}.Bytes",

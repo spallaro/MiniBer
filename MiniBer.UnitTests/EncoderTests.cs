@@ -173,8 +173,8 @@ namespace MiniBer.UnitTests
             Assert.IsTrue(node.IsConstructed);
             Assert.AreEqual(3, node.Length);
             CollectionAssert.AreEqual(Hex("02 01 01"), node.Contents);
-            CollectionAssert.AreEqual(Hex("30"), node.IdentifierOctets);
-            CollectionAssert.AreEqual(Hex("03"), node.LengthOctets);
+            CollectionAssert.AreEqual(Hex("30"), node.IdentifierOctets!.ToArray());
+            CollectionAssert.AreEqual(Hex("03"), node.LengthOctets!.ToArray());
             Assert.AreEqual(1, node.Nodes?.Count);
         }
 

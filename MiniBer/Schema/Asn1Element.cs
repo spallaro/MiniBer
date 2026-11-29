@@ -123,7 +123,7 @@ namespace MiniBer.Schema
         /// <para>
         /// SEQUENCE, SET and CHOICE give an Asn1Dynamic; SEQUENCE OF and SET OF a List of values; INTEGER
         /// an int, a long or a BigInteger (the smallest that fits); ENUMERATED the name of the item;
-        /// BOOLEAN a bool; character strings and OBJECT IDENTIFIER a string; OCTET STRING a byte[];
+        /// REAL a double; BOOLEAN a bool; character strings and OBJECT IDENTIFIER a string; OCTET STRING a byte[];
         /// BIT STRING a BitString, or the names of the bits set if it has named bits; UTCTime and
         /// GeneralizedTime a DateTimeOffset; NULL Asn1Null.Value; ANY and open types a Node, or their
         /// value if a definedBy table decoded them.

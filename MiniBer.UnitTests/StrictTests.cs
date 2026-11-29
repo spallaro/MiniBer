@@ -232,8 +232,8 @@ namespace MiniBer.UnitTests
         {
             var node = Decoder.Decode(Hex("04 03 01 01 01"))[0];
 
-            Assert.IsTrue(node.TryParseSubNodes());
-            Assert.IsFalse(node.TryParseSubNodes(DecodeOptions.RequireDer));
+            Assert.IsTrue(node.TryParseSubNodes(out _));
+            Assert.IsFalse(node.TryParseSubNodes(DecodeOptions.RequireDer, out _));
         }
 
         [TestMethod]

@@ -18,7 +18,7 @@
             Assert.AreEqual(1, nodes.Count);
             Assert.AreEqual(129, nodes[0].TagNumber);
             Assert.AreEqual(Classes.ContextSpecific, nodes[0].Class);
-            CollectionAssert.AreEqual(new byte[] { 0x9F, 0x81, 0x01 }, nodes[0].IdentifierOctets);
+            CollectionAssert.AreEqual(new byte[] { 0x9F, 0x81, 0x01 }, nodes[0].IdentifierOctets!.ToArray());
         }
 
         [TestMethod]
@@ -283,8 +283,8 @@
             // OCTET STRING (primitive) wrapping an INTEGER.
             var nodes = Decoder.Decode([0x01, 0x01, 0xFF, 0x04, 0x03, 0x02, 0x01, 0x05]);
 
-            Assert.IsTrue(nodes[1].TryParseSubNodes());
-            Assert.AreEqual(5, nodes[1].Nodes?[0].Offset);
+            Assert.IsTrue(nodes[1].TryParseSubNodes(out var inner));
+            Assert.AreEqual(5, inner![0].Offset);
         }
 
         // ---------------------------------------------------------------
@@ -314,9 +314,11 @@
         public void SearchPath_IntoParsedPrimitive()
         {
             var nodes = Decoder.Decode([0x04, 0x03, 0x02, 0x01, 0x05]);
-            Assert.IsTrue(nodes[0].TryParseSubNodes());
+            Assert.IsTrue(nodes[0].TryParseSubNodes(out var inner));
 
-            var found = nodes.SearchPath(0, 0);
+            // The parsed nodes are a list of their own: the node is not changed.
+            Assert.IsNull(nodes.SearchPath(0, 0));
+            var found = inner!.SearchPath(0);
 
             Assert.IsNotNull(found);
             Assert.AreEqual(0x02, found.TagNumber);

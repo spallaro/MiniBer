@@ -365,8 +365,8 @@ namespace MiniBer.UnitTests
             Node Inner(string hex)
             {
                 var outer = Decoder.Decode(Hex(hex))[0];
-                Assert.IsTrue(outer.TryParseSubNodes());
-                return outer.Nodes![0];
+                Assert.IsTrue(outer.TryParseSubNodes(out var inner));
+                return inner![0];
             }
 
             var valid = Inner("04 05 30 03 80 01 05");
@@ -450,6 +450,65 @@ namespace MiniBer.UnitTests
             var generalized = Dates.Value.Decode(Encoder.Encode(Node.GeneralizedTime(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero))), "G");
             Assert.AreEqual(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), generalized.Time);
             Assert.ThrowsException<InvalidOperationException>(() => generalized.TimeOfDay);
+        }
+
+        // ---------------------------------------------------------------
+        // REAL: the canonical form in strict decoding, a double in dynamic values and generated classes.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        [DataRow("09 03 90 01 03", "base 2")]                    // base 8
+        [DataRow("09 03 88 00 01", "scaling factor")]
+        [DataRow("09 04 81 00 02 01", "exponent")]               // two octets for an exponent of one
+        [DataRow("09 04 83 01 02 01", "exponent")]               // the length octet for a short exponent
+        [DataRow("09 03 80 00 02", "mantissa")]                  // even
+        [DataRow("09 04 80 00 00 01", "mantissa")]               // a leading zero octet
+        [DataRow("09 03 01 34 32", "NR3")]                       // decimal, NR1
+        public void Real_NotInTheCanonicalForm_IsRejectedInStrictDecoding(string data, string expected)
+        {
+            Decoder.Decode(Hex(data))[0].ReadReal(); // valid BER
+
+            var der = Assert.ThrowsException<Asn1ParseException>(() => Decoder.Decode(Hex(data), DecodeOptions.RequireDer));
+            StringAssert.Contains(der.Message, expected);
+            Assert.ThrowsException<Asn1ParseException>(() => Decoder.Decode(Hex(data), DecodeOptions.RequireCer));
+        }
+
+        [TestMethod]
+        [DataRow("09 00")]
+        [DataRow("09 03 80 FF 03")]          // 1.5
+        [DataRow("09 04 81 FB CE 01")]       // two exponent octets, needed
+        [DataRow("09 01 40")]                // infinity
+        [DataRow("09 07 03 31 35 2E 45 2D 31")] // decimal, NR3
+        public void Real_InTheCanonicalForm_PassesStrictDecoding(string data)
+        {
+            Assert.AreEqual(1, Decoder.Decode(Hex(data), DecodeOptions.RequireDer).Count);
+        }
+
+        [TestMethod]
+        public void Real_StrictUnderAnImplicitTag_WithTheSchema()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS IMPLICIT TAGS ::= BEGIN T ::= SEQUENCE { r [0] REAL } END");
+            var base8 = Hex("30 05 80 03 90 01 03");
+
+            Assert.AreEqual(24.0, schema.Decode(base8, "T")["r"]!.Real);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(base8, "T", DecodeOptions.RequireDer));
+        }
+
+        [TestMethod]
+        public void Real_IsADouble_InDynamicValuesAndGeneratedClasses()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= SEQUENCE { weight REAL } END");
+            dynamic t = schema.Decode(schema.Encode("T", new Dictionary<string, object?> { ["weight"] = 1.5 }), "T").AsDynamic()!;
+            double weight = t.weight;
+            Assert.AreEqual(1.5, weight);
+
+            // Measure ::= SEQUENCE { weight REAL, tolerance REAL OPTIONAL }
+            var measure = new Measure { Weight = 2.25 };
+            Assert.AreEqual("30 05 80 03 80 FE 09", Hex(measure.Encode()));
+            var back = Measure.Decode(measure.Encode(), DecodeOptions.RequireDer);
+            Assert.AreEqual(2.25, back.Weight);
+            Assert.IsNull(back.Tolerance);
+            Assert.AreEqual("{\"weight\":2.25,\"tolerance\":0.5}", new Measure { Weight = 2.25, Tolerance = 0.5 }.ToJson());
         }
     }
 }

@@ -113,9 +113,9 @@ namespace MiniBer.UnitTests
             foreach (var options in new[] { DecodeOptions.None, DecodeOptions.NoCopy })
             {
                 var node = Decoder.Decode(data, options)[0];
-                Assert.IsTrue(node.TryParseSubNodes());
+                Assert.IsTrue(node.TryParseSubNodes(out var parsed));
 
-                var inner = node.Nodes![0].Nodes![0];
+                var inner = parsed![0].Nodes![0];
                 Assert.AreEqual(7, inner.ReadInt32());
                 Assert.AreEqual(4, inner.Offset); // on the original data
                 Assert.AreEqual("02", Hex(inner.IdentifierOctets!.ToArray()));
@@ -123,8 +123,8 @@ namespace MiniBer.UnitTests
 
             // Contents set by hand are parsed as before.
             var built = Node.OctetString(Hex("30 03 02 01 07"));
-            Assert.IsTrue(built.TryParseSubNodes());
-            Assert.AreEqual(7, built.Nodes![0].Nodes![0].ReadInt32());
+            Assert.IsTrue(built.TryParseSubNodes(out var fromBuilt));
+            Assert.AreEqual(7, fromBuilt![0].Nodes![0].ReadInt32());
         }
 
         [TestMethod]

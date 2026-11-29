@@ -97,9 +97,11 @@ namespace MiniBer.Examples
             Title("Example 04: an encoding inside an OCTET STRING");
 
             MiniBer.Node extnValue = MiniBer.Decoder.Decode([0x04, 0x05, 0x30, 0x03, 0x02, 0x01, 0x07])[0];
-            Console.WriteLine($"─ TryParseSubNodes: {extnValue.TryParseSubNodes()}, value {extnValue.Nodes![0].Nodes![0].ReadInt32()}");
+            bool parsed = extnValue.TryParseSubNodes(out MiniBer.Nodes? inner);
+            Console.WriteLine($"─ TryParseSubNodes: {parsed}, value {inner![0].Nodes![0].ReadInt32()}");
 
-            MiniBer.Node changed = MiniBer.Node.OctetString(MiniBer.Encoder.Encode(MiniBer.Node.Sequence(MiniBer.Node.Integer(8))));
+            // Nodes don't change: a new value is a new node, with the same tag.
+            MiniBer.Node changed = extnValue.WithContents(MiniBer.Encoder.Encode(inner[0].WithNodes(MiniBer.Node.Integer(8))));
             Console.WriteLine($"─ rebuilt with 8:   {MiniBer.Encoder.Encode(changed).ToHexString(true)}");
         }
 

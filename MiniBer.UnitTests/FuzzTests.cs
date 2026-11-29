@@ -64,7 +64,7 @@ namespace MiniBer.UnitTests
                 _ = node.Contents;
                 _ = node.IdentifierOctets;
                 _ = node.LengthOctets;
-                node.TryParseSubNodes();
+                node.TryParseSubNodes(out _);
             }
         }
 

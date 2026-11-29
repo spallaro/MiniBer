@@ -146,6 +146,8 @@ namespace MiniBer.Schema
                     return element.NamedValue ?? (element.Value is BigInteger item ? Smallest(item) : null);
                 case Asn1TypeKind.Null:
                     return Asn1Null.Value;
+                case Asn1TypeKind.Real:
+                    return element.Real;
                 case Asn1TypeKind.BitString when element.Definition?.NamedNumbers.Count > 0:
                     return element.NamedBits.ToList();
                 case Asn1TypeKind.Any when element.DefinedValue != null:

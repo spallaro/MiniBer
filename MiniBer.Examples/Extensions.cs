@@ -31,7 +31,7 @@ namespace MiniBer.Examples
             }
         }
 
-        public static string ToHexString(this List<byte> value, bool shortForm = false) =>
+        public static string ToHexString(this IReadOnlyList<byte> value, bool shortForm = false) =>
             value.ToArray().ToHexString(shortForm);
 
         public static string ToHexString(this byte[] value, bool shortForm = false)

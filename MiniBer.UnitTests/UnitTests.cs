@@ -211,7 +211,7 @@
 
             Assert.IsTrue(nodes.Count == 5);
 
-            List<MiniBer.Node> searchResult;
+            MiniBer.Nodes searchResult;
             MiniBer.Node node;
 
             // ELEMENT #1

@@ -2,7 +2,16 @@ Changelog for MiniBer
 
 Unreleased
 
+Breaking changes (the next version is 3.0.0; see "Upgrading from 2.x" in the README)
+- Nodes are read-only. The properties of Node have no public setter, Node has no public constructor, and Nodes is a read-only list (IReadOnlyList<Node>), no longer a List<Node>. A node can't say inconsistent things about itself any more (a length that is not the one of its contents, a negative tag number).
+- Node.TryParseSubNodes takes an out parameter for the nodes it finds, and doesn't change the node: TryParseSubNodes(out Nodes? nodes), TryParseSubNodes(options, out Nodes? nodes).
+- Node.IdentifierOctets and Node.LengthOctets are IReadOnlyList<byte>, no longer List<byte>.
+- The obsolete Node.IndefinitiveLength and Node.LengthOctects are removed: use IndefiniteLength and LengthOctets.
+- REAL is a double in generated classes (it was a Node) and in values read with AsDynamic().
+- Strict decoding (RequireDer, RequireCer) rejects a REAL that is not in the canonical form of X.690 11.3: base 2, no scaling factor, an odd mantissa, the exponent in the fewest octets; NR3 for the decimal form.
+
 Added
+- Node.WithContents(bytes) and Node.WithNodes(nodes): copies of a node with other contents or other inner nodes, to change a tree. Nodes.Empty.
 - JSON Encoding Rules (JER, X.697): Asn1Schema.ToJson writes a decoded value, or a value given as for Encode, as JSON; Asn1Schema.FromJson reads it back, optionally checking the constraints. Generated classes get ToJson() and FromJson(json). The JSON reader and writer are part of the library: no dependency, AOT safe.
 - DecodeOptions.NoCopy: the data is decoded where it is, without the copy the decoder otherwise makes; the nodes refer to the given array. Taken wherever DecodeOptions are: Decoder, Asn1Schema.Decode, generated classes.
 - Decoder.Decode(data, offset, count, options[, maxDepth, maxNodes]): a part of an array. Decoder.Decode(ReadOnlyMemory<byte>, ...) on .NET 6 and later. Asn1Schema.Decode(data, offset, count, ...).

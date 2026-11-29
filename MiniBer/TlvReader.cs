@@ -108,7 +108,7 @@ namespace MiniBer
             ref int pos,
             int end,
             int depth,
-            List<Node> nodes)
+            Nodes nodes)
         {
             while (pos < end)
             {

@@ -546,14 +546,6 @@ namespace MiniBer.UnitTests
             var data = Hex("DF 82 03 81 02 AB CD 30 80 05 00 00 00");
             CollectionAssert.AreEqual(data, Encoder.Encode(Decoder.Decode(data), EncodingRules.Ber));
 
-            // They can still be replaced, or removed.
-            nodes[0].LengthOctets = [0x02];
-            Assert.AreEqual("02", Hex(nodes[0].LengthOctets!.ToArray()));
-            Assert.AreEqual("DF 82 03 02 AB CD", Hex(Encoder.Encode(nodes[0], EncodingRules.Ber)));
-            nodes[0].IdentifierOctets = null;
-            Assert.IsNull(nodes[0].IdentifierOctets);
-            Assert.AreEqual("DF 82 03 02 AB CD", Hex(Encoder.Encode(nodes[0], EncodingRules.Ber)));
-
             // Data without contents.
             var dol = Decoder.Decode(Hex("9F 02 06 95 05"), DecodeOptions.NoData);
             Assert.AreEqual("9F 02", Hex(dol[0].IdentifierOctets!.ToArray()));
@@ -563,12 +555,17 @@ namespace MiniBer.UnitTests
         [TestMethod]
         public void TryParseSubNodes_OnlyDataErrorsMeanFalse()
         {
-            Assert.IsFalse(Decoder.Decode(Hex("04 02 30 05"))[0].TryParseSubNodes());
-            Assert.IsTrue(Decoder.Decode(Hex("04 02 05 00"))[0].TryParseSubNodes());
+            Assert.IsFalse(Decoder.Decode(Hex("04 02 30 05"))[0].TryParseSubNodes(out var none));
+            Assert.IsNull(none);
+
+            var node = Decoder.Decode(Hex("04 02 05 00"))[0];
+            Assert.IsTrue(node.TryParseSubNodes(out var inner));
+            Assert.AreEqual(Tag.Null, inner![0].Tag);
+            Assert.IsNull(node.Nodes); // the node itself is as it was
 
             // Invalid options are an error of the caller.
             Assert.ThrowsException<ArgumentException>(() =>
-                Decoder.Decode(Hex("04 02 05 00"))[0].TryParseSubNodes(DecodeOptions.RequireDer | DecodeOptions.RequireCer));
+                Decoder.Decode(Hex("04 02 05 00"))[0].TryParseSubNodes(DecodeOptions.RequireDer | DecodeOptions.RequireCer, out _));
         }
 
         // ---------------------------------------------------------------
@@ -620,14 +617,39 @@ namespace MiniBer.UnitTests
             StringAssert.Contains(sixtyFour.ToString(), BigInteger.Pow(2, 500).ToString());
         }
 
-        [TestMethod]
-        public void Encode_NegativeTagNumber_Throws()
-        {
-            var node = new Node { TagNumber = -5, Contents = [] };
+        // ---------------------------------------------------------------
+        // Nodes don't change: copies with something changed.
+        // ---------------------------------------------------------------
 
-            Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(node));
-            Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(node, EncodingRules.Ber));
-            Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(Node.Sequence(Node.Null(), node)));
+        [TestMethod]
+        public void WithContents_AndWithNodes_GiveNewNodes()
+        {
+            var tree = Decoder.Decode(Hex("30 0A A0 03 02 01 05 31 03 02 01 07"))[0];
+            var tagged = tree.Nodes![0];
+
+            // A primitive node with other contents.
+            var seven = tree.Nodes[1].Nodes![0];
+            var nine = seven.WithContents([0x09]);
+            Assert.AreEqual(7, seven.ReadInt32());
+            Assert.AreEqual(9, nine.ReadInt32());
+            Assert.AreEqual(Tag.Integer, nine.Tag);
+
+            // A constructed node with other inner nodes: length and contents follow.
+            var changed = tree.WithNodes(tagged, tree.Nodes[1].WithNodes(nine, Node.Integer(300)));
+            Assert.AreEqual("30 0E A0 03 02 01 05 31 07 02 01 09 02 02 01 2C", Hex(Encoder.Encode(changed)));
+            Assert.AreEqual(14, changed.Length);
+            Assert.AreEqual("A0 03 02 01 05 31 07 02 01 09 02 02 01 2C", Hex(changed.Contents!));
+            Assert.AreEqual(2, changed.Nodes!.Count);
+
+            // The original is as it was.
+            Assert.AreEqual("30 0A A0 03 02 01 05 31 03 02 01 07", Hex(Encoder.Encode(tree)));
+            Assert.AreEqual(10, tree.Length);
+
+            // The tag is kept, also a context one; a SET OF stays one, and is sorted.
+            Assert.AreEqual(Tag.Context(0), tagged.WithNodes(Node.Null()).Tag);
+            var setOf = Node.SetOf(Node.Integer(1)).WithNodes(Node.Integer(300), Node.Integer(2));
+            Assert.AreEqual("31 07 02 01 02 02 02 01 2C", Hex(Encoder.Encode(setOf)));
+            Assert.AreEqual(0, Nodes.Empty.Count);
         }
 
         // ---------------------------------------------------------------

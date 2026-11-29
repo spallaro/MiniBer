@@ -163,13 +163,15 @@
         }
 
         [TestMethod]
-        public void Contents_Setter_Wins()
+        public void WithContents_GivesANewNode()
         {
             var node = Decoder.Decode([0x04, 0x01, 0xAA])[0];
 
-            node.Contents = [0x01, 0x02];
+            var changed = node.WithContents([0x01, 0x02]);
 
-            CollectionAssert.AreEqual(new byte[] { 0x01, 0x02 }, node.Contents);
+            CollectionAssert.AreEqual(new byte[] { 0x01, 0x02 }, changed.Contents);
+            Assert.AreEqual(2, changed.Length);
+            CollectionAssert.AreEqual(new byte[] { 0xAA }, node.Contents);
         }
 
         [TestMethod]
@@ -179,19 +181,5 @@
 
             Assert.AreEqual(16, nodes[0].Nodes?[3].Offset);
         }
-
-#pragma warning disable CS0618 // Obsolete aliases must keep working.
-        [TestMethod]
-        public void ObsoleteAliases_StillWork()
-        {
-            var node = Decoder.Decode([0x30, 0x80, 0x00, 0x00, 0x04, 0x81, 0x01, 0xAA])[1];
-            var indefinite = Decoder.Decode([0x30, 0x80, 0x00, 0x00])[0];
-
-            Assert.IsTrue(indefinite.IndefinitiveLength);
-            CollectionAssert.AreEqual(new byte[] { 0x81, 0x01 }, node.LengthOctects);
-            node.LengthOctects = [0x01];
-            CollectionAssert.AreEqual(new byte[] { 0x01 }, node.LengthOctets);
-        }
-#pragma warning restore CS0618
     }
 }

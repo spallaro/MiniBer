@@ -14,8 +14,6 @@ namespace MiniBer
     /// rewrite the contents of primitive nodes (e.g. a BOOLEAN 0x01 or a non-minimal INTEGER
     /// decoded from BER stay as they are): the factory methods of Node always produce canonical contents.
     /// Constructed nodes are encoded from Nodes; when Nodes is null, Contents is written as is.
-    /// A primitive node whose inner nodes were parsed with TryParseSubNodes() is encoded from
-    /// Contents: changes to those inner nodes need the node rebuilt (e.g. Node.OctetString(Encoder.Encode(inner))).
     /// Rules that depend on the type (SET sorting, string forms) apply to universal nodes and to nodes
     /// built with Implicit(); a decoded implicitly tagged node keeps its form, as its type is unknown.
     /// Nodes decoded with DecodeOptions.NoData are written as tag and declared length only.

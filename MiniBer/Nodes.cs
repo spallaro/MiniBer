@@ -3,43 +3,56 @@
  * Released under the terms of MIT license.
  * Please see LICENSE.md for more details.
  */
+using System.Collections;
+
 namespace MiniBer
 {
-    public class Nodes : List<Node>
+    /// <summary>
+    /// A read-only list of nodes: what the decoder returns, and the inner nodes of a constructed node.
+    /// </summary>
+    /// <remarks>
+    /// Nodes don't change once made: to change a tree, build a new one with the factory methods of Node,
+    /// or with Node.WithNodes and Node.WithContents.
+    /// </remarks>
+    public sealed class Nodes : IReadOnlyList<Node>
     {
-        public Nodes() { }
+        private readonly List<Node> items;
 
-        internal Nodes(
-            IEnumerable<Node> nodes) : base(nodes) { }
-
-        /// <summary>
-        /// The node at the given index.
-        /// </summary>
-        /// <remarks>
-        /// Must be redeclared here: otherwise nodes[0] would bind to this[params byte[]] (a search
-        /// for identifier 0x00), because C# prefers members declared on the most derived type.
-        /// </remarks>
-        public new Node this[int index]
+        internal Nodes()
         {
-            get => base[index];
-            set => base[index] = value;
+            items = [];
         }
 
-        // Count and GetEnumerator only forward to List<Node>: they are kept so that code compiled
-        // against version 1.0.x, which declared them here, still finds them.
+        internal Nodes(IEnumerable<Node> nodes)
+        {
+            items = [.. nodes];
+        }
 
         /// <summary>
-        /// Number of nodes.
+        /// An empty list.
         /// </summary>
-        public new int Count => base.Count;
+        public static Nodes Empty { get; } = new();
+
+        internal void Add(Node node) => items.Add(node);
 
         /// <summary>
-        /// Returns an enumerator of the nodes.
+        /// The node at the given position.
         /// </summary>
-        public new Enumerator GetEnumerator() => base.GetEnumerator();
+        public Node this[int index] => items[index];
 
         /// <summary>
-        /// Same as Search(byte[] identifierOctects).
+        /// Number of nodes (inner nodes not counted).
+        /// </summary>
+        public int Count => items.Count;
+
+        public List<Node>.Enumerator GetEnumerator() => items.GetEnumerator();
+
+        IEnumerator<Node> IEnumerable<Node>.GetEnumerator() => items.GetEnumerator();
+
+        IEnumerator IEnumerable.GetEnumerator() => items.GetEnumerator();
+
+        /// <summary>
+        /// Search all nodes, based on IdentifierOctets property. Same as Search(identifierOctects).
         /// </summary>
         public Nodes this[params byte[] identifierOctects]
         {
@@ -47,78 +60,57 @@ namespace MiniBer
         }
 
         /// <summary>
-        /// Search all nodes based on TagNumber property, on this level only.
+        /// Search all nodes based on TagNumber property, whatever their class.
         /// </summary>
-        /// <param name="tagNumber">The TagNumber to search for.</param>
-        /// <returns>Found nodes. An empty collection if no nodes are found.</returns>
-        /// <remarks>The class is ignored: use Search(Tag) to match class and number.</remarks>
         public Nodes Search(int tagNumber) =>
             Search(tagNumber: tagNumber, recursive: false);
 
         /// <summary>
-        /// Search all nodes based on TagNumber property.
+        /// Search all nodes based on TagNumber property, also on inner nodes if recursive.
         /// </summary>
-        /// <param name="tagNumber">The TagNumber to search for.</param>
-        /// <param name="recursive">True to search inner nodes too.</param>
-        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
-        /// <remarks>The class is ignored: use Search(Tag, bool) to match class and number.</remarks>
         public Nodes Search(int tagNumber, bool recursive) =>
             new(Scope(recursive).Where(n => n.TagNumber == tagNumber));
 
         /// <summary>
-        /// Search all nodes, based on IdentifierOctects property, on this level only.
+        /// Search all nodes, based on IdentifierOctets property.
         /// </summary>
-        /// <param name="identifierOctects">The IdentifierOctects to search for.</param>
-        /// <returns>Found nodes. An empty collection if no nodes are found.</returns>
         public Nodes Search(byte[] identifierOctects) =>
             Search(identifierOctects: identifierOctects, recursive: false);
 
         /// <summary>
-        /// Search all nodes, based on IdentifierOctects property.
+        /// Search all nodes, based on IdentifierOctets property, also on inner nodes if recursive.
         /// </summary>
-        /// <param name="identifierOctects">The IdentifierOctects to search for.</param>
-        /// <param name="recursive">True to search inner nodes too.</param>
-        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
         public Nodes Search(byte[] identifierOctects, bool recursive) =>
             new(Scope(recursive).Where(n =>
                 n.IdentifierOctets != null &&
                 n.IdentifierOctets.SequenceEqual(identifierOctects)));
 
         /// <summary>
-        /// Search all nodes with the given tag (class and number).
+        /// Search all nodes with the given tag (class and number), also on inner nodes if recursive.
         /// </summary>
-        /// <param name="tag">The tag to search for.</param>
-        /// <param name="recursive">True to search inner nodes too.</param>
-        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
         public Nodes Search(Tag tag, bool recursive = false) =>
             new(Scope(recursive).Where(n => n.Tag == tag));
 
         /// <summary>
-        /// Search all nodes with the given class and tag number.
+        /// Search all nodes with the given class and tag number, also on inner nodes if recursive.
         /// </summary>
-        /// <param name="tagClass">The class to search for.</param>
-        /// <param name="tagNumber">The tag number to search for.</param>
-        /// <param name="recursive">True to search inner nodes too.</param>
-        /// <returns>Found nodes, in document order. An empty collection if no nodes are found.</returns>
         public Nodes Search(Classes tagClass, int tagNumber, bool recursive = false) =>
             Search(new Tag(tagClass, tagNumber), recursive);
 
         /// <summary>
-        /// Returns the first node with the given tag, or null.
+        /// The first node with the given tag, or null.
         /// </summary>
-        /// <param name="tag">The tag to search for.</param>
-        /// <param name="recursive">True to search inner nodes too (depth-first, document order).</param>
         public Node? First(Tag tag, bool recursive = false) =>
             Scope(recursive).FirstOrDefault(n => n.Tag == tag);
 
         /// <summary>
-        /// All the nodes of this collection and their inner nodes, depth-first in document order.
+        /// All the nodes and their inner nodes, depth-first in document order.
         /// </summary>
         public IEnumerable<Node> Descendants()
         {
             // Explicit stack: no recursion, whatever the depth.
             var stack = new Stack<IEnumerator<Node>>();
-            stack.Push(GetEnumerator());
+            stack.Push(items.GetEnumerator());
             try
             {
                 while (stack.Count > 0)
@@ -132,7 +124,7 @@ namespace MiniBer
                     yield return current.Current;
                     if (current.Current.Nodes is { Count: > 0 } inner)
                     {
-                        stack.Push(inner.GetEnumerator());
+                        stack.Push(inner.items.GetEnumerator());
                     }
                 }
             }
@@ -143,10 +135,9 @@ namespace MiniBer
         }
 
         /// <summary>
-        /// Searches a node on a path of indexes.
+        /// Searches a node on a path of indexes: SearchPath(4, 0, 0) is this[4].Nodes[0].Nodes[0].
         /// </summary>
-        /// <param name="path">The indexes path.</param>
-        /// <returns>The found node, or null if the path is empty or any index doesn't exist.</returns>
+        /// <returns>The node, or null if the path is empty or an index doesn't exist.</returns>
         public Node? SearchPath(params int[] path)
         {
             if (path == null || path.Length == 0)
@@ -171,6 +162,6 @@ namespace MiniBer
         }
 
         private IEnumerable<Node> Scope(bool recursive) =>
-            recursive ? Descendants() : this;
+            recursive ? Descendants() : items;
     }
 }

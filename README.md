@@ -96,15 +96,17 @@ A decoded value is a `Node`. Its main properties:
 | `Contents` | The contents octets. For a constructed node, the encoding of its inner nodes. |
 | `Nodes` | The inner nodes of a constructed node (`null` for a primitive one). |
 | `Length` | The length of the contents. |
-| `IdentifierOctets`, `LengthOctets` | The octets as they were in the data. |
+| `IdentifierOctets`, `LengthOctets` | The octets as they were in the data, read-only. |
 | `IndefiniteLength` | `true` if the length was in the indefinite form (`0x80` ... `00 00`). |
 | `Offset` | Where the node starts in the decoded data. |
 
 `ToString()` gives a one-line summary, e.g. `0x1A (9F 1A): Class=ContextSpecific, ContentType=Primitive, Length=2`.
 
+Nodes don't change once made: every property is read-only, and so is a `Nodes` list. What a node says about itself (tag, length, contents, inner nodes) is therefore always consistent. To change a tree, build a new one: with the factory methods of chapter 9, or from an existing node with `WithContents` and `WithNodes`.
+
 ### 2. Decoding
 
-`Decoder.Decode` reads all the TLVs in the data and returns them as a `Nodes` list (a `List<Node>`):
+`Decoder.Decode` reads all the TLVs in the data and returns them as a `Nodes` list (read-only: index, `Count`, `foreach`, LINQ):
 
 ```csharp
 byte[] data = [
@@ -179,21 +181,21 @@ Searches return new `Nodes` lists, empty if nothing matches; the nodes themselve
 
 ### 4. Encodings inside OCTET STRINGs
 
-Some protocols put a whole encoding inside an OCTET STRING: X.509 extensions do (`extnValue`). The decoder doesn't look into primitive values, because their contents are not always TLVs. `TryParseSubNodes()` tries:
+Some protocols put a whole encoding inside an OCTET STRING: X.509 extensions do (`extnValue`). The decoder doesn't look into primitive values, because their contents are not always TLVs. `TryParseSubNodes` tries, and gives the nodes it finds:
 
 ```csharp
 Node extnValue = Decoder.Decode([0x04, 0x05, 0x30, 0x03, 0x02, 0x01, 0x07])[0]; // OCTET STRING { SEQUENCE { 7 } }
 
-bool parsed = extnValue.TryParseSubNodes();       // true: Nodes now holds the SEQUENCE
-int value = extnValue.Nodes![0].Nodes![0].ReadInt32(); // 7
+bool parsed = extnValue.TryParseSubNodes(out Nodes? inner); // true: inner holds the SEQUENCE
+int value = inner![0].Nodes![0].ReadInt32();                // 7
 ```
 
-It returns `false`, and leaves `Nodes` as it was, when the contents are not valid TLVs; nothing is logged. The contents are read where they are, in the data the node already refers to, without copying them. `TryParseSubNodes(options)` takes the same `DecodeOptions` as `Decode`.
+It returns `false`, with `null` nodes, when the contents are not valid TLVs; nothing is logged. The node itself is not changed: `extnValue.Nodes` is still `null`. The contents are read where they are, in the data the node already refers to, without copying them. `TryParseSubNodes(options, out nodes)` takes the same `DecodeOptions` as `Decode`.
 
-The encoder writes a primitive node from its `Contents`, not from the inner nodes: after changing them, build the OCTET STRING again:
+To change the inner value, build the OCTET STRING again from the changed nodes:
 
 ```csharp
-Node changed = Node.OctetString(Encoder.Encode(Node.Sequence(Node.Integer(8))));
+Node changed = extnValue.WithContents(Encoder.Encode(inner[0].WithNodes(Node.Integer(8))));
 // 04 05 30 03 02 01 08
 ```
 
@@ -271,6 +273,7 @@ Checked rules:
 * BOOLEAN `00` or `FF`; INTEGER and ENUMERATED in the minimum number of octets; NULL empty; OBJECT IDENTIFIER and RELATIVE-OID without empty, truncated or `0x80`-padded subidentifiers; primitive or constructed form of each universal type; no end-of-contents octets out of an indefinite length.
 * Strings: DER: primitive; CER: primitive up to 1000 octets, otherwise 1000-octet primitive segments. BIT STRING unused bits set to zero.
 * UTCTime `YYMMDDHHMMSSZ`; GeneralizedTime `YYYYMMDDHHMMSS[.f]Z`, without trailing zeros in the fraction.
+* REAL: binary in base 2 without a scaling factor, with an odd mantissa and the exponent in the fewest octets; decimal in the NR3 form (X.690 11.3).
 * Characters: valid UTF-8 for UTF8String; BMPString and UniversalString of the right length, without surrogates in a BMPString; only the allowed characters in NumericString, PrintableString, IA5String and VisibleString (e.g. no `@` in a PrintableString). This is not a rule of DER or CER alone, but strictly valid data can't hold characters its type doesn't allow. Without a strict option these are found only when the value is read (UTF-8, lengths) or not at all (character sets).
 * With a schema: an INTEGER must be within its value range, when the constraint is a single range such as `(1..1000)`, `(0..MAX)` or `(0..maxValue)` (chapter 12).
 * SET components in tag order or in encoding order. Without the schema, SET and SET OF look the same, so either order is accepted.
@@ -365,7 +368,18 @@ Node.Create(Tag.Private(3), Node.Null(), Node.Boolean(false)); // E3 05 05 00 01
 
 `Implicit` returns a copy with the tag replaced; `Explicit` wraps the node in a constructed one. `Node.Create(tag, contents)` copies the contents.
 
-Nodes are not frozen, and `Length`, `LengthOctets` and `Contents` of a constructed node are a snapshot: of the decoded data, or of the DER contents computed when the node was built. Changing the inner nodes afterwards doesn't update them. The encoder always works from `Nodes`, so its output is right; read `Encoder.Encode(node)` rather than `Length` or `Contents` after a change.
+**Changing a tree.** Nodes don't change, so a change is a new node. `WithContents(bytes)` gives a primitive node with the same tag and other contents; `WithNodes(nodes)` a constructed node with the same tag and other inner nodes, with the length and the contents that follow from them. The node they are called on stays as it was.
+
+```csharp
+Node tree = Decoder.Decode(data)[0];                       // SEQUENCE { [0] { 5 }, SET { 7 } }
+Node set = tree.Nodes![1];
+
+Node changed = tree.WithNodes(
+    tree.Nodes[0],                                         // kept: nodes can be shared between trees
+    set.WithNodes(set.Nodes![0].WithContents([0x09]), Node.Integer(300)));
+
+byte[] der = Encoder.Encode(changed);                      // 30 0E A0 03 02 01 05 31 07 02 01 09 02 02 01 2C
+```
 
 `Set` and `SetOf` differ only in the order DER and CER give them: SET components by tag, SET OF components by encoding.
 
@@ -406,7 +420,6 @@ Notes:
 * The encoder doesn't rewrite the contents of primitive nodes: a BOOLEAN `01` decoded from BER stays `01` in DER, as above. Nodes built with the factory methods always have canonical contents. To normalize the values too, decode with a schema and encode again (chapter 13).
 * Rules that depend on the type (SET sorting, string forms) also apply under an implicit tag, for nodes built with `Implicit()`: `Node.SetOf(...).Implicit(Tag.Context(0))` is sorted in DER. A decoded implicitly tagged node keeps its form, because its type is unknown without the schema.
 * Nodes decoded with `DecodeOptions.NoData` are written back as tags and declared lengths only.
-* A primitive node whose inner nodes were parsed with `TryParseSubNodes()` is encoded from `Contents` (chapter 4).
 
 ### 11. ASN.1 modules
 
@@ -505,7 +518,7 @@ string? paidWith = order["payment"]!.Choice;            // "cash"
 string code = order.Get("items")!.Items[1]["code"]!.Text; // "B-200"
 ```
 
-`Decode` also takes an `Asn1Type` instead of the type name. `Decode(node, type)` decodes a node already decoded, e.g. the contents of an OCTET STRING after `TryParseSubNodes()`; `Decode(node, type, options)` does it with `RequireDer`, `RequireCer` or `CheckConstraints`, for the rules that need the schema.
+`Decode` also takes an `Asn1Type` instead of the type name. `Decode(node, type)` decodes a node already decoded, e.g. one of the nodes `TryParseSubNodes` gave for the contents of an OCTET STRING; `Decode(node, type, options)` does it with `RequireDer`, `RequireCer` or `CheckConstraints`, for the rules that need the schema.
 
 What an `Asn1Element` gives:
 
@@ -564,7 +577,7 @@ schema.Decode(data, "Key", DecodeOptions.CheckConstraints);
 * Generated classes take the option too: `Order.Decode(data, DecodeOptions.CheckConstraints)`. Without a schema (`Decoder.Decode`) it has no effect.
 * When encoding, the same check is asked with a fourth argument: `schema.Encode("Order", value, EncodingRules.Der, checkConstraints: true)` throws `ArgumentException` for a value its constraints don't allow.
 
-**REAL.** A REAL value stays a node in `Value`; `Real` reads it as a `double`: `element["weight"]!.Real`.
+**REAL.** `Real` reads a REAL as a `double`: `element["weight"]!.Real` (`Value` is the node of the REAL). With `RequireDer` or `RequireCer` its encoding must be the canonical one: base 2, an odd mantissa, the exponent in the fewest octets.
 
 **DATE, TIME-OF-DAY, DATE-TIME.** Their value is the text (`Text`); `Time` reads a DATE (at midnight) and a DATE-TIME as a `DateTimeOffset` with offset 0, and `TimeOfDay` a TIME-OF-DAY as a `TimeSpan`. The digits are read with or without the separators of the value notation (`1985-11-06` or `19851106`). To encode them, give the text. DURATION is text only.
 
@@ -612,6 +625,7 @@ string? paidWith = order.payment?.Choice; // "cash"; order.payment is null when 
 | OCTET STRING | `byte[]` |
 | BIT STRING | `BitString`; with named bits, the `List<string>` of the bits set |
 | UTCTime, GeneralizedTime | `DateTimeOffset` |
+| REAL | `double` |
 | ANY, open types | A `Node`, or the decoded value with a `definedBy` table |
 
 * A name that is not a C# identifier is written with an underscore for the hyphen, or as the generated classes spell it: `ship-to` is `order.ship_to`, `order.shipTo` or `order.ShipTo`.
@@ -637,7 +651,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields, parameterized types), of types from modules not given, of EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 
@@ -830,7 +844,8 @@ A required SEQUENCE OF or SET OF (`Items`) starts as an empty list, so `Items = 
 | OCTET STRING, BIT STRING | `byte[]`, `BitString` |
 | OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
 | UTCTime, GeneralizedTime | `DateTimeOffset` |
-| ANY, open types, types of modules not given, REAL, EXTERNAL | `Node` |
+| REAL | `double` |
+| ANY, open types, types of modules not given, EXTERNAL | `Node` |
 
 Names follow C#: `tbsCertificate` becomes `TbsCertificate`, `KDC-REQ` becomes `KDCREQ`, `id-shop` becomes `IdShop`; a name already taken gets a number (`Name2`): a CHOICE alternative called `none` becomes `None2`, because `Alternatives.None` means that nothing is chosen.
 
@@ -962,7 +977,7 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 | `Cer` | Canonical Encoding Rules. |
 
 ### Object MiniBer.Nodes
-A `List<Node>`, with:
+A read-only list of nodes (`IReadOnlyList<Node>`: index, `Count`, `foreach`), with `Nodes.Empty` and:
 
 | Method | Return type | Description |
 |--------|-------------|-------------|
@@ -984,13 +999,13 @@ A `List<Node>`, with:
 | `Tag`                | `Tag`          | Class and tag number. |
 | `IsConstructed`      | `bool`         | `true` if `ContentType` is `Constructed`. |
 | `Offset`             | `int`          | Offset of the node on the decoded data. |
-| `IdentifierOctets`   | `List<byte>?`  | The original identifier octets. |
+| `IdentifierOctets`   | `IReadOnlyList<byte>?` | The original identifier octets. |
 | `Class`              | `Classes`      | Class of the node. |
 | `ContentType`        | `ContentTypes` | Content type of the node. |
 | `Nodes`              | `Nodes?`       | Inner nodes of the node. |
 | `Length`             | `int`          | The calculated length of the contents. |
 | `IndefiniteLength`   | `bool`         | `true` if the length was encoded in the indefinite form (`0x80`). `Length` is then the length of the contents, without the end-of-contents octets. |
-| `LengthOctets`       | `List<byte>?`  | The original length octets. |
+| `LengthOctets`       | `IReadOnlyList<byte>?` | The original length octets. |
 | `Contents`           | `byte[]?`      | Data contents. |
 
 | Field | Value | Description |
@@ -999,12 +1014,14 @@ A `List<Node>`, with:
 
 | Method | Return type | Description |
 |--------|-------------|-------------|
-| `TryParseSubNodes(DecodeOptions decodeOptions)` | `bool` | Try parse `Contents` property to the `Nodes` property. |
-| `TryParseSubNodes()` | `bool` | Same as `TryParseSubNodes(decodeOptions: DecodeOptions.None)`. |
+| `TryParseSubNodes(DecodeOptions decodeOptions, out Nodes? nodes)` | `bool` | Tries to read `Contents` as nodes; the node is not changed. |
+| `TryParseSubNodes(out Nodes? nodes)` | `bool` | Same, with `DecodeOptions.None`. |
+| `WithContents(byte[] contents)` | `Node` | A primitive node with the same tag and the given contents. |
+| `WithNodes(IEnumerable<Node> nodes)`, `WithNodes(params Node[] nodes)` | `Node` | A constructed node with the same tag and the given inner nodes. |
 | `Implicit(Tag tag)` | `Node` | A copy with the tag replaced (`[n] IMPLICIT`). |
 | `Explicit(Tag tag)` | `Node` | A constructed node with the given tag, wrapping this one (`[n] EXPLICIT`). |
 
-`IndefinitiveLength` and `LengthOctects` still work, marked `[Obsolete]`.
+All the properties are read-only: nodes are made by the decoder and by the factory methods below.
 
 | Factory method | ASN.1 type |
 |----------------|------------|
@@ -1106,6 +1123,28 @@ A `List<Node>`, with:
 `Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `IsExtensible`, `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
 
 Values for `Encode`: `Asn1Choice(string alternative, object? value)` for a CHOICE, `Asn1Null.Value` for NULL, `Asn1Fields` (a `Dictionary<string, object?>` with `UnknownExtensions`) for a SEQUENCE or SET with components of later versions.
+
+## Upgrading from 2.x
+
+Version 3 makes nodes read-only. Code that only decodes, reads and encodes compiles as it is; code that changed nodes in place needs the changes below. The compiler points at every one of them.
+
+| 2.x | 3.0 |
+|-----|-----|
+| `node.TryParseSubNodes()` then `node.Nodes` | `node.TryParseSubNodes(out Nodes? inner)` then `inner`: the node is not changed |
+| `node.Contents = bytes` | `node.WithContents(bytes)`, a new node |
+| `node.Nodes.Add(x)`, `node.Nodes[i] = x`, `node.Nodes = ...` | `node.WithNodes(...)`, a new node with those inner nodes |
+| `node.TagNumber = ...`, `node.Class = ...` | `node.Implicit(tag)`, or `Node.Create(tag, ...)` |
+| `new Node { ... }` | `Node.Create(tag, contents)`, `Node.Create(tag, nodes)` or the factory methods (`Node.Integer`, `Node.Sequence`...) |
+| `new Nodes()` | `Nodes.Empty`; a list of nodes of your own is a `List<Node>` |
+| `List<Node> list = nodes` | `Nodes list = nodes`, or `nodes.ToList()` for a list to change |
+| `node.IdentifierOctets`, `node.LengthOctets` as `List<byte>` | `IReadOnlyList<byte>`: add `.ToArray()` or `.ToList()` where a list or an array is needed |
+| `node.IndefinitiveLength`, `node.LengthOctects` (obsolete since 2.0) | `node.IndefiniteLength`, `node.LengthOctets` |
+
+Other changes of behavior:
+
+* **REAL is a number.** In generated classes a REAL property is a `double` (it was a `Node`), and so is a REAL read with `AsDynamic()`. `Asn1Element.Value` of a REAL is still its node; `Asn1Element.Real` gives the number.
+* **Strict decoding checks REAL.** `RequireDer` and `RequireCer` reject a REAL that is not in the canonical form (X.690 11.3).
+* **Constraints.** `DecodeOptions.CheckConstraints` interprets the whole constraint notation (chapter 12): permitted alphabets, inner subtyping and the others were not read in 2.4.
 
 ## Examples and tests
 

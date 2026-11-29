@@ -127,6 +127,7 @@ namespace MiniBer
 
                 case UniversalTypes.Real:
                     Primitive(node, rules, "8.5.1");
+                    CheckReal(node, rules);
                     break;
 
                 case UniversalTypes.EndOfContents:
@@ -160,6 +161,64 @@ namespace MiniBer
                         CheckCharacters(node, rules, type);
                     }
                     break;
+            }
+        }
+
+        /// <summary>
+        /// X.690 11.3: a binary REAL uses base 2, no scaling factor, an odd mantissa and the exponent in
+        /// the fewest octets; a decimal one uses the NR3 form (its text is not checked further).
+        /// </summary>
+        private static void CheckReal(Node node, EncodingRules rules)
+        {
+            var c = node.Contents!;
+            if (c.Length == 0)
+            {
+                return; // zero
+            }
+            byte first = c[0];
+            if ((first & 0x80) == 0)
+            {
+                if ((first & 0x40) != 0)
+                {
+                    // Special values: one octet, checked when the value is read.
+                    node.ReadReal();
+                    return;
+                }
+                if (first != 0x03)
+                {
+                    Fail(node, rules, "a decimal REAL must use the NR3 form (11.3.2)");
+                }
+                node.ReadReal();
+                return;
+            }
+
+            if ((first & 0x30) != 0)
+            {
+                Fail(node, rules, "a binary REAL must use base 2 (11.3.1)");
+            }
+            if ((first & 0x0C) != 0)
+            {
+                Fail(node, rules, "a binary REAL must not use a scaling factor (11.3.1)");
+            }
+            node.ReadReal(); // the octets are all there
+
+            int format = first & 0x03;
+            int exponentStart = format == 3 ? 2 : 1;
+            int exponentLength = format == 3 ? c[1] : format + 1;
+            // 8.5.7.4: one, two or three exponent octets have their own formats; the fourth only for more.
+            bool minimalFormat = format == 3 ? exponentLength > 3 : true;
+            bool minimalExponent = exponentLength == 1 ||
+                !((c[exponentStart] == 0x00 && (c[exponentStart + 1] & 0x80) == 0) ||
+                  (c[exponentStart] == 0xFF && (c[exponentStart + 1] & 0x80) != 0));
+            if (!minimalFormat || !minimalExponent)
+            {
+                Fail(node, rules, "the exponent of a REAL must use the minimum number of octets (11.3.1)");
+            }
+
+            int mantissaStart = exponentStart + exponentLength;
+            if (c[mantissaStart] == 0x00 || (c[c.Length - 1] & 0x01) == 0)
+            {
+                Fail(node, rules, "the mantissa of a REAL must be odd, without leading zero octets (11.3.1)");
             }
         }
 

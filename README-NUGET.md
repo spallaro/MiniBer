@@ -8,7 +8,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
 * **Decoding**: BER, DER and CER data; optionally reject data that is not valid DER or CER, with the X.690 clause in the error.
 * **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, REAL, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime, GeneralizedTime, DATE, TIME-OF-DAY and DATE-TIME.
-* **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
+* **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER). Nodes are read-only: a change is a new node.
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: named, typed values that follow the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
 * **Constraints**: optionally check values against the constraints of the schema, when decoding and when encoding: ranges, SIZE, permitted alphabets, inner subtyping, unions and intersections.
@@ -139,6 +139,10 @@ Order back = Order.Decode(der, MiniBer.DecodeOptions.RequireDer);
 ```
 
 The classes go in the namespace `<RootNamespace>.Asn1.<Module>` (or the MSBuild property `MiniBerNamespace`). ASN.1 errors are reported as compiler errors at the line of the `.asn` file. The generator needs the .NET 8 SDK or Visual Studio 17.8, or later.
+
+## Upgrading from 2.x
+
+Version 3 makes nodes read-only: `node.WithContents(...)` and `node.WithNodes(...)` give changed copies, and `node.TryParseSubNodes(out Nodes? inner)` gives the parsed nodes instead of changing the node. A REAL is a `double` in generated classes and dynamic values. The [upgrade table](https://github.com/spallaro/MiniBer#upgrading-from-2x) on GitHub lists every change.
 
 ## Documentation
 
