@@ -312,7 +312,7 @@ namespace MiniBer.Schema
                     return;
                 }
                 // Extensible, or not made of values and ranges only: not interpreted.
-                if (inner.Length == 0 || inner.Contains("...") || inner.IndexOfAny(NotAUnionOfRanges) >= 0)
+                if (inner.Length == 0 || inner.Contains("...") || inner.Any(IsNotOfAUnionOfRanges))
                 {
                     return;
                 }
@@ -347,7 +347,11 @@ namespace MiniBer.Schema
                 }
             }
 
-            private static readonly char[] NotAUnionOfRanges = ['(', ')', '"', '\'', '<', '{', ',', '^', '!', ':'];
+            /// <summary>
+            /// Characters that only appear in the kinds of constraint that are not interpreted.
+            /// </summary>
+            private static bool IsNotOfAUnionOfRanges(char c) =>
+                c is '(' or ')' or '"' or '\'' or '<' or '{' or ',' or '^' or '!' or ':';
 
             private bool TryBound(string text, string unbounded, Asn1Module module, out BigInteger? bound)
             {
