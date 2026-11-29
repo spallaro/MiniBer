@@ -39,14 +39,15 @@ namespace MiniBer
 
         /// <summary>
         /// With a schema (Asn1Schema.Decode, generated classes): values must satisfy the constraints
-        /// of their types that are value ranges, single values or sizes, and unions of them, e.g.
-        /// INTEGER (1..10 | 20), OCTET STRING (SIZE (16)), SEQUENCE (SIZE (1..MAX)) OF. A value that
-        /// doesn't throws Asn1ParseException.
+        /// of their types (X.680 49 to 51): single values and ranges, SIZE, permitted alphabets (FROM),
+        /// inner subtyping (WITH COMPONENT, WITH COMPONENTS), contained subtypes, and their unions,
+        /// intersections and exclusions. A value that doesn't throws Asn1ParseException.
         /// </summary>
         /// <remarks>
-        /// Extensible constraints and the other kinds (permitted alphabets, inner subtyping, table
-        /// and user-defined constraints) are not interpreted. Without a schema (Decoder.Decode) the
-        /// option has no effect. Can be combined with RequireDer or RequireCer.
+        /// Only a definite violation rejects a value. What can't be decided is accepted: values outside
+        /// the root of an extensible constraint, PATTERN, user-defined, contents and table constraints.
+        /// Without a schema (Decoder.Decode) the option has no effect. Can be combined with RequireDer
+        /// or RequireCer.
         /// </remarks>
         CheckConstraints = 0b00001000,
     }

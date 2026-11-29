@@ -90,7 +90,7 @@ namespace MiniBer.Schema
             Decode(node, type ?? throw new ArgumentNullException(nameof(type)), StrictRules.FromOptions(options), definedBy,
                 options.HasFlag(DecodeOptions.CheckConstraints));
 
-        private static Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy,
+        private Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy,
             bool checkConstraints = false)
         {
             if (node == null)
@@ -98,7 +98,7 @@ namespace MiniBer.Schema
                 throw new ArgumentNullException(nameof(node));
             }
             var name = type.Name ?? type.ToString();
-            return new SchemaDecoder(strict, definedBy, checkConstraints).Decode(type, node, name, name);
+            return new SchemaDecoder(this, strict, definedBy, checkConstraints).Decode(type, node, name, name);
         }
 
         /// <summary>
@@ -125,6 +125,37 @@ namespace MiniBer.Schema
             Encoder.Encode(ToNode(type, value), rules);
 
         /// <summary>
+        /// Encodes a value of the given type and, if asked, checks it against the constraints of the
+        /// schema first (the ones DecodeOptions.CheckConstraints checks when decoding).
+        /// </summary>
+        /// <exception cref="ArgumentException">The value can't be encoded as the type, or a constraint
+        /// doesn't allow it.</exception>
+        public byte[] Encode(string typeName, object? value, EncodingRules rules, bool checkConstraints) =>
+            Encode(GetType(typeName), value, rules, checkConstraints);
+
+        /// <summary>
+        /// Encodes a value of the given type and, if asked, checks it against the constraints first.
+        /// </summary>
+        public byte[] Encode(Asn1Type type, object? value, EncodingRules rules, bool checkConstraints)
+        {
+            var node = ToNode(type, value);
+            if (checkConstraints)
+            {
+                try
+                {
+                    // The node just built, read back with the schema: the same check as in decoding.
+                    Decode(node, type, null, null, checkConstraints: true);
+                }
+                catch (Asn1ParseException ex)
+                {
+                    int offset = ex.Message.LastIndexOf(" (offset ", StringComparison.Ordinal);
+                    throw new ArgumentException((offset > 0 ? ex.Message.Substring(0, offset) : ex.Message.TrimEnd('.')) + ".", nameof(value));
+                }
+            }
+            return Encoder.Encode(node, rules);
+        }
+
+        /// <summary>
         /// Encodes a decoded element again, from its values: the result is canonical for the rules
         /// (e.g. a DEFAULT value written in BER is left out). For a byte-for-byte copy of BER data use
         /// Encoder.Encode(element.Node, EncodingRules.Ber). Elements are read-only: to change a value,
@@ -144,6 +175,84 @@ namespace MiniBer.Schema
             }
             var name = type.Name ?? type.ToString();
             return new SchemaEncoder().Build(type, value, name);
+        }
+
+        // ---------------------------------------------------------------
+        // Constraints.
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// The constraint of a type, parsed the first time it is needed. The schema doesn't change
+        /// after Parse, so concurrent decoders at worst parse the same text twice.
+        /// </summary>
+        private Asn1Constraint ConstraintOf(Asn1Type type)
+        {
+            if (Volatile.Read(ref type.ConstraintCache) is Asn1Constraint cached)
+            {
+                return cached;
+            }
+            var parsed = Asn1Constraint.Parse(type.Constraint ?? "", type.Module, IntegerValueOf);
+            Volatile.Write(ref type.ConstraintCache, parsed);
+            return parsed;
+        }
+
+        private BigInteger? IntegerValueOf(string name, Asn1Module module)
+        {
+            if (module.Values.TryGetValue(name, out var local))
+            {
+                return local.Value.Number;
+            }
+            return module.Imports.TryGetValue(name, out var from) && TryGetValue($"{from}.{name}", out var imported)
+                ? imported!.Value.Number
+                : null;
+        }
+
+        private Asn1Constraint.Context NewConstraintContext() => new(FindTypeFrom, TestConstraintsOf);
+
+        private Asn1Type? FindTypeFrom(string name, Asn1Module module)
+        {
+            if (name.IndexOf('.') < 0)
+            {
+                if (module.Types.TryGetValue(name, out var local))
+                {
+                    return local;
+                }
+                if (module.Imports.TryGetValue(name, out var from))
+                {
+                    name = $"{from}.{name}";
+                }
+            }
+            return TryGetType(name, out var found) ? found : null;
+        }
+
+        /// <summary>
+        /// A contained subtype: the constraints of the type and of the types it refers to.
+        /// </summary>
+        private Asn1Constraint.Answer TestConstraintsOf(Asn1Type type, object? value, Asn1Constraint.Context context)
+        {
+            if (context.Depth > 50)
+            {
+                return Asn1Constraint.Answer.Unknown; // types that contain each other
+            }
+            context.Depth++;
+            var result = Asn1Constraint.Answer.Yes;
+            Asn1Type? t = type;
+            for (int guard = 0; t != null && guard < 1000; guard++)
+            {
+                if (t.Constraint != null)
+                {
+                    var answer = ConstraintOf(t).Test(value, false, context);
+                    if (answer == Asn1Constraint.Answer.No)
+                    {
+                        context.Depth--;
+                        return answer;
+                    }
+                    if (answer == Asn1Constraint.Answer.Unknown) result = answer;
+                }
+                t = t.Kind == Asn1TypeKind.Reference ? t.Target : null;
+            }
+            context.Depth--;
+            return result;
         }
 
         // ---------------------------------------------------------------
@@ -262,7 +371,7 @@ namespace MiniBer.Schema
         // Decoder.
         // ---------------------------------------------------------------
 
-        private sealed class SchemaDecoder(EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy, bool checkConstraints)
+        private sealed class SchemaDecoder(Asn1Schema schema, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy, bool checkConstraints)
         {
             public Asn1Element Decode(Asn1Type position, Node node, string name, string path)
             {
@@ -279,7 +388,7 @@ namespace MiniBer.Schema
                     {
                         (ranges ??= []).Add(t);
                     }
-                    if (checkConstraints && t != null && (t.ValueConstraints != null || t.SizeConstraints != null))
+                    if (checkConstraints && t != null && t.Constraint != null)
                     {
                         (constrained ??= []).Add(t);
                     }
@@ -316,6 +425,7 @@ namespace MiniBer.Schema
                 if (t.Kind is Asn1TypeKind.Choice)
                 {
                     DecodeChoice(element, t, n, path);
+                    CheckConstraints(constrained, element, path, n);
                     return element;
                 }
                 if (t.Kind is Asn1TypeKind.Any or Asn1TypeKind.OpenType)
@@ -346,21 +456,23 @@ namespace MiniBer.Schema
                 {
                     case Asn1TypeKind.Sequence:
                         DecodeSequence(element, t, n, path);
+                        CheckConstraints(constrained, element, path, n);
                         break;
                     case Asn1TypeKind.Set:
                         DecodeSet(element, t, n, path);
+                        CheckConstraints(constrained, element, path, n);
                         break;
                     case Asn1TypeKind.SequenceOf:
                     case Asn1TypeKind.SetOf:
                         DecodeOf(element, t, n, path);
-                        CheckConstraints(constrained, t, element, path, n);
+                        CheckConstraints(constrained, element, path, n);
                         break;
                     default:
                         Guard(path, () => ReadPrimitive(element, t, n));
                         CheckEnumerated(t, element, path, n);
                         CheckValueRanges(ranges, t, element, path, n);
                         CheckNamedBits(position, t, element, path, n);
-                        CheckConstraints(constrained, t, element, path, n);
+                        CheckConstraints(constrained, element, path, n);
                         break;
                 }
                 return element;
@@ -456,36 +568,23 @@ namespace MiniBer.Schema
             }
 
             /// <summary>
-            /// DecodeOptions.CheckConstraints: the value of an INTEGER and the size of a string or of a
-            /// SEQUENCE OF or SET OF, against the constraints written at the position and at the
-            /// references behind it (X.680 51.2, 51.4, 51.5).
+            /// DecodeOptions.CheckConstraints: the value against the constraints written at the position
+            /// and at the references behind it (X.680 49 to 51). Only a definite "no" rejects it.
             /// </summary>
-            private static void CheckConstraints(List<Asn1Type>? constrained, Asn1Type t, Asn1Element element, string path, Node n)
+            private void CheckConstraints(List<Asn1Type>? constrained, Asn1Element element, string path, Node n)
             {
                 if (constrained == null)
                 {
                     return;
                 }
-                BigInteger? size = t.Kind switch
-                {
-                    Asn1TypeKind.OctetString when element.Value is byte[] bytes => bytes.Length,
-                    Asn1TypeKind.BitString when element.Value is BitString bits => bits.Length,
-                    // Characters, not UTF-16 units: a surrogate pair is one character.
-                    Asn1TypeKind.CharacterString when element.Value is string text => text.Length - text.Count(char.IsLowSurrogate),
-                    Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf => element.Items.Count,
-                    _ => null,
-                };
+                var value = Asn1Constraint.ValueOf(element);
                 foreach (var type in constrained)
                 {
-                    if (t.Kind == Asn1TypeKind.Integer && element.Value is BigInteger value && type.ValueConstraints != null &&
-                        type.ValueConstraints.Any(union => !union.Any(range => range.Contains(value))))
+                    var context = schema.NewConstraintContext();
+                    if (schema.ConstraintOf(type).Test(value, false, context) == Asn1Constraint.Answer.No)
                     {
-                        throw Error(path, $"the INTEGER is not allowed by the constraint {type.Constraint}", n);
-                    }
-                    if (size is BigInteger count && type.SizeConstraints != null &&
-                        type.SizeConstraints.Any(union => !union.Any(range => range.Contains(count))))
-                    {
-                        throw Error(path, $"the size {count} is not allowed by the constraint {type.Constraint}", n);
+                        string what = context.Reason ?? (element.Kind == Asn1TypeKind.Integer ? "the INTEGER" : "the value");
+                        throw Error(path, $"{what} is not allowed by the constraint {type.Constraint}", n);
                     }
                 }
             }

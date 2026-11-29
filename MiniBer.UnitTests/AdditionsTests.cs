@@ -166,7 +166,7 @@ namespace MiniBer.UnitTests
         [DataRow("30 03 02 01 01", "OldList")]      // SIZE before OF, the 1988 way
         [DataRow("31 06 02 01 01 02 01 02", "Bag")] // 2 elements
         [DataRow("31 03 02 01 0B", "Bag")]          // the element is out of its own range
-        [DataRow("13 01 41", "Both")]               // the size is checked, the alphabet is not
+        [DataRow("13 01 41", "Both")]               // the size
         public void CheckConstraints_ValuesOutOfTheirConstraints_Throw(string data, string type)
         {
             Constrained.Value.Decode(Hex(data), type); // not checked without the option
@@ -199,8 +199,8 @@ namespace MiniBer.UnitTests
         [DataRow("31 00", "Bag")]
         [DataRow("02 01 63", "Open")]               // extensible: not checked
         [DataRow("04 03 01 02 03", "OpenSize")]
-        [DataRow("13 03 61 62 63", "Letters")]      // permitted alphabets are not interpreted
-        [DataRow("13 02 61 62", "Both")]
+        [DataRow("13 03 41 42 43", "Letters")]      // "ABC"
+        [DataRow("13 02 41 42", "Both")]
         public void CheckConstraints_ValuesWithinTheirConstraints_Pass(string data, string type)
         {
             var element = Constrained.Value.Decode(Hex(data), type, DecodeOptions.CheckConstraints);

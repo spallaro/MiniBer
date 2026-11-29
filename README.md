@@ -536,11 +536,20 @@ schema.Decode(data, "Key", DecodeOptions.CheckConstraints);
 // Asn1ParseException: Key: the size 2 is not allowed by the constraint (SIZE (16)) (offset 0).
 ```
 
-* INTEGER: single values, ranges and unions of them: `(1..10)`, `(1 | 3 | 5..7)`, `(0..MAX)`, `(maxValue)`.
-* SIZE, the same way: octets of an OCTET STRING, bits of a BIT STRING, characters of a character string, elements of a SEQUENCE OF or SET OF, also written the 1988 way (`SEQUENCE SIZE (1..5) OF`).
-* Bounds can be numbers, `MIN`, `MAX` or INTEGER value references. Constraints written at the position and at the types it refers to are all checked.
-* Not interpreted, and so never a reason to reject: extensible constraints (`(1..10, ...)`), permitted alphabets (`FROM`), inner subtyping (`WITH COMPONENTS`), table and user-defined constraints.
+| Constraint | Example | Checked on |
+|------------|---------|------------|
+| Single values and ranges | `(1..10)`, `(0 <.. 10)`, `("yes" \| "no")`, `(TRUE)` | INTEGER, character strings, BOOLEAN |
+| SIZE | `(SIZE (16))`, `SEQUENCE (SIZE (1..5)) OF` | Octets, bits, characters, elements |
+| Permitted alphabet | `(FROM ("A".."Z" \| "0".."9"))` | Every character of a string |
+| Inner subtyping | `(WITH COMPONENT (0..9))`, `(WITH COMPONENTS { ..., age (18..MAX) PRESENT, email ABSENT })` | Elements of a list; components of a SEQUENCE, SET or CHOICE |
+| Contained subtype | `(Small)`, `(INCLUDES Small \| 100..MAX)` | The constraints of the other type |
+| Set arithmetic | `(1 \| 3 \| 5..7)`, `(SIZE (2..4) ^ FROM ("A".."Z"))`, `(10..19 EXCEPT 13)`, `(ALL EXCEPT 0)` | Unions, intersections, exclusions |
+
+* Bounds can be numbers, strings of one character, `MIN`, `MAX` or INTEGER value references. Constraints written at the position and at the types it refers to are all checked.
+* The message says what was not allowed: `Plate: the character '1' is not allowed by the constraint (SIZE (2..4) ^ FROM ("A".."Z"))`.
+* Only a definite violation rejects a value. What can't be decided is accepted: values outside the root of an extensible constraint (`(1..10, ...)`: they may come from a later version), `PATTERN`, user-defined (`CONSTRAINED BY`), contents (`CONTAINING`) and table constraints, and any text the parser doesn't understand.
 * Generated classes take the option too: `Order.Decode(data, DecodeOptions.CheckConstraints)`. Without a schema (`Decoder.Decode`) it has no effect.
+* When encoding, the same check is asked with a fourth argument: `schema.Encode("Order", value, EncodingRules.Der, checkConstraints: true)` throws `ArgumentException` for a value its constraints don't allow.
 
 **REAL.** A REAL value stays a node in `Value`; `Real` reads it as a `double`: `element["weight"]!.Real`.
 
@@ -615,7 +624,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and none is checked when encoding. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 
@@ -657,7 +666,7 @@ byte[] der = shop.Encode("Order", new Dictionary<string, object?>
 
 Absent OPTIONAL components are left out of the dictionary (or given as `null`). DEFAULT components can be left out too; a value equal to the DEFAULT is not written (X.690 11.5). For a BIT STRING without named bits, trailing zero bits are part of the value: `'1010'B` is not the DEFAULT `'101'B`. A BIT STRING with named bits is always written without trailing zero bits (11.2.2), whether it is given as bit names, a `BitString` or `byte[]`: `new[] { "read", "exec" }` and `new BitString([0xA0], 0)` both give `03 02 05 A0`. With a SIZE constraint the bits are written as given, because the constraint can require trailing zeros. A missing required component, an unknown named number or an invalid value throw `ArgumentException`, naming the path: `Order: component customer is missing.`
 
-`Encode` also takes an `Asn1Type`, and a third argument for the rules: `shop.Encode("Item", value, EncodingRules.Cer)`.
+`Encode` also takes an `Asn1Type`, a third argument for the rules (`shop.Encode("Item", value, EncodingRules.Cer)`) and a fourth to check the constraints of the schema before encoding (`checkConstraints: true`, chapter 12).
 
 **From dynamic values.** A SEQUENCE or SET can also be an `ExpandoObject` (it is a dictionary of its members), so a value can be built with `dynamic`, and values read with `AsDynamic()` can be put in it:
 
@@ -884,7 +893,7 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 | `NoData`     | The data has tags and lengths only, without contents (e.g. EMV data object lists). |
 | `RequireDer` | Data must be valid DER. |
 | `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
-| `CheckConstraints` | With a schema: values must satisfy the value and SIZE constraints of their types. |
+| `CheckConstraints` | With a schema: values must satisfy the constraints of their types. |
 
 ### Object MiniBer.Encoder
 | Method | Return type | Description |
@@ -1031,6 +1040,7 @@ A `List<Node>`, with:
 | `Decode(Node node, Asn1Type type, DecodeOptions options, definedBy = null)` | `Asn1Element` | Same, with the strict rules that need the schema and the constraints. |
 | `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
 | `Encode(Asn1Type type, object? value, EncodingRules rules = Der)` | `byte[]` | Same, with the type. |
+| `Encode(string typeName or Asn1Type type, object? value, EncodingRules rules, bool checkConstraints)` | `byte[]` | Same, checking the constraints first if asked. |
 | `Encode(Asn1Element element, EncodingRules rules = Der)` | `byte[]` | Encodes a decoded element again. |
 | `ToNode(Asn1Type type, object? value)` | `Node` | Builds the node of a value, to nest or encode later. |
 

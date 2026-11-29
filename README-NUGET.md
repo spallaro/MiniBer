@@ -11,7 +11,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: named, typed values that follow the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
-* **Constraints**: optionally check values against the value ranges and SIZE constraints of the schema.
+* **Constraints**: optionally check values against the constraints of the schema, when decoding and when encoding: ranges, SIZE, permitted alphabets, inner subtyping, unions and intersections.
 * **The dynamic keyword**: read decoded values as members (`order.customer`), and build values to encode the same way.
 * **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode`.
 * **Safe on untrusted data**: malformed lengths, excessive nesting and, on request, too many values throw `Asn1ParseException`, instead of exhausting memory or the stack. Tested on randomly altered data.
