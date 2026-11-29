@@ -15,8 +15,8 @@ namespace MiniBer.Schema
     /// Supported: the X.680 type notation (SEQUENCE, SET, CHOICE, OF, OPTIONAL, DEFAULT, extensions,
     /// COMPONENTS OF, tags with EXPLICIT/IMPLICIT/AUTOMATIC TAGS), the 1988 ANY DEFINED BY, value
     /// assignments (OBJECT IDENTIFIER and INTEGER values are resolved), IMPORTS between the given
-    /// modules, information object classes, objects and object sets (X.681). Table constraints,
-    /// parameterization and MACROs are not supported: they are reported in Diagnostics, and types depending on them
+    /// modules, information object classes, objects and object sets (X.681), parameterized types
+    /// (X.683). Table constraints and MACROs are not supported: they are reported in Diagnostics, and types depending on them
     /// become Asn1TypeKind.OpenType. Imports from modules that are not given are reported in
     /// Diagnostics too, and their references have a null Target.
     /// </remarks>
@@ -51,7 +51,13 @@ namespace MiniBer.Schema
         /// Parses ASN.1 modules. Each text can hold one or more modules; modules can import from each other.
         /// </summary>
         /// <exception cref="Asn1SchemaException">Syntax error, unknown reference, invalid value.</exception>
-        public static Asn1Schema Parse(IEnumerable<string> texts)
+#if MINIBER_GENERATOR
+        public static Asn1Schema Parse(IEnumerable<string> texts) => Parse(texts, expandParameterized: false);
+#else
+        public static Asn1Schema Parse(IEnumerable<string> texts) => Parse(texts, expandParameterized: true);
+#endif
+
+        private static Asn1Schema Parse(IEnumerable<string> texts, bool expandParameterized)
         {
             if (texts == null)
             {
@@ -71,9 +77,16 @@ namespace MiniBer.Schema
             }
 
             var schema = new Asn1Schema(modules, diagnostics);
-            new Resolver(schema).Run();
+            new Resolver(schema, expandParameterized).Run();
             return schema;
         }
+
+        /// <summary>
+        /// For the code written by MiniBer.Generator, not for other use: as Parse, but parameterized
+        /// types are kept as plain nodes where they are used, as the generated classes expect.
+        /// </summary>
+        [System.ComponentModel.EditorBrowsable(System.ComponentModel.EditorBrowsableState.Never)]
+        public static Asn1Schema ParseForGeneratedCode(IEnumerable<string> texts) => Parse(texts, expandParameterized: false);
 
         /// <summary>
         /// The module with the given name, or null.
@@ -182,7 +195,7 @@ namespace MiniBer.Schema
         // Resolution.
         // ---------------------------------------------------------------
 
-        private sealed class Resolver(Asn1Schema schema)
+        private sealed class Resolver(Asn1Schema schema, bool expandParameterized)
         {
             private readonly HashSet<string> reportedMissingModules = [];
             private readonly HashSet<Asn1Type> expanded = [];
@@ -217,7 +230,15 @@ namespace MiniBer.Schema
                 // are known.
                 ReadObjects();
 
+                // Parameterized types: read once for each way they are used.
+                ExpandParameterized();
+                foreach (var module in schema.modules)
+                {
+                    module.tokens = null;
+                }
+
                 // 1. References.
+                foreach (var type in instances.Values) Walk(type, LinkReference);
                 foreach (var type in ObjectTypes()) Walk(type, LinkReference);
                 foreach (var module in schema.modules)
                 {
@@ -241,6 +262,7 @@ namespace MiniBer.Schema
                 }
 
                 // 2. COMPONENTS OF and automatic tagging (needs the referenced SEQUENCEs).
+                foreach (var type in instances.Values) Walk(type, Expand);
                 foreach (var type in ObjectTypes()) Walk(type, Expand);
                 foreach (var module in schema.modules)
                 {
@@ -250,6 +272,7 @@ namespace MiniBer.Schema
                 }
 
                 // 3. Tag modes, named numbers.
+                foreach (var type in instances.Values) Walk(type, Finish);
                 foreach (var type in ObjectTypes()) Walk(type, Finish);
                 foreach (var module in schema.modules)
                 {
@@ -265,6 +288,7 @@ namespace MiniBer.Schema
                     foreach (var type in module.types.Values) Walk(type, CheckChoiceNesting);
                     foreach (var value in module.values.Values) Walk(value.Type, CheckChoiceNesting);
                 }
+                foreach (var type in instances.Values) Walk(type, CheckChoiceNesting);
 
                 // 4. Values.
                 foreach (var module in schema.modules)
@@ -282,6 +306,7 @@ namespace MiniBer.Schema
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveDefaults);
                 }
+                foreach (var type in instances.Values) Walk(type, ResolveDefaults);
                 LinkObjects();
 
                 // 5. Value ranges of INTEGER types (needs the values).
@@ -289,6 +314,7 @@ namespace MiniBer.Schema
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveValueRange);
                 }
+                foreach (var type in instances.Values) Walk(type, ResolveValueRange);
             }
 
             private static readonly string[] RangeSeparator = [".."];
@@ -411,8 +437,163 @@ namespace MiniBer.Schema
                     foreach (var item in module.objects.Values) Collect(item);
                     foreach (var set in module.objectSets.Values) Collect(set);
                     module.pendingSets.Clear();
-                    module.tokens = null;
                 }
+            }
+
+            // ---------------------------------------------------------------
+            // Parameterized types (X.683).
+            // ---------------------------------------------------------------
+
+            /// <summary>
+            /// Parameterized types that never stop expanding (A{T} ::= SEQUENCE { a A{SEQUENCE OF T} })
+            /// are refused. Real modules use each parameterized type in a few ways.
+            /// </summary>
+            internal const int MaxExpansions = 10000;
+
+            // A parameterized type with what is given for its parameters: read once.
+            private readonly Dictionary<string, Asn1Type> instances = new(StringComparer.Ordinal);
+
+            private void ExpandParameterized()
+            {
+                var pending = new Queue<Asn1Type>();
+                void Find(Asn1Type root) => Walk(root, t =>
+                {
+                    if (t.argumentsStart >= 0 && t.Target == null) pending.Enqueue(t);
+                });
+
+                foreach (var module in schema.modules)
+                {
+                    foreach (var type in ClassTypes(module)) Find(type);
+                    foreach (var type in module.types.Values) Find(type);
+                    foreach (var value in module.values.Values) Find(value.Type);
+                }
+                foreach (var type in ObjectTypes().ToList()) Find(type);
+
+                while (pending.Count > 0)
+                {
+                    var use = pending.Dequeue();
+                    if (use.Target != null)
+                    {
+                        continue;
+                    }
+                    string name = use.ReferenceModule != null ? $"{use.ReferenceModule}.{use.ReferenceName}" : use.ReferenceName!;
+                    // For generated classes, which have none for them yet, their values stay nodes.
+                    var definition = expandParameterized ? FindNamed(name, use.Module, m => m.parameterized) : null;
+                    string reason = "";
+                    if (definition != null)
+                    {
+                        if (instances.Count >= MaxExpansions)
+                        {
+                            throw Error($"Parameterized types expanded more than {MaxExpansions} times: {use.ReferenceName}{{...}} never ends.", use);
+                        }
+                        try
+                        {
+                            int before = instances.Count;
+                            use.Target = Instantiate(use, definition);
+                            if (instances.Count > before)
+                            {
+                                Find(use.Target); // the parameterized types it uses in turn
+                            }
+                            continue;
+                        }
+                        catch (Asn1SchemaException ex)
+                        {
+                            reason = $" ({ex.Message.TrimEnd('.')})";
+                        }
+                    }
+                    Warn($"Parameterized type {use.ReferenceName}{{...}} is not supported{reason}: its values are kept as plain nodes.", use);
+                    use.Kind = Asn1TypeKind.OpenType;
+                    use.ReferenceName = null;
+                    use.ReferenceModule = null;
+                }
+            }
+
+            private readonly Dictionary<object, int> identities = [];
+
+            /// <summary>
+            /// What tells an argument from another: two uses with the same arguments are one type.
+            /// </summary>
+            private string ArgumentKey(Asn1Argument argument, Asn1Type use)
+            {
+                object? thing = argument.Object;
+                if (argument.Type != null)
+                {
+                    // Through the parameters of the types it is written in, to the type first given.
+                    var type = argument.Type;
+                    while (type.Kind == Asn1TypeKind.Reference && type.Target != null && type.Tag == null && type.Constraint == null)
+                    {
+                        type = type.Target;
+                    }
+                    if (type.Kind == Asn1TypeKind.Reference && type.Tag == null && type.Constraint == null && type.argumentsStart < 0)
+                    {
+                        return $"type {type.Module.Name}:{type.ReferenceModule}.{type.ReferenceName}";
+                    }
+                    thing = type;
+                }
+                if (thing == null)
+                {
+                    // Values and object sets: as written, in the module they are written in.
+                    return $"{use.Module.Name}:{argument.Text}";
+                }
+                if (!identities.TryGetValue(thing, out int id))
+                {
+                    identities[thing] = id = identities.Count;
+                }
+                return $"#{id}";
+            }
+
+            /// <summary>
+            /// The type, read with what the use gives for the parameters; the one already read, if
+            /// the same was given before.
+            /// </summary>
+            private Asn1Type Instantiate(Asn1Type use, Asn1ParameterizedType definition)
+            {
+                var kinds = new List<Asn1ParameterKind>();
+                var classes = new List<Asn1Class?>();
+                foreach (var parameter in definition.Parameters)
+                {
+                    var objectClass = parameter.Governor != null
+                        ? FindClass(parameter.Governor, parameter.GovernorModule, definition.Module)
+                        : null;
+                    bool lower = char.IsLower(parameter.Name[0]);
+                    classes.Add(objectClass);
+                    kinds.Add(
+                        !parameter.HasGovernor ? (lower ? Asn1ParameterKind.Unsupported : Asn1ParameterKind.Type) :
+                        objectClass != null ? (lower ? Asn1ParameterKind.Object : Asn1ParameterKind.ObjectSet) :
+                        parameter.Governor is "TYPE-IDENTIFIER" or "ABSTRACT-SYNTAX" && !definition.Module.types.ContainsKey(parameter.Governor)
+                            ? Asn1ParameterKind.Unsupported :
+                        lower ? Asn1ParameterKind.Value : Asn1ParameterKind.Unsupported);
+                }
+
+                var arguments = Asn1Parser.ParseArgumentsAt(
+                    use.Module, use.argumentsStart, definition.Parameters, kinds, classes, use.environment, schema.diagnostics);
+                foreach (var argument in arguments.Where(a => a.Reference != null))
+                {
+                    argument.Object = FindNamed(argument.Reference!, use.Module, m => m.objects)
+                        ?? throw Error($"{argument.Reference} is not available.", use);
+                }
+
+                string key = $"{definition.Module.Name}.{definition.Name}: {string.Join(" , ", arguments.Select(a => ArgumentKey(a, use)))}";
+                if (instances.TryGetValue(key, out var known))
+                {
+                    return known;
+                }
+
+                var environment = new Dictionary<string, Asn1Argument>(StringComparer.Ordinal);
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    environment[definition.Parameters[i].Name] = arguments[i];
+                }
+                var instance = Asn1Parser.ParseTypeAt(definition.Module, definition.BodyStart, environment, schema.diagnostics);
+                instance.Name = definition.Name;
+                instances[key] = instance;
+
+                foreach (var argument in arguments)
+                {
+                    if (argument.ObjectSet != null) Collect(argument.ObjectSet);
+                    if (argument.Object != null && argument.Reference == null && !allObjects.Contains(argument.Object)) Collect(argument.Object);
+                }
+                return instance;
             }
 
             private void Collect(Asn1Object item)
@@ -550,6 +731,10 @@ namespace MiniBer.Schema
                     if (element.Object != null)
                     {
                         Add(element.Object, element);
+                    }
+                    else if (element.Set != null)
+                    {
+                        foreach (var item in Flatten(element.Set, done, visiting)) Add(item, element);
                     }
                     else if (FindNamed(element.Reference!, set.Module, m => m.objects) is Asn1Object named)
                     {

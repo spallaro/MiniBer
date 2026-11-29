@@ -486,6 +486,7 @@ Supported:
 * Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
 * Constraints are kept as text (`Asn1Type.Constraint`), not checked.
 * Information object classes, objects and object sets (X.681): they are read and kept in the schema. Nothing uses them yet when decoding: see below.
+* Parameterized types (X.683): `SIGNED{ToBeSigned} ::= SEQUENCE { ... }` is read where it is used (`Certificate ::= SIGNED{TBSCertificate}`), with what is given for its parameters: a type, a value, an object or an object set.
 
 An information object class describes the rows of a table, an information object is a row, and an object set is the table: in the modules of RFC 5912, the extensions a certificate can have, each with its identifier and the type of its value.
 
@@ -532,12 +533,29 @@ Asn1Type? valueType = found?["ExtnType"]?.Type;              // BasicConstraints
 
 `Objects` of a set has each object once, those of the sets it names included (`{ OtherSet | ext-a }`); `IsExtensible` says whether the set ends with `...`. Objects and sets can be written in place, inside a set or in a field of another object: their `Name` is null. OBJECT IDENTIFIER and INTEGER values are resolved (`ObjectIdentifier`, `Number`); a value set (`&Critical`) is kept as written.
 
-Not supported, reported in `Asn1Schema.Diagnostics` without failing: constraints with table references (X.682), parameterization (X.683), MACRO. Types depending on them (`CLASS.&field`, `Type{...}`, `INSTANCE OF`) become `Asn1TypeKind.OpenType`: the objects are in the schema, but decoding doesn't use them yet to find the type of a value from its identifier. Also skipped and reported: a class, an object or an object set that is not understood (the message says why), object sets written with `EXCEPT`, `INTERSECTION` or parameters, the objects of the classes every module has (`TYPE-IDENTIFIER`, `ABSTRACT-SYNTAX`), and sets of values of a type (`Small INTEGER ::= { 1 | 2 }`). An object or a set that is named but not available is left out of the set or of the field that names it, and reported. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
+A parameterized type is not a type by itself (`GetType("SIGNED")` doesn't find it): each use is a reference to the type read with those parameters, named after the parameterized type.
+
+```csharp
+var signed = Asn1Schema.Parse(@"
+    M DEFINITIONS ::= BEGIN
+        SIGNED{ToBeSigned} ::= SEQUENCE { toBeSigned ToBeSigned, algorithm OBJECT IDENTIFIER, signature BIT STRING }
+        Bounded{INTEGER:max, Element} ::= SEQUENCE SIZE (1..max) OF Element
+        Order ::= SIGNED{Bounded{3, UTF8String}}
+    END");
+
+Asn1Type order = signed.GetType("Order").Resolve()!;           // the SEQUENCE, with Name "SIGNED"
+Asn1Type items = order.Components[0].Type.Resolve()!;          // SEQUENCE OF UTF8String
+string? constraint = items.Constraint;                         // "SIZE (1..3)": the value given for max
+```
+
+The same type is read once for uses that give the same parameters, so a parameterized type can use itself (`List{T} ::= SEQUENCE { head T, tail List{T} OPTIONAL }`). Tags follow the module of the definition; what is given for a parameter is read in the module that gives it. Parameterized types that never stop expanding are refused (`Asn1SchemaException`).
+
+Not supported, reported in `Asn1Schema.Diagnostics` without failing: constraints with table references (X.682), MACRO, parameterized assignments other than types (objects, object sets, classes, values) and parameters that are sets of values (`{INTEGER:Values}`). Types depending on them (`CLASS.&field`, `INSTANCE OF`, a `Type{...}` that is not understood) become `Asn1TypeKind.OpenType`: the objects are in the schema, but decoding doesn't use them yet to find the type of a value from its identifier. Also skipped and reported: a class, an object or an object set that is not understood (the message says why), object sets written with `EXCEPT`, `INTERSECTION` or parameters, the objects of the classes every module has (`TYPE-IDENTIFIER`, `ABSTRACT-SYNTAX`), and sets of values of a type (`Small INTEGER ::= { 1 | 2 }`). An object or a set that is named but not available is left out of the set or of the field that names it, and reported. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
 
 ```csharp
 foreach (Asn1Diagnostic d in schema.Diagnostics)
 {
-    Console.WriteLine(d); // Parameterized assignment Extension is not supported: skipped. (module M, line 2, column 3)
+    Console.WriteLine(d); // Information object class field EXTENSION.&id is not supported: its values are kept as plain nodes. (module M, line 2, column 12)
 }
 ```
 
@@ -703,7 +721,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields, parameterized types), of types from modules not given, of EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields), of types from modules not given, of EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 
@@ -925,6 +943,7 @@ A required SEQUENCE OF or SET OF (`Items`) starts as an empty list, so `Items = 
 | UTCTime, GeneralizedTime | `DateTimeOffset` |
 | REAL | `double` |
 | ANY, open types, types of modules not given, EXTERNAL | `Node` |
+| Parameterized types (`SIGNED{TBS}`) | `Node`: no class is generated for them yet |
 
 Names follow C#: `tbsCertificate` becomes `TbsCertificate`, `KDC-REQ` becomes `KDCREQ`, `id-shop` becomes `IdShop`; a name already taken gets a number (`Name2`): a CHOICE alternative called `none` becomes `None2`, because `Alternatives.None` means that nothing is chosen.
 

@@ -1,0 +1,300 @@
+using MiniBer.Schema;
+using MiniBer.UnitTests.Generated.MiniBerChecks;
+
+namespace MiniBer.UnitTests
+{
+    /// <summary>
+    /// Parameterized types (X.683): read where they are used, with what is given for their parameters.
+    /// </summary>
+    [TestClass]
+    public sealed class ParameterizedTests
+    {
+        private static readonly Lazy<Asn1Schema> Schema = new(() => Asn1Schema.Parse(@"
+            Common DEFINITIONS IMPLICIT TAGS ::= BEGIN
+                EXTENSION ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &ExtnType }
+                    WITH SYNTAX { SYNTAX &ExtnType IDENTIFIED BY &id }
+                Extensions{EXTENSION:ExtensionSet} ::= SEQUENCE SIZE (1..MAX) OF Extension{{ExtensionSet}}
+                Extension{EXTENSION:ExtensionSet} ::= SEQUENCE {
+                    extnID     OBJECT IDENTIFIER,
+                    critical   BOOLEAN DEFAULT FALSE,
+                    extnValue  OCTET STRING (CONTAINING EXTENSION.&ExtnType({ExtensionSet}{@extnID}))
+                }
+                SIGNED{ToBeSigned} ::= SEQUENCE { toBeSigned ToBeSigned, algorithm OBJECT IDENTIFIER, signature BIT STRING }
+                Bounded{INTEGER:ub, Element} ::= SEQUENCE SIZE (1..ub) OF Element
+                Limited{INTEGER:max} ::= INTEGER (0..max)
+                List{T} ::= SEQUENCE { head T, tail List{T} OPTIONAL }
+                Tagged{T, Common.Kind:kind} ::= SEQUENCE { kind [0] Kind DEFAULT kind, value [1] T }
+                Kind ::= ENUMERATED { plain(0), special(1) }
+                Alias{T} ::= T
+                Auto{T} ::= SEQUENCE { a T, b T OPTIONAL }
+            END
+            Demo DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+                IMPORTS EXTENSION, Extensions, SIGNED, Bounded, Limited, List, Tagged, Alias FROM Common;
+                ext-a EXTENSION ::= { SYNTAX KeyUsage IDENTIFIED BY { 2 5 29 15 } }
+                ext-b EXTENSION ::= { SYNTAX BOOLEAN IDENTIFIED BY { 2 5 29 19 } }
+                CertExtensions EXTENSION ::= { ext-a, ... }
+                TBS ::= SEQUENCE { serial INTEGER, extensions [3] EXPLICIT Extensions{{CertExtensions}} OPTIONAL }
+                Other ::= SEQUENCE { a Extensions{{CertExtensions}}, b Extensions{{ext-a | ext-b}}, c Extensions{{ CertExtensions }} }
+                Cert ::= SIGNED{TBS}
+                Names ::= Bounded{3, UTF8String}
+                Small ::= Limited{limit}
+                Ints ::= List{INTEGER}
+                Flag ::= Tagged{BOOLEAN, special}
+                Name ::= Alias{UTF8String}
+                Local ::= Common.Auto{KeyUsage}
+                Inline ::= SEQUENCE { x SIGNED{SEQUENCE { n INTEGER, s SIGNED{NULL} }} }
+                KeyUsage ::= BIT STRING { digitalSignature(0), keyCertSign(5) }
+                limit INTEGER ::= 9
+            END"));
+
+        [TestMethod]
+        public void Parameterized_NoDiagnostics_AndNotTypesByThemselves()
+        {
+            var schema = Schema.Value;
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            Assert.IsFalse(schema.TryGetType("SIGNED", out _));
+            Assert.IsFalse(schema.GetModule("Common")!.Types.ContainsKey("Extensions"));
+        }
+
+        [TestMethod]
+        public void TypeParameter_EncodeAndDecode()
+        {
+            var schema = Schema.Value;
+            var cert = schema.GetType("Cert");
+            Assert.AreEqual(Asn1TypeKind.Reference, cert.Kind);
+            Assert.AreEqual("SIGNED", cert.ReferenceName);
+            var signed = cert.Resolve()!;
+            Assert.AreEqual(Asn1TypeKind.Sequence, signed.Kind);
+            Assert.AreEqual("SIGNED", signed.Name);
+            Assert.AreEqual("Common", signed.Module.Name);
+            // The type given for the parameter, of the module it is given in.
+            Assert.AreSame(schema.GetType("TBS"), signed.Components[0].Type.Resolve());
+            Assert.IsNull(signed.Components[0].Type.Tag); // Common has IMPLICIT TAGS, not AUTOMATIC
+
+            byte[] der = schema.Encode("Cert", new Dictionary<string, object?>
+            {
+                ["toBeSigned"] = new Dictionary<string, object?> { ["serial"] = 7 },
+                ["algorithm"] = "1.2.3",
+                ["signature"] = new byte[] { 1, 2 },
+            });
+            CollectionAssert.AreEqual(new byte[] { 0x30, 0x0E, 0x30, 0x03, 0x02, 0x01, 0x07, 0x06, 0x02, 0x2A, 0x03, 0x03, 0x03, 0x00, 0x01, 0x02 }, der);
+            var decoded = schema.Decode(der, "Cert", DecodeOptions.RequireDer);
+            Assert.AreEqual(7, decoded["toBeSigned"]!["serial"]!.Int32);
+            Assert.AreEqual("1.2.3", decoded["algorithm"]!.ObjectIdentifier);
+            Assert.AreEqual("""{"toBeSigned":{"serial":7},"algorithm":"1.2.3","signature":{"value":"0102","length":16}}""", schema.ToJson(decoded));
+            CollectionAssert.AreEqual(der, schema.Encode("Cert", schema.FromJson(schema.ToJson(decoded), "Cert")));
+            StringAssert.StartsWith(schema.ToXml(decoded), "<Cert><toBeSigned><serial>7</serial>");
+        }
+
+        [TestMethod]
+        public void ValueParameter_InConstraintsAndDefaults()
+        {
+            var schema = Schema.Value;
+            var names = schema.GetType("Names").Resolve()!;
+            Assert.AreEqual("SIZE (1..3)", names.Constraint);
+            Assert.AreEqual(UniversalTypes.Utf8String, names.ElementType!.Resolve()!.UniversalType);
+            schema.Decode(schema.Encode("Names", new object[] { "a", "b", "c" }), "Names", DecodeOptions.CheckConstraints);
+            var ex = Assert.ThrowsException<Asn1ParseException>(() =>
+                schema.Decode(schema.Encode("Names", new object[] { "a", "b", "c", "d" }), "Names", DecodeOptions.CheckConstraints));
+            StringAssert.Contains(ex.Message, "SIZE (1..3)");
+
+            // A value of the module that uses the type.
+            Assert.AreEqual("(0..limit)", schema.GetType("Small").Resolve()!.Constraint);
+
+            var flag = schema.GetType("Flag").Resolve()!;
+            Assert.AreEqual(1, flag.Components[0].DefaultValue!.Number); // special, a named number of Kind
+            var decoded = schema.Decode(schema.Encode("Flag", new Dictionary<string, object?> { ["value"] = true }), "Flag");
+            Assert.AreEqual(1, decoded["kind"]!.Int32); // left out: the DEFAULT, which is the value given
+            Assert.IsTrue(decoded["value"]!.Boolean);
+        }
+
+        [TestMethod]
+        public void ObjectSetParameter_GivenToTheInnerType()
+        {
+            var schema = Schema.Value;
+            var extensions = schema.GetType("TBS").Components[1].Type.Resolve()!;
+            Assert.AreEqual(Asn1TypeKind.SequenceOf, extensions.Kind);
+            Assert.AreEqual("Extensions", extensions.Name);
+            Assert.AreEqual("SIZE (1..MAX)", extensions.Constraint);
+            var extension = extensions.ElementType!.Resolve()!;
+            Assert.AreEqual("Extension", extension.Name);
+            CollectionAssert.AreEqual(new[] { "extnID", "critical", "extnValue" }, extension.Components.Select(c => c.Name).ToArray());
+            // The constraint names the object set that was given, not the parameter.
+            Assert.AreEqual("(CONTAINING EXTENSION . & ExtnType ({ CertExtensions } { @ extnID }))", extension.Components[2].Type.Constraint);
+
+            // The same set given again is the same type; another set, another type.
+            var other = schema.GetType("Other");
+            Assert.AreSame(extensions, other.Components[0].Type.Resolve());
+            Assert.AreSame(extensions, other.Components[2].Type.Resolve());
+            var b = other.Components[1].Type.Resolve()!;
+            Assert.AreNotSame(extensions, b);
+            Assert.AreEqual("(CONTAINING EXTENSION . & ExtnType ({ ext-a | ext-b } { @ extnID }))", b.ElementType!.Resolve()!.Components[2].Type.Constraint);
+
+            byte[] der = schema.Encode("TBS", new Dictionary<string, object?>
+            {
+                ["serial"] = 1,
+                ["extensions"] = new object[]
+                {
+                    new Dictionary<string, object?> { ["extnID"] = "2.5.29.15", ["critical"] = true, ["extnValue"] = new byte[] { 3, 2, 1, 6 } },
+                },
+            });
+            var decoded = schema.Decode(der, "TBS", DecodeOptions.RequireDer);
+            var first = decoded["extensions"]!.Items[0];
+            Assert.AreEqual("2.5.29.15", first["extnID"]!.ObjectIdentifier);
+            Assert.IsTrue(first["critical"]!.Boolean);
+            CollectionAssert.AreEqual(new byte[] { 3, 2, 1, 6 }, first["extnValue"]!.Bytes);
+        }
+
+        [TestMethod]
+        public void Parameterized_UsingItself_AndInPlace()
+        {
+            var schema = Schema.Value;
+            var list = schema.GetType("Ints").Resolve()!;
+            Assert.AreSame(list, list.Components[1].Type.Resolve()); // read once
+            byte[] der = schema.Encode("Ints", new Dictionary<string, object?>
+            {
+                ["head"] = 1,
+                ["tail"] = new Dictionary<string, object?> { ["head"] = 2, ["tail"] = new Dictionary<string, object?> { ["head"] = 3 } },
+            });
+            var decoded = schema.Decode(der, "Ints");
+            Assert.AreEqual(3, decoded["tail"]!["tail"]!["head"]!.Int32);
+            Assert.AreEqual("""{"head":1,"tail":{"head":2,"tail":{"head":3}}}""", schema.ToJson(decoded));
+            Assert.AreEqual("<Ints><head>1</head><tail><head>2</head><tail><head>3</head></tail></tail></Ints>", schema.ToXml(decoded));
+
+            Assert.AreEqual(UniversalTypes.Utf8String, schema.GetType("Name").Resolve()!.UniversalType);
+            Assert.AreEqual("x", schema.Decode(schema.Encode("Name", "x"), "Name").Text);
+
+            // Qualified with the module; AUTOMATIC TAGS are those of the module of the definition (none here).
+            var local = schema.GetType("Local").Resolve()!;
+            Assert.IsNull(local.Components[0].Type.Tag);
+            Assert.AreEqual(Asn1TypeKind.BitString, local.Components[0].Type.Resolve()!.Kind);
+
+            // Parameterized types inside what is given for a parameter.
+            var inline = schema.GetType("Inline").Components[0].Type.Resolve()!;
+            var inner = inline.Components[0].Type.Resolve()!;
+            Assert.AreEqual(Asn1TypeKind.Sequence, inner.Kind);
+            Assert.AreEqual(Asn1TypeKind.Null, inner.Components[1].Type.Resolve()!.Components[0].Type.Resolve()!.Kind);
+            Assert.AreEqual(new Tag(Classes.ContextSpecific, 1), inner.Components[1].Type.Tag); // written in Demo: tagged automatically
+        }
+
+        [TestMethod]
+        [DataRow("X ::= Pair{INTEGER}", "Expected \",\"")]
+        [DataRow("X ::= Pair{INTEGER, BOOLEAN, NULL}", "found more")]
+        [DataRow("X ::= Pair{INTEGER, 5}", "Expected a type")]
+        [DataRow("X ::= WithSet{{1 | 2}}", "kind of the parameter Values is not supported")]
+        [DataRow("X ::= WithLower{INTEGER}", "kind of the parameter lower is not supported")]
+        [DataRow("X ::= WithObject{missing}", "missing is not available")]
+        [DataRow("X ::= WithObjects{Things}", "object set in braces")]
+        [DataRow("X ::= Broken{INTEGER}", "Expected")]
+        [DataRow("X ::= Unknown{INTEGER}", "")]
+        [DataRow("X ::= Missing.Pair{INTEGER, NULL}", "")]
+        public void Parameterized_NotUnderstood_OpenTypeWithDiagnostic(string use, string reason)
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE }
+                    Pair{A, B} ::= SEQUENCE { a A, b B }
+                    WithSet{INTEGER:Values} ::= INTEGER (Values)
+                    WithLower{lower} ::= INTEGER
+                    WithObject{THING:thing} ::= INTEGER
+                    WithObjects{THING:Things} ::= INTEGER
+                    Broken{T} ::= SEQUENCE { a T b T }
+                    " + use + @"
+                    After ::= SEQUENCE { ok Pair{INTEGER, NULL} }
+                END");
+
+            Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("X").Kind);
+            Assert.AreEqual(Asn1TypeKind.Sequence, schema.GetType("After").Components[0].Type.Resolve()!.Kind);
+            var message = schema.Diagnostics.Single().Message;
+            StringAssert.StartsWith(message, "Parameterized type ");
+            StringAssert.Contains(message, "is not supported");
+            StringAssert.Contains(message, reason);
+            StringAssert.EndsWith(message, ": its values are kept as plain nodes.");
+            Assert.AreEqual(10, schema.Diagnostics[0].Line);
+
+            // Kept as a node, as before.
+            var decoded = schema.Decode([0x02, 0x01, 0x05], "X");
+            Assert.AreEqual(5, ((Node)decoded.Value!).ReadInteger());
+        }
+
+        [TestMethod]
+        [DataRow("Set{THING:Things} THING ::= { Things | a }", "Parameterized assignment Set")]
+        [DataRow("object{INTEGER:n} THING ::= { &id n }", "Parameterized assignment object")]
+        [DataRow("value{INTEGER:n} INTEGER ::= n", "Parameterized assignment value")]
+        [DataRow("CLS{T} ::= CLASS { &id T }", "Parameterized assignment CLS")]
+        [DataRow("Odd{T, T} ::= SEQUENCE { a T }", "Parameterized assignment Odd")]
+        [DataRow("Odd{} ::= INTEGER", "Parameterized assignment Odd")]
+        [DataRow("Odd{INTEGER:} ::= INTEGER", "Parameterized assignment Odd")]
+        [DataRow("Odd{A B} ::= INTEGER", "Parameterized assignment Odd")]
+        public void OtherParameterizedAssignments_SkippedAsBefore(string assignment, string message)
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE }
+                    a THING ::= { &id 1 }
+                    " + assignment + @"
+                    After ::= BOOLEAN
+                END");
+
+            Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
+            Assert.AreEqual(message + " is not supported: skipped.", schema.Diagnostics.Single().Message);
+        }
+
+        [TestMethod]
+        public void ObjectParameters_GivenByNameAndInPlace()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL }
+                    a THING ::= { &id 1, &Type BOOLEAN }
+                    Things THING ::= { a }
+                    One{THING:thing} ::= SEQUENCE { id INTEGER, sets Many{{thing | { &id 3 }}} }
+                    Many{THING:Set} ::= SEQUENCE { id INTEGER, again Leaf{{Set}} OPTIONAL }
+                    Leaf{THING:Set} ::= INTEGER (1 | 2)
+                    X ::= One{a}
+                    Y ::= One{{ &id 2 }}
+                    Z ::= Many{{Things | { &id 9, &Type NULL }}}
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            Assert.AreEqual(Asn1TypeKind.Sequence, schema.GetType("X").Resolve()!.Components[1].Type.Resolve()!.Kind);
+            Assert.AreNotSame(schema.GetType("X").Resolve(), schema.GetType("Y").Resolve());
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Z").Resolve()!.Components[1].Type.Resolve()!.Kind);
+            byte[] der = schema.Encode("X", new Dictionary<string, object?>
+            {
+                ["id"] = 1,
+                ["sets"] = new Dictionary<string, object?> { ["id"] = 2, ["again"] = 1 },
+            });
+            Assert.AreEqual(1, schema.Decode(der, "X", DecodeOptions.CheckConstraints)["sets"]!["again"]!.Int32);
+        }
+
+        [TestMethod]
+        [DataRow("Grow{T} ::= SEQUENCE { a Grow{SEQUENCE OF T} OPTIONAL } X ::= Grow{INTEGER}", "never ends")]
+        [DataRow("Pair{T} ::= INTEGER Pair{T} ::= BOOLEAN", "defined twice")]
+        [DataRow("Pair ::= INTEGER Pair{T} ::= BOOLEAN", "defined twice")]
+        [DataRow("Pair{T} ::= BOOLEAN Pair ::= INTEGER", "defined twice")]
+        [DataRow("Pair{T} ::= SEQUENCE { a T } X ::= Pair{Missing}", "Missing is not defined")]
+        [DataRow("Self{T} ::= CHOICE { a Self{T}, b T } X ::= Self{INTEGER}", "")]
+        public void Parameterized_Wrong_Throws(string body, string reason)
+        {
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse("M DEFINITIONS ::= BEGIN " + body + " END"));
+            StringAssert.Contains(ex.Message, reason);
+        }
+
+        [TestMethod]
+        public void GeneratedClasses_KeepParameterizedTypesAsNodes()
+        {
+            // No class is generated for a parameterized type yet: the property is a Node, as before.
+            var holder = new Holder
+            {
+                Id = 5,
+                Pair = Node.Create(Tag.Context(1), [Node.Boolean(true).Implicit(Tag.Context(0)), Node.Boolean(false).Implicit(Tag.Context(1))]),
+            };
+            byte[] der = holder.Encode();
+            var back = Holder.Decode(der, DecodeOptions.RequireDer);
+            Assert.AreEqual(5, back.Id);
+            Assert.AreEqual(2, back.Pair.Nodes!.Count);
+            CollectionAssert.AreEqual(der, back.Encode());
+        }
+    }
+}

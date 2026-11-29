@@ -287,6 +287,57 @@ namespace MiniBer.Schema
         public override string ToString() => $"{Name} {Type} ::= {Value}";
     }
 
+    internal enum Asn1ParameterKind
+    {
+        Type,
+        Value,
+        Object,
+        ObjectSet,
+        Unsupported,
+    }
+
+    /// <summary>
+    /// A parameter of a parameterized type (X.683 8): "Name", or "Governor : name".
+    /// </summary>
+    internal sealed class Asn1Parameter(string name, bool hasGovernor, string? governor, string? governorModule)
+    {
+        public string Name { get; } = name;
+        public bool HasGovernor { get; } = hasGovernor;
+
+        // The governor, when it is a reference: a type or a class. Null for other types (INTEGER...).
+        public string? Governor { get; } = governor;
+        public string? GovernorModule { get; } = governorModule;
+    }
+
+    /// <summary>
+    /// "Name { parameters } ::= Type", kept as it is: the type is read each time it is used, with
+    /// what is given for the parameters.
+    /// </summary>
+    internal sealed class Asn1ParameterizedType(string name, Asn1Module module, List<Asn1Parameter> parameters, int bodyStart)
+    {
+        public string Name { get; } = name;
+        public Asn1Module Module { get; } = module;
+        public List<Asn1Parameter> Parameters { get; } = parameters;
+        public int BodyStart { get; } = bodyStart;
+    }
+
+    /// <summary>
+    /// What is given for a parameter where a parameterized type is used.
+    /// </summary>
+    internal sealed class Asn1Argument
+    {
+        public Asn1Type? Type;
+        public Asn1Value? Value;
+        public Asn1Object? Object;
+        public Asn1ObjectSet? ObjectSet;
+
+        // An object given by name, until it is found.
+        public string? Reference;
+
+        // As written, with the parameters of the type it is written in replaced.
+        public string Text = "";
+    }
+
     /// <summary>
     /// "Name GOVERNOR ::= { ... }", kept until the modules are resolved: an object set if the
     /// governor is a class.
@@ -375,6 +426,7 @@ namespace MiniBer.Schema
         // Until the modules are resolved: objects and object sets are read then, when their classes
         // are known, from the tokens of the module.
         internal readonly List<Asn1PendingSet> pendingSets = [];
+        internal readonly Dictionary<string, Asn1ParameterizedType> parameterized = new(StringComparer.Ordinal);
         internal List<Asn1Token>? tokens;
 
         /// <summary>
@@ -415,7 +467,7 @@ namespace MiniBer.Schema
             Column = column;
         }
 
-        public Asn1TypeKind Kind { get; }
+        public Asn1TypeKind Kind { get; internal set; }
 
         /// <summary>
         /// The module where the type is written.
@@ -483,6 +535,12 @@ namespace MiniBer.Schema
         /// For references: the name of the referenced type.
         /// </summary>
         public string? ReferenceName { get; internal set; }
+
+        // Name{...}: where the "{" is among the tokens of the module; -1 for a plain reference.
+        internal int argumentsStart = -1;
+
+        // For a type read as part of a parameterized type: what was given for the parameters.
+        internal Dictionary<string, Asn1Argument>? environment;
 
         /// <summary>
         /// For references written as Module.Type: the module name.

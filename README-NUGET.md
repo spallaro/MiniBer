@@ -11,7 +11,7 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 * **Decoding**: BER, DER and CER data; optionally reject data that is not valid DER or CER, with the X.690 clause in the error.
 * **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, REAL, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime, GeneralizedTime, DATE, TIME-OF-DAY and DATE-TIME.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER). Nodes are read-only: a change is a new node.
-* **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved. Information object classes, objects and object sets (X.681) are read too (`schema.GetObjectSet("CertExtensions").Find("id", "2.5.29.19")`); decoding doesn't use them yet.
+* **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved. Parameterized types (X.683, `SIGNED{TBSCertificate}`) are read where they are used. Information object classes, objects and object sets (X.681) are read too (`schema.GetObjectSet("CertExtensions").Find("id", "2.5.29.19")`); decoding doesn't use them yet.
 * **Schema-driven decoding and encoding**: named, typed values that follow the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
 * **Constraints**: optionally check values against the constraints of the schema, when decoding and when encoding: ranges, SIZE, permitted alphabets, inner subtyping, unions and intersections.
 * **JSON and XML**: values written and read as JSON (JER, X.697) and as XML (BASIC-XER, X.693).

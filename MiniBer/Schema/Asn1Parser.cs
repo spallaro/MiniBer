@@ -13,9 +13,9 @@ namespace MiniBer.Schema
     /// Recursive-descent parser of ASN.1 modules (X.680), 1988 syntax included (ANY DEFINED BY).
     /// </summary>
     /// <remarks>
-    /// Parameterized assignments and MACROs are skipped
-    /// with a diagnostic. Inside types, class field references (CLASS.&amp;field), parameterized
-    /// references, INSTANCE OF and selection types become open types, with a diagnostic.
+    /// MACROs and parameterized assignments other than types are skipped with a diagnostic. Inside
+    /// types, class field references (CLASS.&amp;field), INSTANCE OF and selection types become open
+    /// types, with a diagnostic.
     /// References are resolved afterwards by Asn1Schema.
     /// </remarks>
     internal sealed class Asn1Parser
@@ -97,8 +97,16 @@ namespace MiniBer.Schema
         private Asn1SchemaException Error(string message, Asn1Token at) =>
             new(message, module?.Name, at.Line, at.Column);
 
-        private void Warn(string message, Asn1Token at) =>
-            diagnostics.Add(new Asn1Diagnostic(message, module?.Name, at.Line, at.Column));
+        // True while a type is read only to find where it ends: nothing is reported.
+        private bool muted;
+
+        private void Warn(string message, Asn1Token at)
+        {
+            if (!muted)
+            {
+                diagnostics.Add(new Asn1Diagnostic(message, module?.Name, at.Line, at.Column));
+            }
+        }
 
         // ---------------------------------------------------------------
         // Modules.
@@ -275,7 +283,39 @@ namespace MiniBer.Schema
                     }
                     if (Peek(1).Is("{"))
                     {
-                        throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
+                        // Name { parameters } ::= Type: kept, and read where it is used.
+                        pos++;
+                        var parameters = ParseParameters();
+                        if (parameters == null || !Accept("::=") || Peek().Is("CLASS"))
+                        {
+                            pos = start;
+                            throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
+                        }
+                        if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
+                            module.parameterized.ContainsKey(first.Text) || module.pendingSets.Any(p => p.Name == first.Text))
+                        {
+                            throw Error($"{first.Text} is defined twice.", first);
+                        }
+                        module.parameterized[first.Text] = new Asn1ParameterizedType(first.Text, module, parameters, pos);
+                        module.unsupportedNames.Add(first.Text); // without parameters, it is not a type
+
+                        // To the end of the type: read once, with the parameters as plain names. If it
+                        // is not understood, that is reported where the type is used.
+                        muted = true;
+                        try
+                        {
+                            ParseType();
+                        }
+                        catch (Asn1SchemaException)
+                        {
+                            nesting = 0;
+                            SkipToNextAssignment(start);
+                        }
+                        finally
+                        {
+                            muted = false;
+                        }
+                        return;
                     }
                     // Name GOVERNOR ::= { ... }, Name Module.GOVERNOR ::= { ... }: an object set, if the
                     // governor is a class. Known when the modules are resolved.
@@ -761,6 +801,14 @@ namespace MiniBer.Schema
                     {
                         element.Object = ParseObjectDefinition(null, objectClass);
                     }
+                    else if (environment != null && environment.TryGetValue(t.Text, out var given) &&
+                             (given.ObjectSet != null || given.Object != null) && !Peek(1).Is("."))
+                    {
+                        // A parameter: the object set, or the object, given for it.
+                        pos++;
+                        element.Set = given.ObjectSet;
+                        element.Object = given.Object;
+                    }
                     else if (t.Kind == Asn1TokenKind.Identifier && !t.Is("EXCEPT") && !t.Is("INTERSECTION") && !t.Is("ALL"))
                     {
                         element.Reference = ParseObjectReference(lower: null);
@@ -783,10 +831,168 @@ namespace MiniBer.Schema
             }
         }
 
+        // ---------------------------------------------------------------
+        // Parameterized types (X.683).
+        // ---------------------------------------------------------------
+
+        // While a parameterized type is read for one of its uses: what was given for its parameters.
+        private Dictionary<string, Asn1Argument>? environment;
+
+        /// <summary>
+        /// "{" Name | Governor ":" name, ... "}". Null if the list is not understood.
+        /// </summary>
+        private List<Asn1Parameter>? ParseParameters()
+        {
+            if (!Accept("{"))
+            {
+                return null;
+            }
+            var list = new List<Asn1Parameter>();
+            do
+            {
+                int from = pos;
+                int colon = -1;
+                int depth = 0;
+                while (true)
+                {
+                    var t = Peek();
+                    if (t.Kind == Asn1TokenKind.EndOfText)
+                    {
+                        return null;
+                    }
+                    if (depth == 0 && (t.Is(",") || t.Is("}")))
+                    {
+                        break;
+                    }
+                    if (t.Is("{") || t.Is("(")) depth++;
+                    else if (t.Is("}") || t.Is(")")) depth--;
+                    else if (depth == 0 && t.Is(":") && colon < 0) colon = pos;
+                    pos++;
+                }
+                int nameAt = pos - 1;
+                if (nameAt < from || tokens[nameAt].Kind != Asn1TokenKind.Identifier || list.Any(p => p.Name == tokens[nameAt].Text))
+                {
+                    return null;
+                }
+                string name = tokens[nameAt].Text;
+                if (colon < 0)
+                {
+                    if (nameAt != from)
+                    {
+                        return null;
+                    }
+                    list.Add(new Asn1Parameter(name, hasGovernor: false, null, null));
+                }
+                else
+                {
+                    if (colon != nameAt - 1 || colon == from)
+                    {
+                        return null;
+                    }
+                    string? governor = null;
+                    string? governorModule = null;
+                    if (colon - from == 1 && tokens[from].IsTypeReference)
+                    {
+                        governor = tokens[from].Text;
+                    }
+                    else if (colon - from == 3 && tokens[from].IsTypeReference && tokens[from + 1].Is(".") && tokens[from + 2].IsTypeReference)
+                    {
+                        governorModule = tokens[from].Text;
+                        governor = tokens[from + 2].Text;
+                    }
+                    list.Add(new Asn1Parameter(name, hasGovernor: true, governor, governorModule));
+                }
+            }
+            while (Accept(","));
+            return Accept("}") ? list : null;
+        }
+
+        /// <summary>
+        /// "{" what is given for each parameter "}", where a parameterized type is used.
+        /// </summary>
+        internal static List<Asn1Argument> ParseArgumentsAt(
+            Asn1Module module, int start, List<Asn1Parameter> parameters, List<Asn1ParameterKind> kinds, List<Asn1Class?> classes,
+            Dictionary<string, Asn1Argument>? environment, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            parser.environment = environment;
+            return parser.ParseArguments(parameters, kinds, classes);
+        }
+
+        internal static Asn1Type ParseTypeAt(Asn1Module module, int start, Dictionary<string, Asn1Argument> environment, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            parser.environment = environment;
+            return parser.ParseType();
+        }
+
+        private List<Asn1Argument> ParseArguments(List<Asn1Parameter> parameters, List<Asn1ParameterKind> kinds, List<Asn1Class?> classes)
+        {
+            var open = Expect("{");
+            var list = new List<Asn1Argument>();
+            for (int i = 0; i < parameters.Count; i++)
+            {
+                if (i > 0)
+                {
+                    Expect(",");
+                }
+                int from = pos;
+                var t = Peek();
+                var argument = new Asn1Argument();
+                switch (kinds[i])
+                {
+                    case Asn1ParameterKind.Type:
+                        argument.Type = ParseType();
+                        break;
+                    case Asn1ParameterKind.Value:
+                        argument.Value = ParseValue();
+                        break;
+                    case Asn1ParameterKind.Object:
+                        if (t.Is("{"))
+                        {
+                            argument.Object = ParseObjectDefinition(null, classes[i]!);
+                        }
+                        else if (environment != null && environment.TryGetValue(t.Text, out var given) && given.Object != null)
+                        {
+                            pos++;
+                            argument.Object = given.Object;
+                        }
+                        else
+                        {
+                            argument.Reference = ParseObjectReference(lower: true);
+                        }
+                        break;
+                    case Asn1ParameterKind.ObjectSet:
+                        if (!t.Is("{"))
+                        {
+                            throw Error($"Expected an object set in braces for {parameters[i].Name}, found {t}.", t);
+                        }
+                        argument.ObjectSet = ParseObjectSetDefinition(null, classes[i]!);
+                        break;
+                    default:
+                        throw Error($"The kind of the parameter {parameters[i].Name} is not supported.", open);
+                }
+
+                // An object set, without its braces: where the parameter is written, it is in braces.
+                int inner = kinds[i] == Asn1ParameterKind.ObjectSet ? 1 : 0;
+                argument.Text = string.Join(" ", Enumerable.Range(from + inner, pos - from - 2 * inner).Select(k => TokenText(tokens[k])));
+                list.Add(argument);
+            }
+            if (!Peek().Is("}"))
+            {
+                throw Error($"Expected {parameters.Count} parameter(s), found more.", Peek());
+            }
+            return list;
+        }
+
         private void AddType(Asn1Token name, Asn1Type type)
         {
             if (module!.types.ContainsKey(name.Text) || module.classes.ContainsKey(name.Text) ||
-                module.pendingSets.Any(p => p.Name == name.Text))
+                module.parameterized.ContainsKey(name.Text) || module.pendingSets.Any(p => p.Name == name.Text))
             {
                 throw Error($"Type {name.Text} is defined twice.", name);
             }
@@ -875,7 +1081,7 @@ namespace MiniBer.Schema
         // ---------------------------------------------------------------
 
         private Asn1Type NewType(Asn1TypeKind kind, Asn1Token at, UniversalTypes? universal = null) =>
-            new(kind, module!, at.Line, at.Column) { UniversalType = universal };
+            new(kind, module!, at.Line, at.Column) { UniversalType = universal, environment = environment };
 
         /// <summary>
         /// Maximum nesting of types and of values: the parser is recursive, and deeper text would
@@ -1124,6 +1330,13 @@ namespace MiniBer.Schema
 
             var reference = NewType(Asn1TypeKind.Reference, t);
             reference.ReferenceName = t.Text;
+            if (environment != null && environment.TryGetValue(t.Text, out var given) && given.Type != null && !Peek().Is("."))
+            {
+                // A parameter: the type given for it.
+                reference.ReferenceName = given.Text;
+                reference.Target = given.Type;
+                return reference;
+            }
             if (Peek().Is(".") && Peek(1).IsTypeReference)
             {
                 // Module.Type
@@ -1133,9 +1346,9 @@ namespace MiniBer.Schema
             }
             if (Peek().Is("{"))
             {
+                // Name{...}: read when the modules are resolved, and the parameterized type is known.
+                reference.argumentsStart = pos;
                 SkipBalanced("{", "}");
-                Warn($"Parameterized type {reference.ReferenceName}{{...}} is not supported: its values are kept as plain nodes.", t);
-                return NewType(Asn1TypeKind.OpenType, t);
             }
             return reference;
         }
@@ -1300,17 +1513,23 @@ namespace MiniBer.Schema
                 bool space = !previous.Is("(") && !t.Is(")") && !t.Is(",") &&
                              !t.Is("..") && !previous.Is("..") && !unaryMinus;
                 if (space) sb.Append(' ');
-                sb.Append(t.Kind switch
-                {
-                    Asn1TokenKind.CString => $"\"{t.Text}\"",
-                    Asn1TokenKind.BString => $"'{t.Text}'B",
-                    Asn1TokenKind.HString => $"'{t.Text}'H",
-                    _ => t.Text,
-                });
+                sb.Append(TokenText(t));
                 previous = t;
             }
             return sb.ToString();
         }
+
+        /// <summary>
+        /// A token as it is written; for a parameter, what was given for it.
+        /// </summary>
+        private string TokenText(Asn1Token t) => t.Kind switch
+        {
+            Asn1TokenKind.CString => $"\"{t.Text}\"",
+            Asn1TokenKind.BString => $"'{t.Text}'B",
+            Asn1TokenKind.HString => $"'{t.Text}'H",
+            Asn1TokenKind.Identifier when environment != null && environment.TryGetValue(t.Text, out var given) => given.Text,
+            _ => t.Text,
+        };
 
         private void SkipBalanced(string open, string close)
         {
@@ -1380,6 +1599,10 @@ namespace MiniBer.Schema
                     return ParseBraces();
                 case Asn1TokenKind.Identifier:
                     Next();
+                    if (environment != null && environment.TryGetValue(t.Text, out var given) && given.Value != null)
+                    {
+                        return given.Value; // a parameter: the value given for it
+                    }
                     switch (t.Text)
                     {
                         case "TRUE":

@@ -14,4 +14,7 @@ MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
     option-level OPTION ::= { ID 1 TYPE Level }
     option-plain OPTION ::= { ID 2 }
     Options OPTION ::= { option-level | option-plain, ... }
+    -- A parameterized type gives no class yet: where it is used, the property is a Node.
+    Pair{T} ::= SEQUENCE { first T, second T }
+    Holder ::= SEQUENCE { id INTEGER, pair Pair{BOOLEAN} }
 END

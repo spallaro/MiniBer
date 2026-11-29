@@ -158,6 +158,7 @@ namespace MiniBer.Schema
         internal sealed class Element
         {
             public Asn1Object? Object;
+            public Asn1ObjectSet? Set;
             public string? Reference;
             public int Line;
             public int Column;

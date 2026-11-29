@@ -471,7 +471,7 @@ namespace MiniBer.Generator
             w.Open($"namespace {rootNamespace}");
             w.Line("/// <summary>The ASN.1 modules the classes were generated from.</summary>");
             w.Open($"internal static class {Holder}");
-            w.Line("private static readonly global::System.Lazy<global::MiniBer.Schema.Asn1Schema> schema = new(() => global::MiniBer.Schema.Asn1Schema.Parse(new string[]");
+            w.Line("private static readonly global::System.Lazy<global::MiniBer.Schema.Asn1Schema> schema = new(() => global::MiniBer.Schema.Asn1Schema.ParseForGeneratedCode(new string[]");
             w.Line("{");
             foreach (var text in texts)
             {

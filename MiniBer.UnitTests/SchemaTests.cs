@@ -424,14 +424,15 @@ namespace MiniBer.UnitTests
 
             var s = schema.GetType("S");
             Assert.AreEqual(4, s.Components.Count);
-            Assert.IsTrue(s.Components.All(c => c.Type.Kind == Asn1TypeKind.OpenType));
+            Assert.IsTrue(s.Components.Where(c => c.Name != "p").All(c => c.Type.Kind == Asn1TypeKind.OpenType));
+            Assert.AreEqual(Asn1TypeKind.Sequence, Component(s, "p").Type.Resolve()!.Kind); // a parameterized type is read
             Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
             Assert.IsFalse(schema.TryGetType("Param", out _));
 
             var messages = string.Join("\n", schema.Diagnostics.Select(d => d.Message));
             Assert.IsFalse(messages.Contains("Information object class ALGORITHM is not supported")); // classes are read
             StringAssert.Contains(messages, "dsa is not available: left out of the object set SupportedAlgorithms");
-            StringAssert.Contains(messages, "Parameterized assignment Param");
+            Assert.IsFalse(messages.Contains("Parameterized"));
             StringAssert.Contains(messages, "MACRO OPERATION");
             StringAssert.Contains(messages, "INSTANCE OF");
             StringAssert.Contains(messages, "Information object instance");
