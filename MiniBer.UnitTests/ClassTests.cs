@@ -264,9 +264,9 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void Class_FieldsAsTypes_StillOpenTypes()
+        public void Class_FieldsAsTypes()
         {
-            // Table constraints are not used yet: a field of a class as a type is an open type.
+            // See TableTests: the type of the field, or an open type whose type the object set gives.
             var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN" + Extension + @"
                 ext-a EXTENSION ::= { SYNTAX INTEGER IDENTIFIED BY { 1 2 3 } }
                 Exts EXTENSION ::= { ext-a, ... }
@@ -274,11 +274,11 @@ namespace MiniBer.UnitTests
             END");
 
             Assert.AreEqual(3, schema.GetClass("EXTENSION").Fields.Count);
-            Assert.IsTrue(schema.GetType("S").Components.All(x => x.Type.Kind == Asn1TypeKind.OpenType));
-            var messages = string.Join("\n", schema.Diagnostics.Select(d => d.Message));
-            StringAssert.Contains(messages, "Information object class field EXTENSION.&id is not supported");
-            StringAssert.Contains(messages, "Information object class field EXTENSION.&ExtnType is not supported");
-            Assert.AreEqual(2, schema.Diagnostics.Count);
+            var s = schema.GetType("S");
+            Assert.AreEqual(Asn1TypeKind.ObjectIdentifier, s.Components[0].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.OpenType, s.Components[1].Type.Kind);
+            Assert.AreSame(schema.GetClass("EXTENSION").GetField("ExtnType"), s.Components[1].Type.ClassField);
+            Assert.AreEqual(0, schema.Diagnostics.Count);
             Assert.AreEqual("1.2.3", schema.GetObjectSet("Exts").Objects.Single()["id"]!.Value!.ObjectIdentifier);
         }
     }

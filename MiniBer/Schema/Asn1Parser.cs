@@ -591,11 +591,14 @@ namespace MiniBer.Schema
             return parser.ParseObjectDefinition(name, objectClass);
         }
 
-        internal static Asn1ObjectSet ParseObjectSetAt(Asn1Module module, int start, string name, Asn1Class objectClass, List<Asn1Diagnostic> diagnostics)
+        internal static Asn1ObjectSet ParseObjectSetAt(
+            Asn1Module module, int start, string? name, Asn1Class objectClass, List<Asn1Diagnostic> diagnostics,
+            Dictionary<string, Asn1Argument>? environment = null)
         {
             var parser = new Asn1Parser(module.tokens!, diagnostics);
             parser.module = module;
             parser.pos = start;
+            parser.environment = environment;
             return parser.ParseObjectSetDefinition(name, objectClass);
         }
 
@@ -1139,10 +1142,77 @@ namespace MiniBer.Schema
             var type = ParseUntaggedType();
             while (Peek().Is("("))
             {
+                NoteConstraint(type);
                 var constraint = ParseConstraintText();
                 type.Constraint = type.Constraint == null ? constraint : $"{type.Constraint} {constraint}";
             }
             return type;
+        }
+
+        /// <summary>
+        /// Before a constraint is taken as text: what the decoder uses of it. A table constraint,
+        /// ({ObjectSet}) or ({ObjectSet}{@component}), and a contents constraint, (CONTAINING Type).
+        /// </summary>
+        private void NoteConstraint(Asn1Type type)
+        {
+            int saved = pos;
+            int depth = nesting;
+            try
+            {
+                if (Peek(1).Is("{"))
+                {
+                    pos++;
+                    int start = pos;
+                    SkipBalanced("{", "}");
+                    string? component = null;
+                    if (Accept("{"))
+                    {
+                        // {@component}, {@.component}: a component of the same SEQUENCE or SET. Others
+                        // (more than one, or of an outer type) are not used.
+                        Expect("@");
+                        Accept(".");
+                        component = ExpectIdentifier("a component name").Text;
+                        if (!Accept("}"))
+                        {
+                            component = null;
+                            pos--;
+                            SkipToClosingBrace();
+                        }
+                    }
+                    if (Peek().Is(")"))
+                    {
+                        type.tableStart = start;
+                        type.DefinedBy = component;
+                    }
+                }
+                else if (Peek(1).Is("CONTAINING"))
+                {
+                    pos += 2;
+                    var contained = ParseType();
+                    if (Peek().Is(")"))
+                    {
+                        type.Contained = contained; // not with ENCODED BY: another encoding
+                    }
+                }
+            }
+            catch (Asn1SchemaException)
+            {
+                // Kept as text only.
+                nesting = depth;
+            }
+            finally
+            {
+                pos = saved;
+            }
+        }
+
+        private void SkipToClosingBrace()
+        {
+            while (!Peek().Is("}") && Peek().Kind != Asn1TokenKind.EndOfText)
+            {
+                pos++;
+            }
+            Expect("}");
         }
 
         private Tag ParseTag()
@@ -1324,8 +1394,11 @@ namespace MiniBer.Schema
                     pos += 2;
                     field.Append(".&").Append(ExpectIdentifier("a field name").Text);
                 }
-                Warn($"Information object class field {field} is not supported: its values are kept as plain nodes.", t);
-                return NewType(Asn1TypeKind.OpenType, t);
+                // What it is, is known when the modules are resolved: the type of the field, or an open type.
+                var fieldType = NewType(Asn1TypeKind.OpenType, t);
+                fieldType.classReference = t.Text;
+                fieldType.classFieldPath = field.ToString().Substring(t.Text.Length + 1);
+                return fieldType;
             }
 
             var reference = NewType(Asn1TypeKind.Reference, t);

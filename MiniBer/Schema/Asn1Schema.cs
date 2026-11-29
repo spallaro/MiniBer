@@ -232,6 +232,9 @@ namespace MiniBer.Schema
 
                 // Parameterized types: read once for each way they are used.
                 ExpandParameterized();
+
+                // CLASS.&field as a type, and the object sets of the table constraints.
+                ResolveClassFields();
                 foreach (var module in schema.modules)
                 {
                     module.tokens = null;
@@ -508,6 +511,98 @@ namespace MiniBer.Schema
                 }
             }
 
+            // ---------------------------------------------------------------
+            // Fields of classes as types, table constraints (X.681 14, X.682 10).
+            // ---------------------------------------------------------------
+
+            private void ResolveClassFields()
+            {
+                var found = new List<Asn1Type>();
+                void Find(Asn1Type root) => Walk(root, t =>
+                {
+                    if (t.classReference != null) found.Add(t);
+                });
+                foreach (var module in schema.modules)
+                {
+                    foreach (var type in ClassTypes(module)) Find(type);
+                    foreach (var type in module.types.Values) Find(type);
+                    foreach (var value in module.values.Values) Find(value.Type);
+                }
+                foreach (var type in ObjectTypes().ToList()) Find(type);
+                foreach (var type in instances.Values) Find(type);
+
+                foreach (var type in found.Distinct())
+                {
+                    string written = $"{type.classReference}.{type.classFieldPath}";
+                    var objectClass = FindClass(type.classReference!, null, type.Module);
+                    var field = objectClass?.GetField(type.classFieldPath!);
+                    if (field == null || field.Kind is not (Asn1FieldKind.Type or Asn1FieldKind.FixedTypeValue or Asn1FieldKind.VariableTypeValue))
+                    {
+                        // A class that is not there, a field of a field, a set: an open type, as before.
+                        Warn($"Information object class field {written} is not supported: its values are kept as plain nodes.", type);
+                        type.DefinedBy = null;
+                        continue;
+                    }
+
+                    type.ClassField = field;
+                    if (type.tableStart >= 0)
+                    {
+                        try
+                        {
+                            type.ObjectSet = TableSet(type, objectClass!);
+                        }
+                        catch (Asn1SchemaException ex)
+                        {
+                            Warn($"The table constraint of {written} is not supported ({ex.Message.TrimEnd('.')}): its values are kept as plain nodes.", type);
+                        }
+                    }
+                    if (type.ObjectSet == null)
+                    {
+                        type.DefinedBy = null;
+                    }
+                    if (field.Kind == Asn1FieldKind.FixedTypeValue)
+                    {
+                        // EXTENSION.&id: a value of the type of the field.
+                        type.Kind = Asn1TypeKind.Reference;
+                        type.ReferenceName = written;
+                        type.Target = field.Type;
+                        type.DefinedBy = null;
+                    }
+                }
+            }
+
+            /// <summary>
+            /// The object set of a table constraint: the one named, if it is one alone.
+            /// </summary>
+            private Asn1ObjectSet TableSet(Asn1Type type, Asn1Class objectClass)
+            {
+                var set = Asn1Parser.ParseObjectSetAt(type.Module, type.tableStart, null, objectClass, schema.diagnostics, type.environment);
+                var same = TheSetItIs(set);
+                if (same == set)
+                {
+                    Collect(set);
+                }
+                return same;
+            }
+
+            /// <summary>
+            /// { OtherSet } is OtherSet: the set a set written in place stands for, if it is one alone.
+            /// </summary>
+            private Asn1ObjectSet TheSetItIs(Asn1ObjectSet set)
+            {
+                for (int guard = 0; guard < 100 && set.Name == null && set.elements.Count == 1 && !set.IsExtensible; guard++)
+                {
+                    var only = set.elements[0];
+                    var other = only.Set ?? (only.Reference != null ? FindNamed(only.Reference, set.Module, m => m.objectSets) : null);
+                    if (other == null)
+                    {
+                        break;
+                    }
+                    set = other;
+                }
+                return set;
+            }
+
             private readonly Dictionary<object, int> identities = [];
 
             /// <summary>
@@ -567,6 +662,10 @@ namespace MiniBer.Schema
 
                 var arguments = Asn1Parser.ParseArgumentsAt(
                     use.Module, use.argumentsStart, definition.Parameters, kinds, classes, use.environment, schema.diagnostics);
+                foreach (var argument in arguments.Where(a => a.ObjectSet != null))
+                {
+                    argument.ObjectSet = TheSetItIs(argument.ObjectSet!);
+                }
                 foreach (var argument in arguments.Where(a => a.Reference != null))
                 {
                     argument.Object = FindNamed(argument.Reference!, use.Module, m => m.objects)
@@ -590,7 +689,7 @@ namespace MiniBer.Schema
 
                 foreach (var argument in arguments)
                 {
-                    if (argument.ObjectSet != null) Collect(argument.ObjectSet);
+                    if (argument.ObjectSet != null && !allSets.Contains(argument.ObjectSet)) Collect(argument.ObjectSet);
                     if (argument.Object != null && argument.Reference == null && !allObjects.Contains(argument.Object)) Collect(argument.Object);
                 }
                 return instance;
@@ -735,6 +834,7 @@ namespace MiniBer.Schema
                     else if (element.Set != null)
                     {
                         foreach (var item in Flatten(element.Set, done, visiting)) Add(item, element);
+                        set.IsExtensible |= element.Set.IsExtensible;
                     }
                     else if (FindNamed(element.Reference!, set.Module, m => m.objects) is Asn1Object named)
                     {
@@ -743,6 +843,7 @@ namespace MiniBer.Schema
                     else if (FindNamed(element.Reference!, set.Module, m => m.objectSets) is Asn1ObjectSet inner)
                     {
                         foreach (var item in Flatten(inner, done, visiting)) Add(item, element);
+                        set.IsExtensible |= inner.IsExtensible; // objects not listed can be met in it too
                     }
                     else
                     {
@@ -833,6 +934,7 @@ namespace MiniBer.Schema
                         stack.Push(c.Type);
                     }
                     if (t.ElementType != null) stack.Push(t.ElementType);
+                    if (t.Contained != null) stack.Push(t.Contained);
                     if (t.Kind == Asn1TypeKind.Reference && t.Target != null && t.Target.Name == null) stack.Push(t.Target);
                 }
             }

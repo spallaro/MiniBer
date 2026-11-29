@@ -424,7 +424,12 @@ namespace MiniBer.UnitTests
 
             var s = schema.GetType("S");
             Assert.AreEqual(4, s.Components.Count);
-            Assert.IsTrue(s.Components.Where(c => c.Name != "p").All(c => c.Type.Kind == Asn1TypeKind.OpenType));
+            // Fields of a class: the type of the field, or an open type whose type the object set gives.
+            Assert.AreEqual(Asn1TypeKind.ObjectIdentifier, Component(s, "algorithm").Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.OpenType, Component(s, "parameters").Type.Kind);
+            Assert.AreSame(schema.GetObjectSet("SupportedAlgorithms"), Component(s, "parameters").Type.ObjectSet);
+            Assert.AreEqual("algorithm", Component(s, "parameters").Type.DefinedBy);
+            Assert.AreEqual(Asn1TypeKind.OpenType, Component(s, "i").Type.Kind);
             Assert.AreEqual(Asn1TypeKind.Sequence, Component(s, "p").Type.Resolve()!.Kind); // a parameterized type is read
             Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
             Assert.IsFalse(schema.TryGetType("Param", out _));
@@ -433,6 +438,7 @@ namespace MiniBer.UnitTests
             Assert.IsFalse(messages.Contains("Information object class ALGORITHM is not supported")); // classes are read
             StringAssert.Contains(messages, "dsa is not available: left out of the object set SupportedAlgorithms");
             Assert.IsFalse(messages.Contains("Parameterized"));
+            Assert.IsFalse(messages.Contains("class field"));
             StringAssert.Contains(messages, "MACRO OPERATION");
             StringAssert.Contains(messages, "INSTANCE OF");
             StringAssert.Contains(messages, "Information object instance");

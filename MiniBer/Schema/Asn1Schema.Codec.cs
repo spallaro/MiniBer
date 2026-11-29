@@ -268,6 +268,108 @@ namespace MiniBer.Schema
         }
 
         // ---------------------------------------------------------------
+        // Table and contents constraints (X.682 10 and 11).
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// The open type of a position whose type is found in an object set, by the value of another
+        /// component: CLASS.&amp;Type({ObjectSet}{@component}). Null if the position is not one.
+        /// </summary>
+        private static Asn1Type? TableOf(Asn1Type? type)
+        {
+            for (int guard = 0; type != null && guard < 1000; guard++)
+            {
+                if (type.Kind == Asn1TypeKind.OpenType)
+                {
+                    return type.ObjectSet != null && type.DefinedBy != null && type.ClassField != null ? type : null;
+                }
+                type = type.Kind == Asn1TypeKind.Reference ? type.Target : null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The type of the contents constraint of a position, written there or at a reference behind it.
+        /// </summary>
+        private static Asn1Type? ContainedOf(Asn1Type? type)
+        {
+            for (int guard = 0; type != null && guard < 1000; guard++)
+            {
+                if (type.Contained != null)
+                {
+                    return type.Contained;
+                }
+                type = type.Kind == Asn1TypeKind.Reference ? type.Target : null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// The type the object set gives for the value of the identifying component.
+        /// </summary>
+        /// <param name="open">From TableOf.</param>
+        /// <param name="container">The SEQUENCE or SET both components are of.</param>
+        /// <param name="key">The value of the identifying component: an OBJECT IDENTIFIER or an INTEGER.</param>
+        /// <param name="unknown">True if the set has no object for the value, and is not extensible.</param>
+        private static Asn1Type? TypeFromTable(Asn1Type open, Asn1Type container, object? key, out bool unknown)
+        {
+            unknown = false;
+            if (key is Asn1Dynamic decoded) key = decoded.Element;
+            if (key is Asn1Element element) key = element.Value;
+            if (key == null)
+            {
+                return null;
+            }
+
+            // The field the identifying component is of (EXTENSION.&id); otherwise the UNIQUE field of the class.
+            Asn1ClassField? keyField = null;
+            var identifying = container.Components.FirstOrDefault(c => c.Name == open.DefinedBy)?.Type;
+            for (int guard = 0; identifying != null && keyField == null && guard < 1000; guard++)
+            {
+                keyField = identifying.ClassField;
+                identifying = identifying.Kind == Asn1TypeKind.Reference ? identifying.Target : null;
+            }
+            var set = open.ObjectSet!;
+            if (keyField == null || keyField.Kind != Asn1FieldKind.FixedTypeValue || set.Class.GetField(keyField.Name) != keyField)
+            {
+                keyField = set.Class.Fields.FirstOrDefault(f => f.IsUnique);
+            }
+            if (keyField == null)
+            {
+                return null;
+            }
+
+            Asn1Object? found = null;
+            foreach (var item in set.Objects)
+            {
+                var value = item[keyField.Name]?.Value;
+                bool same = key switch
+                {
+                    string oid => value?.ObjectIdentifier == oid,
+                    BigInteger number => value?.Number == number,
+                    int number => value?.Number == number,
+                    long number => value?.Number == number,
+                    _ => false,
+                };
+                if (same)
+                {
+                    found = item;
+                    break;
+                }
+            }
+            if (found == null)
+            {
+                unknown = !set.IsExtensible;
+                return null;
+            }
+
+            // The type the object gives for the field; for a value of that type (CLASS.&value), the same.
+            var field = open.ClassField!;
+            string? typeField = field.Kind == Asn1FieldKind.Type ? field.Name : field.TypeField;
+            return typeField != null ? found[typeField]?.Type : null;
+        }
+
+        // ---------------------------------------------------------------
         // Shared helpers.
         // ---------------------------------------------------------------
 
@@ -385,7 +487,157 @@ namespace MiniBer.Schema
 
         private sealed class SchemaDecoder(Asn1Schema schema, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy, bool checkConstraints)
         {
+            /// <summary>
+            /// Contents constraints inside contents constraints: the levels the data can ask for.
+            /// </summary>
+            private const int MaxContainedDepth = 16;
+
+            private int containedDepth;
+
             public Asn1Element Decode(Asn1Type position, Node node, string name, string path)
+            {
+                var element = DecodeValue(position, node, name, path);
+                if (element.Kind is Asn1TypeKind.OctetString or Asn1TypeKind.BitString && ContainedOf(position) is Asn1Type contained)
+                {
+                    if (TableOf(contained) != null)
+                    {
+                        element.containedType = contained; // found with another component: see ResolveTables
+                    }
+                    else if (contained.Resolve()?.Kind is not (null or Asn1TypeKind.OpenType or Asn1TypeKind.Any))
+                    {
+                        DecodeContained(element, contained, path);
+                    }
+                }
+                return element;
+            }
+
+            /// <summary>
+            /// OCTET STRING (CONTAINING Type), BIT STRING (CONTAINING Type): the value encoded in the
+            /// string. Contents that are not a value of the type are an error only when the constraints
+            /// are checked; otherwise the string is left as it is.
+            /// </summary>
+            private void DecodeContained(Asn1Element element, Asn1Type type, string path)
+            {
+                byte[]? contents = element.Value switch
+                {
+                    byte[] bytes => bytes,
+                    BitString bits when bits.UnusedBits == 0 => bits.Bytes,
+                    _ => null,
+                };
+                if (contents == null || element.Node == null)
+                {
+                    return;
+                }
+                if (containedDepth >= MaxContainedDepth)
+                {
+                    if (checkConstraints)
+                    {
+                        throw Error(path, $"contents constraints nested more than {MaxContainedDepth} levels", element.Node);
+                    }
+                    return;
+                }
+                containedDepth++;
+                try
+                {
+                    var options = strict switch
+                    {
+                        EncodingRules.Der => DecodeOptions.RequireDer,
+                        EncodingRules.Cer => DecodeOptions.RequireCer,
+                        _ => DecodeOptions.None,
+                    };
+                    var nodes = Decoder.Decode(contents, options);
+                    if (nodes.Count != 1)
+                    {
+                        throw Error(path, $"the contents must be one value of {type}, found {nodes.Count}", element.Node);
+                    }
+                    element.DefinedValue = Decode(type, nodes[0], element.Name, path);
+                }
+                catch (Asn1ParseException ex) when (checkConstraints)
+                {
+                    throw ex.Message.StartsWith(path, StringComparison.Ordinal)
+                        ? ex
+                        : Error(path, $"the contents are not a value of {type}: {ex.Message.TrimEnd('.')}", element.Node);
+                }
+                catch (Asn1ParseException)
+                {
+                    element.DefinedValue = null;
+                }
+                finally
+                {
+                    containedDepth--;
+                }
+            }
+
+            /// <summary>
+            /// Table constraints: the values whose type the object set gives, for the value of another
+            /// component of the same SEQUENCE or SET.
+            /// </summary>
+            private void ResolveTables(List<Asn1Element> fields, Asn1Type container, string path)
+            {
+                foreach (var field in fields)
+                {
+                    if (field.DefinedValue != null || field.Node == null)
+                    {
+                        continue;
+                    }
+                    if (field.Kind == Asn1TypeKind.OpenType)
+                    {
+                        if (TableOf(field.Type) is Asn1Type open && FromTable(open, container, fields, field, path) is Asn1Type type)
+                        {
+                            DecodeOpen(field, type, $"{path}.{field.Name}");
+                        }
+                    }
+                    else if (field.containedType != null)
+                    {
+                        if (FromTable(TableOf(field.containedType)!, container, fields, field, path) is Asn1Type type)
+                        {
+                            DecodeContained(field, type, $"{path}.{field.Name}");
+                        }
+                    }
+                    else if (field.Kind is Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf &&
+                             TableOf(field.Definition!.ElementType) is Asn1Type element &&
+                             FromTable(element, container, fields, field, path) is Asn1Type itemType)
+                    {
+                        // values SET OF ATTRIBUTE.&Type({Set}{@type})
+                        for (int i = 0; i < field.Items.Count; i++)
+                        {
+                            DecodeOpen(field.Items[i], itemType, $"{path}.{field.Name}[{i}]");
+                        }
+                    }
+                }
+            }
+
+            private Asn1Type? FromTable(Asn1Type open, Asn1Type container, List<Asn1Element> fields, Asn1Element field, string path)
+            {
+                var type = TypeFromTable(open, container, fields.FirstOrDefault(f => f.Name == open.DefinedBy), out bool unknown);
+                if (unknown && checkConstraints)
+                {
+                    throw Error($"{path}.{field.Name}", $"the value of {open.DefinedBy} is not of an object of the set {open.ObjectSet!.Name ?? open.ObjectSet.ToString()}", field.Node!);
+                }
+                return type;
+            }
+
+            /// <summary>
+            /// An open type, with the type found for it. A value that is not of the type is an error only
+            /// when the constraints are checked; otherwise it stays a node.
+            /// </summary>
+            private void DecodeOpen(Asn1Element element, Asn1Type type, string path)
+            {
+                if (element.Value is not Node value || element.DefinedValue != null)
+                {
+                    return;
+                }
+                try
+                {
+                    element.DefinedValue = Decode(type, value, element.Name, path);
+                }
+                catch (Asn1ParseException) when (!checkConstraints)
+                {
+                    element.DefinedValue = null;
+                }
+            }
+
+            private Asn1Element DecodeValue(Asn1Type position, Node node, string name, string path)
             {
                 // Tags of the position and of the references behind it, outermost first.
                 Asn1Type? t = position;
@@ -692,6 +944,7 @@ namespace MiniBer.Schema
                 element.Fields = fields;
                 element.UnknownExtensions = unknown;
                 ResolveDefinedBy(fields, path);
+                ResolveTables(fields, t, path);
             }
 
             private void DecodeSet(Asn1Element element, Asn1Type t, Node n, string path)
@@ -735,6 +988,7 @@ namespace MiniBer.Schema
                 element.Fields = fields;
                 element.UnknownExtensions = unknown;
                 ResolveDefinedBy(fields, path);
+                ResolveTables(fields, t, path);
             }
 
             private void DecodeOf(Asn1Element element, Asn1Type t, Node n, string path)
@@ -792,7 +1046,7 @@ namespace MiniBer.Schema
                 if (definedBy == null) return;
                 foreach (var field in fields)
                 {
-                    if (field.Kind != Asn1TypeKind.Any || field.Definition?.DefinedBy is not string by || field.Value is not Node value)
+                    if (field.Kind is not (Asn1TypeKind.Any or Asn1TypeKind.OpenType) || field.Definition?.DefinedBy is not string by || field.Value is not Node value)
                     {
                         continue;
                     }
@@ -900,6 +1154,11 @@ namespace MiniBer.Schema
                     case Asn1TypeKind.BitString:
                         return Node.BitString(WithoutTrailingZeroBits(t, position, ToBitString(t, value, path)));
                     case Asn1TypeKind.OctetString:
+                        if (value is not byte[] && value != null && ContainedOf(position) is Asn1Type contained && TableOf(contained) == null)
+                        {
+                            // OCTET STRING (CONTAINING Type), given the value: its DER encoding.
+                            return Node.OctetString(Encoder.Encode(Build(contained, value, path), EncodingRules.Der));
+                        }
                         return value is byte[] bytes ? Node.OctetString(bytes) : throw Expected(path, "byte[]", value);
                     case Asn1TypeKind.ObjectIdentifier:
                         return value is string oid ? Guard(path, () => Node.ObjectIdentifier(oid)) : throw Expected(path, "string (dotted OBJECT IDENTIFIER)", value);
@@ -1003,7 +1262,7 @@ namespace MiniBer.Schema
                     {
                         continue;
                     }
-                    nodes.Add(Build(c.Type, v, $"{path}.{c.Name}"));
+                    nodes.Add(Build(c.Type, WithTable(t, c, v, values, $"{path}.{c.Name}"), $"{path}.{c.Name}"));
                 }
                 if (value is Asn1Fields withUnknown)
                 {
@@ -1038,6 +1297,49 @@ namespace MiniBer.Schema
                     }
                 }
                 return found;
+            }
+
+            private static bool IsEncoded(object? value) =>
+                value is null or Node or byte[] or Asn1Element or Asn1Dynamic;
+
+            /// <summary>
+            /// A value whose type the object set gives, for the value of another component: built with
+            /// that type. Values already encoded (a Node, bytes, a decoded element) are left as they are.
+            /// </summary>
+            private object? WithTable(Asn1Type container, Asn1Component c, object? value, Dictionary<string, object?> values, string path)
+            {
+                if (IsEncoded(value))
+                {
+                    return value;
+                }
+                var definition = c.Type.Resolve();
+                Asn1Type? Found(Asn1Type? open) =>
+                    open != null && values.TryGetValue(open.DefinedBy!, out var key) ? TypeFromTable(open, container, key, out _) : null;
+
+                switch (definition?.Kind)
+                {
+                    case Asn1TypeKind.OpenType:
+                        return Found(TableOf(c.Type)) is Asn1Type type ? Build(type, value, path) : value;
+                    case Asn1TypeKind.OctetString:
+                        return Found(TableOf(ContainedOf(c.Type))) is Asn1Type contained
+                            ? Encoder.Encode(Build(contained, value, path), EncodingRules.Der)
+                            : value;
+                    case Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf when value is IEnumerable items and not string:
+                    {
+                        if (Found(TableOf(definition.ElementType)) is not Asn1Type itemType)
+                        {
+                            return value;
+                        }
+                        var built = new List<object?>();
+                        foreach (var item in items)
+                        {
+                            built.Add(IsEncoded(item) ? item : Build(itemType, item, $"{path}[{built.Count}]"));
+                        }
+                        return built;
+                    }
+                    default:
+                        return value;
+                }
             }
 
             private static object? FromElement(Asn1Element e) => e.Kind switch

@@ -539,6 +539,32 @@ namespace MiniBer.Schema
         // Name{...}: where the "{" is among the tokens of the module; -1 for a plain reference.
         internal int argumentsStart = -1;
 
+        /// <summary>
+        /// For a type written as a field of an information object class: the field. EXTENSION.&amp;id
+        /// is a reference to the type of the field; EXTENSION.&amp;ExtnType is an open type.
+        /// </summary>
+        public Asn1ClassField? ClassField { get; internal set; }
+
+        /// <summary>
+        /// The object set of a table constraint (X.682 10), e.g. CertExtensions for
+        /// EXTENSION.&amp;ExtnType({CertExtensions}{@extnID}): the value is of an object of the set, the
+        /// one DefinedBy says.
+        /// </summary>
+        public Asn1ObjectSet? ObjectSet { get; internal set; }
+
+        /// <summary>
+        /// The type of a contents constraint (X.682 11): for OCTET STRING (CONTAINING Type) and
+        /// BIT STRING (CONTAINING Type), the type of the value encoded in the string.
+        /// </summary>
+        public Asn1Type? Contained { get; internal set; }
+
+        // CLASS.&field as written, until the modules are resolved.
+        internal string? classReference;
+        internal string? classFieldPath;
+
+        // ({ObjectSet}...): where the "{" is among the tokens of the module.
+        internal int tableStart = -1;
+
         // For a type read as part of a parameterized type: what was given for the parameters.
         internal Dictionary<string, Asn1Argument>? environment;
 
@@ -638,7 +664,7 @@ namespace MiniBer.Schema
                     sb.Append(DefinedBy != null ? $"ANY DEFINED BY {DefinedBy}" : "ANY");
                     break;
                 case Asn1TypeKind.OpenType:
-                    sb.Append("open type");
+                    sb.Append(ClassField != null ? $"{classReference}.{classFieldPath}" : "open type");
                     break;
                 default:
                     sb.Append(KeywordFor(Kind, UniversalType));

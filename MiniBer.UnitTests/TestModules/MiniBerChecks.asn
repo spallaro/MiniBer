@@ -17,4 +17,7 @@ MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
     -- A parameterized type gives no class yet: where it is used, the property is a Node.
     Pair{T} ::= SEQUENCE { first T, second T }
     Holder ::= SEQUENCE { id INTEGER, pair Pair{BOOLEAN} }
+    -- Fields of a class as types: the type of the field (a long), and an open type (a Node).
+    Choice ::= SEQUENCE { id OPTION.&id({Options}), value OPTION.&Type({Options}{@id}) OPTIONAL }
+    Boxed ::= SEQUENCE { level OCTET STRING (CONTAINING Level) }
 END

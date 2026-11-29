@@ -174,12 +174,14 @@ namespace MiniBer.UnitTests
         {
             var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
                 ALGORITHM ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Params OPTIONAL }
-                Alg ::= SEQUENCE { id ALGORITHM.&id, params ALGORITHM.&Params OPTIONAL }
+                Alg ::= SEQUENCE { id ALGORITHM.&id, params ALGORITHM.&Params OPTIONAL, other OTHER.&id, more OTHER.&Params.&Type OPTIONAL }
             END");
 
+            // Of a class that is there, the fields are read; of one that is not, they are reported whole.
             var messages = schema.Diagnostics.Select(d => d.Message).ToList();
-            Assert.IsTrue(messages.Any(m => m.Contains("field ALGORITHM.&id is not supported")), string.Join(" | ", messages));
-            Assert.IsTrue(messages.Any(m => m.Contains("field ALGORITHM.&Params is not supported")), string.Join(" | ", messages));
+            Assert.AreEqual(2, messages.Count, string.Join(" | ", messages));
+            Assert.IsTrue(messages.Any(m => m.Contains("field OTHER.&id is not supported")), string.Join(" | ", messages));
+            Assert.IsTrue(messages.Any(m => m.Contains("field OTHER.&Params.&Type is not supported")), string.Join(" | ", messages));
         }
 
         // ---------------------------------------------------------------

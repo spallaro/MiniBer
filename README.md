@@ -485,7 +485,8 @@ Supported:
 * `IMPORTS` between the given modules, `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
 * Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
 * Constraints are kept as text (`Asn1Type.Constraint`), not checked.
-* Information object classes, objects and object sets (X.681): they are read and kept in the schema. Nothing uses them yet when decoding: see below.
+* Information object classes, objects and object sets (X.681): they are read and kept in the schema, and decoding finds in them the type of a value from its identifier (chapter 12, "Types found in the object sets").
+* A field of a class as a type: `EXTENSION.&id` is a value of the type of the field, `EXTENSION.&ExtnType` an open type. Table constraints (X.682), `({ObjectSet}{@component})`, and contents constraints, `OCTET STRING (CONTAINING Type)`.
 * Parameterized types (X.683): `SIGNED{ToBeSigned} ::= SEQUENCE { ... }` is read where it is used (`Certificate ::= SIGNED{TBSCertificate}`), with what is given for its parameters: a type, a value, an object or an object set.
 
 An information object class describes the rows of a table, an information object is a row, and an object set is the table: in the modules of RFC 5912, the extensions a certificate can have, each with its identifier and the type of its value.
@@ -550,12 +551,14 @@ string? constraint = items.Constraint;                         // "SIZE (1..3)":
 
 The same type is read once for uses that give the same parameters, so a parameterized type can use itself (`List{T} ::= SEQUENCE { head T, tail List{T} OPTIONAL }`). Tags follow the module of the definition; what is given for a parameter is read in the module that gives it. Parameterized types that never stop expanding are refused (`Asn1SchemaException`).
 
-Not supported, reported in `Asn1Schema.Diagnostics` without failing: constraints with table references (X.682), MACRO, parameterized assignments other than types (objects, object sets, classes, values) and parameters that are sets of values (`{INTEGER:Values}`). Types depending on them (`CLASS.&field`, `INSTANCE OF`, a `Type{...}` that is not understood) become `Asn1TypeKind.OpenType`: the objects are in the schema, but decoding doesn't use them yet to find the type of a value from its identifier. Also skipped and reported: a class, an object or an object set that is not understood (the message says why), object sets written with `EXCEPT`, `INTERSECTION` or parameters, the objects of the classes every module has (`TYPE-IDENTIFIER`, `ABSTRACT-SYNTAX`), and sets of values of a type (`Small INTEGER ::= { 1 | 2 }`). An object or a set that is named but not available is left out of the set or of the field that names it, and reported. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
+A type written as a field of a class says so: `Asn1Type.ClassField` is the field, `ObjectSet` the object set of its table constraint, `DefinedBy` the component that identifies the object (`@component`), and `Contained` the type of a contents constraint.
+
+Not supported, reported in `Asn1Schema.Diagnostics` without failing: MACRO, parameterized assignments other than types (objects, object sets, classes, values) and parameters that are sets of values (`{INTEGER:Values}`). `INSTANCE OF`, a `Type{...}` that is not understood, and a field of a class that is not there (`TYPE-IDENTIFIER.&Type`) or that is not a type or a value (`CLASS.&Set`, `CLASS.&object.&field`) become `Asn1TypeKind.OpenType`. A table constraint is used when it names one component of the same SEQUENCE or SET (`{@id}`, `{@.id}`); with more components, or components of an outer type, the value stays a node. Also skipped and reported: a class, an object or an object set that is not understood (the message says why), object sets written with `EXCEPT`, `INTERSECTION` or parameters, the objects of the classes every module has (`TYPE-IDENTIFIER`, `ABSTRACT-SYNTAX`), and sets of values of a type (`Small INTEGER ::= { 1 | 2 }`). An object or a set that is named but not available is left out of the set or of the field that names it, and reported. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
 
 ```csharp
 foreach (Asn1Diagnostic d in schema.Diagnostics)
 {
-    Console.WriteLine(d); // Information object class field EXTENSION.&id is not supported: its values are kept as plain nodes. (module M, line 2, column 12)
+    Console.WriteLine(d); // INSTANCE OF is not supported: its values are kept as plain nodes. (module M, line 2, column 12)
 }
 ```
 
@@ -604,7 +607,7 @@ What an `Asn1Element` gives:
 | `Items` | SEQUENCE OF and SET OF elements. |
 | `Choice`, `Chosen` | The name of the chosen CHOICE alternative and its element. |
 | `IsDefault` | `true` for an absent component given with its DEFAULT value. |
-| `DefinedValue` | The decoded value of an ANY DEFINED BY (see below). |
+| `DefinedValue` | The value decoded with the type found for it: of an ANY DEFINED BY or an open type, and the value inside an OCTET STRING with `CONTAINING` (see below). |
 | `UnknownExtensions` | Components of later versions of the type, as nodes. |
 | `Get("a.b.c")` | An element by path; `null` if a step is missing. CHOICE alternatives are steps too: `order.Get("payment.cash")`. |
 
@@ -668,6 +671,32 @@ Asn1Element a = alg.Decode(data, "AlgorithmIdentifier", definedBy: parameters);
 string curve = a["parameters"]!.DefinedValue!.ObjectIdentifier; // "1.2.840.10045.3.1.7"
 ```
 
+**Types found in the object sets.** Modules written with information objects (as those of RFC 5912) say themselves which type goes with which identifier: no table is needed. The value of an open type with a table constraint is decoded with the type the object set gives for the identifying component, and so is the value inside an `OCTET STRING (CONTAINING ...)`:
+
+```csharp
+Asn1Schema pkix = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+    EXTENSION ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &ExtnType }
+        WITH SYNTAX { SYNTAX &ExtnType IDENTIFIED BY &id }
+    Extension ::= SEQUENCE {
+        extnID     EXTENSION.&id({CertExtensions}),
+        critical   BOOLEAN DEFAULT FALSE,
+        extnValue  OCTET STRING (CONTAINING EXTENSION.&ExtnType({CertExtensions}{@extnID}))
+    }
+    ext-BasicConstraints EXTENSION ::= { SYNTAX BasicConstraints IDENTIFIED BY { 2 5 29 19 } }
+    CertExtensions EXTENSION ::= { ext-BasicConstraints, ... }
+    BasicConstraints ::= SEQUENCE { cA BOOLEAN DEFAULT FALSE, pathLenConstraint INTEGER (0..MAX) OPTIONAL }
+END");
+
+Asn1Element extension = pkix.Decode(data, "Extension");
+string id = extension["extnID"]!.ObjectIdentifier;                 // "2.5.29.19"
+byte[] bytes = extension["extnValue"]!.Bytes;                      // the OCTET STRING, as always
+bool ca = extension["extnValue"]!.DefinedValue!["cA"]!.Boolean;    // the BasicConstraints inside it
+```
+
+`Value` (and `Bytes`) is what it was: the node of an open type, the bytes of an OCTET STRING. `DefinedValue` is the value read with the type found, or null when there is none: an identifier the set doesn't have, an object without that type. The same holds for `values SET OF ATTRIBUTE.&Type({Set}{@type})` (each item has its `DefinedValue`), for a contents constraint with a plain type (`OCTET STRING (CONTAINING BasicConstraints)`, also on a BIT STRING of whole octets), and inside parameterized types (`Extensions{{CertExtensions}}`). A `definedBy` table given to `Decode` is asked first, also for open types.
+
+A value that is not of the type found doesn't stop decoding: `DefinedValue` stays null. With `DecodeOptions.CheckConstraints` it is an error, as is an identifier that is not in an object set without `...`. Contents constraints inside one another are followed for 16 levels.
+
 **With the dynamic keyword.** `AsDynamic()` gives the same value for C# `dynamic`: components are read as members, and give plain values instead of elements.
 
 ```csharp
@@ -696,7 +725,7 @@ string? paidWith = order.payment?.Choice; // "cash"; order.payment is null when 
 | BIT STRING | `BitString`; with named bits, the `List<string>` of the bits set |
 | UTCTime, GeneralizedTime | `DateTimeOffset` |
 | REAL | `double` |
-| ANY, open types | A `Node`, or the decoded value with a `definedBy` table |
+| ANY, open types | A `Node`, or the decoded value with a `definedBy` table or an object set of the schema |
 
 * A name that is not a C# identifier is written with an underscore for the hyphen, or as the generated classes spell it: `ship-to` is `order.ship_to`, `order.shipTo` or `order.ShipTo`.
 * An absent OPTIONAL component is `null`, and so is a CHOICE alternative that was not chosen. A name that is not a component of the type throws `RuntimeBinderException`: a typo is an error, not an absent value.
@@ -721,7 +750,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields), of types from modules not given, of EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields: see "Types found in the object sets" below), of types from modules not given, of EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and when encoding only if asked. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 
@@ -753,11 +782,11 @@ byte[] der = shop.Encode("Order", new Dictionary<string, object?>
 | INTEGER, ENUMERATED | Any integer type or `BigInteger`; or the name of a named number (`"shipped"`) |
 | NULL | `Asn1Null.Value` |
 | BIT STRING | `BitString`, `byte[]`; with named bits, also the names of the bits set (`new[] { "read", "exec" }`) |
-| OCTET STRING | `byte[]` |
+| OCTET STRING | `byte[]`; with `CONTAINING`, also the value of the type inside it (encoded with DER) |
 | OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
 | UTCTime, GeneralizedTime | `DateTimeOffset`, or `DateTime` (taken as UTC if its `Kind` is unspecified) |
 | REAL | `double`, `float`, `decimal`, `int`, `long`; or a `Node` |
-| ANY, open types, EXTERNAL... | A `Node`, or the encoded bytes |
+| ANY, open types, EXTERNAL... | A `Node`, or the encoded bytes; for an open type whose type an object set gives, also a value of that type |
 | Any type | A value read with `AsDynamic()` |
 | Any type | An `Asn1Element` decoded before |
 
@@ -809,7 +838,7 @@ string fromValues = shop.ToJson("Item", new Dictionary<string, object?> { ["code
 | OBJECT IDENTIFIER, character strings, time types | A string: `"1.2.840.113549"`, `"20261130100000Z"` |
 | OCTET STRING | Hexadecimal digits: `"01AB"` |
 | BIT STRING | With a size fixed by a constraint, hexadecimal digits; otherwise `{"value":"A0","length":3}` |
-| ANY, open types | The value, if a `definedBy` table decoded it; otherwise the hexadecimal digits of its BER encoding |
+| ANY, open types | The value, if a `definedBy` table decoded it; otherwise the hexadecimal digits of its BER encoding (also when an object set of the schema gives its type) |
 
 * `FromJson(json, type, DecodeOptions.CheckConstraints)` also checks the constraints of the schema.
 * Text that is not JSON, or not a value of the type, throws `Asn1ParseException`, with the path and the position: `Item.quantity: an integer expected, found a string (position 27).` Nesting is limited to 64 levels.

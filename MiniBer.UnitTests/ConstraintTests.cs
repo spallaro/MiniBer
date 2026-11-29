@@ -181,7 +181,7 @@ namespace MiniBer.UnitTests
             Accepted("Later", "12");
             Accepted("Later", "ab");        // extensible: may be a value of a later version
             Accepted("Custom", new byte[] { 1, 2, 3 });
-            Accepted("Wrapped", new byte[] { 0xFF });
+            Accepted("Wrapped", new byte[] { 0x02, 0x01, 0x05 });
             Accepted("Matching", "ABC");    // patterns are not evaluated
         }
 

@@ -150,7 +150,7 @@ namespace MiniBer.Schema
                     return element.Real;
                 case Asn1TypeKind.BitString when element.Definition?.NamedNumbers.Count > 0:
                     return element.NamedBits.ToList();
-                case Asn1TypeKind.Any when element.DefinedValue != null:
+                case Asn1TypeKind.Any or Asn1TypeKind.OpenType when element.DefinedValue != null:
                     return ValueOf(element.DefinedValue);
                 default:
                     return element.Value;

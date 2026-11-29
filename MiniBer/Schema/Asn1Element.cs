@@ -94,9 +94,15 @@ namespace MiniBer.Schema
         public Asn1Element? Chosen { get; internal set; }
 
         /// <summary>
-        /// For ANY DEFINED BY: the value decoded with the type registered for the identifying component, if any.
+        /// The value decoded with the type found for it, if any: for ANY DEFINED BY and open types, the
+        /// type registered for the identifying component (the definedBy table) or the one the object
+        /// set of the schema gives for it; for an OCTET STRING or BIT STRING with a contents constraint
+        /// (CONTAINING), the value encoded in the string.
         /// </summary>
         public Asn1Element? DefinedValue { get; internal set; }
+
+        // The type of the contents constraint, when it depends on another component of the SEQUENCE.
+        internal Asn1Type? containedType;
 
         /// <summary>
         /// Components of an extensible SEQUENCE or SET that the schema doesn't know (later versions), as nodes.
