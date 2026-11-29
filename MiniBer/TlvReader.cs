@@ -26,6 +26,20 @@ namespace MiniBer
             int baseOffset,
             DecodeOptions decodeOptions,
             int maxDepth,
+            int maxNodes = int.MaxValue) =>
+            Read(data, 0, data?.Length ?? 0, baseOffset, decodeOptions, maxDepth, maxNodes);
+
+        /// <summary>
+        /// Reads all the nodes in data[start..start + count).
+        /// </summary>
+        /// <param name="baseOffset">Offset of data[start] on the original data.</param>
+        internal static Nodes Read(
+            byte[]? data,
+            int start,
+            int count,
+            int baseOffset,
+            DecodeOptions decodeOptions,
+            int maxDepth,
             int maxNodes = int.MaxValue)
         {
             if (maxDepth < 1)
@@ -39,18 +53,34 @@ namespace MiniBer
             StrictRules.FromOptions(decodeOptions); // conflicting options throw, also on empty data
 
             var nodes = new Nodes();
-            if (data == null || data.Length == 0)
+            if (data == null)
+            {
+                return nodes;
+            }
+            if (start < 0 || count < 0 || start > data.Length - count)
+            {
+                throw new ArgumentOutOfRangeException(nameof(count), "The offset and the count are not a part of the data.");
+            }
+
+            if (count == 0)
             {
                 return nodes;
             }
 
-            // One copy of the whole buffer, so nodes don't depend on the caller's array;
-            // nested nodes then share it, and Node.Contents copies only its own range on request.
-            data = (byte[])data.Clone();
+            if (!decodeOptions.HasFlag(DecodeOptions.NoCopy))
+            {
+                // One copy of the data, so nodes don't depend on the caller's array; nested nodes
+                // then share it, and Node.Contents copies only its own range on request.
+                var copy = new byte[count];
+                Array.Copy(data, start, copy, 0, count);
+                data = copy;
+                start = 0;
+            }
 
-            var reader = new Context(data, baseOffset, decodeOptions, maxDepth, maxNodes);
-            int pos = 0;
-            ReadAll(reader, ref pos, data.Length, depth: 1, nodes);
+            // Positions are indexes of the array; offsets are counted from the start of the range.
+            var reader = new Context(data, baseOffset - start, decodeOptions, maxDepth, maxNodes);
+            int pos = start;
+            ReadAll(reader, ref pos, start + count, depth: 1, nodes);
             return nodes;
         }
 

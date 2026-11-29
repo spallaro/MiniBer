@@ -39,6 +39,13 @@ bool flag = seq[3].ReadBoolean();           // true
 MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.RequireDer);
 ```
 
+Large data can be decoded where it is, without the copy the decoder otherwise makes, also as a part of a larger array:
+
+```csharp
+MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.NoCopy);
+MiniBer.Decoder.Decode(buffer, offset, count, MiniBer.DecodeOptions.NoCopy);
+```
+
 For data from the outside, the nesting and the number of values can be limited:
 
 ```csharp

@@ -259,11 +259,18 @@ namespace MiniBer
         {
             try
             {
-                Nodes = TlvReader.Read(
-                    data: Contents,
-                    baseOffset: Offset + HeaderLength,
-                    decodeOptions: decodeOptions,
-                    maxDepth: Decoder.DefaultMaxDepth);
+                // A decoded node: its contents are read where they are, in the buffer the node already
+                // refers to (the decoder's own copy, or the caller's array with NoCopy), without
+                // copying them again. Contents set by hand are copied, unless NoCopy says otherwise.
+                var shared = Volatile.Read(ref contents) == null ? source : null;
+                Nodes = shared != null
+                    ? TlvReader.Read(shared, contentsStart, contentsLength, Offset + HeaderLength,
+                        decodeOptions | DecodeOptions.NoCopy, Decoder.DefaultMaxDepth)
+                    : TlvReader.Read(
+                        data: Contents,
+                        baseOffset: Offset + HeaderLength,
+                        decodeOptions: decodeOptions,
+                        maxDepth: Decoder.DefaultMaxDepth);
                 return true;
             }
             catch (Asn1ParseException)

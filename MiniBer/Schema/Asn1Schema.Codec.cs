@@ -49,17 +49,29 @@ namespace MiniBer.Schema
         /// Decodes data as a value of the given type, with limits on the nesting and on the number
         /// of nodes of the data (see Decoder.Decode).
         /// </summary>
-        // An instance method like the other overloads, although the type already carries what is needed.
-#pragma warning disable CA1822
         public Asn1Element Decode(byte[] data, Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(data ?? [], 0, data?.Length ?? 0, type, options, maxDepth, maxNodes, definedBy);
+
+        /// <summary>
+        /// Decodes a part of an array as a value of the given type (see Decoder.Decode).
+        /// </summary>
+        public Asn1Element Decode(byte[] data, int offset, int count, string typeName, DecodeOptions options = DecodeOptions.None,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(data, offset, count, GetType(typeName), options, Decoder.DefaultMaxDepth, Decoder.NoNodeLimit, definedBy);
+
+        /// <summary>
+        /// Decodes a part of an array as a value of the given type, with limits on the nesting and on
+        /// the number of nodes of the data (see Decoder.Decode).
+        /// </summary>
+        public Asn1Element Decode(byte[] data, int offset, int count, Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes,
             IReadOnlyDictionary<string, Asn1Type>? definedBy = null)
-#pragma warning restore CA1822
         {
             if (type == null)
             {
                 throw new ArgumentNullException(nameof(type));
             }
-            var nodes = Decoder.Decode(data, options, maxDepth, maxNodes);
+            var nodes = Decoder.Decode(data, offset, count, options, maxDepth, maxNodes);
             if (nodes.Count != 1)
             {
                 throw new Asn1ParseException(nodes.Count == 0

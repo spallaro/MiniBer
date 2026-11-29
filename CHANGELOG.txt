@@ -3,6 +3,8 @@ Changelog for MiniBer
 Unreleased
 
 Added
+- DecodeOptions.NoCopy: the data is decoded where it is, without the copy the decoder otherwise makes; the nodes refer to the given array. Taken wherever DecodeOptions are: Decoder, Asn1Schema.Decode, generated classes.
+- Decoder.Decode(data, offset, count, options[, maxDepth, maxNodes]): a part of an array. Decoder.Decode(ReadOnlyMemory<byte>, ...) on .NET 6 and later. Asn1Schema.Decode(data, offset, count, ...).
 - Asn1Schema.Encode(type, value, rules, checkConstraints): the constraints of the schema checked before encoding, on request.
 - Asn1Schema.Decode(node, type, options): an already decoded node (e.g. the contents of an OCTET STRING) decoded with RequireDer, RequireCer or CheckConstraints.
 - Asn1Element.Time also reads DATE and DATE-TIME values, and the new Asn1Element.TimeOfDay reads TIME-OF-DAY, with or without the separators of the value notation. Their Value is still the text.
@@ -10,6 +12,7 @@ Added
 - MiniBer.Examples: an example for REAL values and constraints; its output is kept in expected-output.txt, and the tests workflow compares it after publishing with Native AOT.
 
 Changed
+- Node.TryParseSubNodes reads the contents of a decoded node where they are, without copying them twice.
 - DecodeOptions.CheckConstraints now interprets the whole constraint notation of X.680 49 to 51, not only values, ranges and SIZE: permitted alphabets (FROM), inner subtyping (WITH COMPONENT, WITH COMPONENTS), contained subtypes, intersections, EXCEPT, ALL EXCEPT, open bounds, single values of strings and BOOLEAN. Data that breaks one of these, accepted with the option in 2.4.0, is now rejected. Extensible, PATTERN, user-defined, contents and table constraints still never reject.
 - NuGet README: brought up to the current features (it was last updated for 2.0.1).
 

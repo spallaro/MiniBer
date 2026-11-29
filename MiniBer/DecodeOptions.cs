@@ -50,5 +50,15 @@ namespace MiniBer
         /// or RequireCer.
         /// </remarks>
         CheckConstraints = 0b00001000,
+
+        /// <summary>
+        /// The data is read where it is, without the copy the decoder otherwise makes of it: the nodes
+        /// refer to the given array, so it must not change while they are used.
+        /// </summary>
+        /// <remarks>
+        /// For large data, or data decoded very often, that the caller owns and leaves alone. Without
+        /// this option the nodes never depend on the array given to the decoder.
+        /// </remarks>
+        NoCopy = 0b00010000,
     }
 }

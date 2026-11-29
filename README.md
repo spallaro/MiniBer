@@ -137,8 +137,20 @@ Overloads:
 | `Decode(data, options)` | With `DecodeOptions`: `RequireDer` or `RequireCer` (chapter 6), `NoData` (chapter 7). |
 | `Decode(data, options, maxDepth)` | With a nesting limit other than `Decoder.DefaultMaxDepth` (64, chapter 8). |
 | `Decode(data, options, maxDepth, maxNodes)` | Also with a limit on the number of nodes (chapter 8). |
+| `Decode(data, offset, count, options)` | A part of an array; with `maxDepth` and `maxNodes` too. Offsets of the nodes are counted from the start of the part. |
+| `Decode(memory, options)` | A `ReadOnlyMemory<byte>` (.NET 6 and later); with `maxDepth` and `maxNodes` too. |
 
 Indefinite lengths, constructed strings and long tag numbers are all decoded. Invalid data throws `Asn1ParseException` (chapter 8).
+
+**Without copying.** The decoder copies the data once, so that the nodes never depend on the array it was given. `DecodeOptions.NoCopy` skips that copy: the nodes then refer to your array, which must not change while they are used.
+
+```csharp
+byte[] file = File.ReadAllBytes("large.der");
+Nodes nodes = Decoder.Decode(file, DecodeOptions.NoCopy);              // no second copy of the file
+Nodes part = Decoder.Decode(file, 128, 4096, DecodeOptions.NoCopy);    // a value inside a larger buffer
+```
+
+The option works wherever `DecodeOptions` are taken: `Asn1Schema.Decode`, generated classes, `TryParseSubNodes`. A `ReadOnlyMemory<byte>` that is not an array (native or pooled memory) is always copied, because the nodes need an array.
 
 ### 3. Navigating nodes
 
@@ -175,7 +187,7 @@ bool parsed = extnValue.TryParseSubNodes();       // true: Nodes now holds the S
 int value = extnValue.Nodes![0].Nodes![0].ReadInt32(); // 7
 ```
 
-It returns `false`, and leaves `Nodes` as it was, when the contents are not valid TLVs; nothing is logged. `TryParseSubNodes(options)` takes the same `DecodeOptions` as `Decode`.
+It returns `false`, and leaves `Nodes` as it was, when the contents are not valid TLVs; nothing is logged. The contents are read where they are, in the data the node already refers to, without copying them. `TryParseSubNodes(options)` takes the same `DecodeOptions` as `Decode`.
 
 The encoder writes a primitive node from its `Contents`, not from the inner nodes: after changing them, build the OCTET STRING again:
 
@@ -284,7 +296,7 @@ The decoder is meant for data from the outside: lengths are checked against the 
 * Nesting: at most `Decoder.DefaultMaxDepth` levels (64); deeper data throws `Asn1ParseException: Maximum nesting depth (64) exceeded`. `Decode(data, options, maxDepth)` changes the limit. The encoder has its own limit, `Encoder.MaxDepth` (1024), for nodes built in code.
 * Lengths: a length beyond the end of the data throws `UnexpectedEndOfStreamException`, without allocating it.
 * ASN.1 module text: types and values can be nested up to 100 levels; deeper text throws `Asn1SchemaException` instead of exhausting the stack.
-* Memory: a decoded node takes about 120 bytes, whatever its size, so data made only of empty values (2 bytes each) takes about 60 times its size once decoded. By default the number of nodes is not limited (`Decoder.NoNodeLimit`): for data from the outside, limit its size, or pass `maxNodes` to `Decode(data, options, maxDepth, maxNodes)`. More nodes throw `Asn1ParseException: Maximum number of nodes (1000) exceeded`. `Asn1Schema.Decode` has the same overload. The decoder copies the data once, and every node refers to that copy: keeping one node keeps all of it.
+* Memory: a decoded node takes about 120 bytes, whatever its size, so data made only of empty values (2 bytes each) takes about 60 times its size once decoded. By default the number of nodes is not limited (`Decoder.NoNodeLimit`): for data from the outside, limit its size, or pass `maxNodes` to `Decode(data, options, maxDepth, maxNodes)`. More nodes throw `Asn1ParseException: Maximum number of nodes (1000) exceeded`. `Asn1Schema.Decode` has the same overload. The decoder copies the data once (not at all with `DecodeOptions.NoCopy`, chapter 2), and every node refers to that copy: keeping one node keeps all of it.
 * Messages: text taken from the data (an invalid time value, for instance) is cut to 40 characters and to printable ASCII before it goes into an exception message.
 * Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
 
@@ -878,6 +890,8 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 |--------|-------------|-------------|
 | `Decode(byte[] data, DecodeOptions decodeOptions, int maxDepth, int maxNodes)` | `Nodes` | Decodes `data`, limiting nesting to `maxDepth` levels and the nodes, inner ones included, to `maxNodes`. |
 | `Decode(byte[] data, DecodeOptions decodeOptions, int maxDepth)` | `Nodes` | Same as `Decode(data, decodeOptions, maxDepth, NoNodeLimit)`. |
+| `Decode(byte[] data, int offset, int count, DecodeOptions decodeOptions[, int maxDepth, int maxNodes])` | `Nodes` | Decodes a part of an array. |
+| `Decode(ReadOnlyMemory<byte> data, DecodeOptions decodeOptions[, int maxDepth, int maxNodes])` | `Nodes` | Decodes a block of memory (.NET 6 and later). |
 | `Decode(byte[] data, DecodeOptions decodeOptions)` | `Nodes` | Same as `Decode(data, decodeOptions, DefaultMaxDepth)`. |
 | `Decode(byte[] data)`                              | `Nodes` | Same as `Decode(data, DecodeOptions.None)`. |
 
@@ -894,6 +908,7 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 | `RequireDer` | Data must be valid DER. |
 | `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
 | `CheckConstraints` | With a schema: values must satisfy the constraints of their types. |
+| `NoCopy` | The data is read where it is: the nodes refer to the given array, which must not change while they are used. |
 
 ### Object MiniBer.Encoder
 | Method | Return type | Description |
@@ -1036,6 +1051,7 @@ A `List<Node>`, with:
 | `Decode(byte[] data, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Decodes data as a value of the type. |
 | `Decode(byte[] data, Asn1Type type, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Same, with the type. |
 | `Decode(byte[] data, string typeName or Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes, definedBy = null)` | `Asn1Element` | Same, with the limits of `Decoder.Decode`. |
+| `Decode(byte[] data, int offset, int count, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | A part of an array; with an `Asn1Type` and the limits too. |
 | `Decode(Node node, Asn1Type type, definedBy = null)` | `Asn1Element` | Decodes an already decoded node. |
 | `Decode(Node node, Asn1Type type, DecodeOptions options, definedBy = null)` | `Asn1Element` | Same, with the strict rules that need the schema and the constraints. |
 | `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
