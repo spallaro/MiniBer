@@ -1,8 +1,8 @@
 Changelog for MiniBer
 
-Unreleased
+Version 3.0.0
 
-Breaking changes (the next version is 3.0.0; see "Upgrading from 2.x" in the README)
+Breaking changes (see "Upgrading from 2.x" in the README)
 - Nodes are read-only. The properties of Node have no public setter, Node has no public constructor, and Nodes is a read-only list (IReadOnlyList<Node>), no longer a List<Node>. A node can't say inconsistent things about itself any more (a length that is not the one of its contents, a negative tag number).
 - Node.TryParseSubNodes takes an out parameter for the nodes it finds, and doesn't change the node: TryParseSubNodes(out Nodes? nodes), TryParseSubNodes(options, out Nodes? nodes).
 - Node.IdentifierOctets and Node.LengthOctets are IReadOnlyList<byte>, no longer List<byte>.
