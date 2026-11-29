@@ -103,3 +103,13 @@ Example 14: JSON
 }
 ─ Item.FromJson: quantity 7
 ─ a string for a number: Asn1ParseException: Item.quantity: an integer expected, found a string (position 27).
+
+Example 15: XML
+─ <Order><id>42</id><customer>Mario Rossi</customer><status><shipped/></status><items><Item><code>A-100</code><quantity>2</quantity></Item><Item><code>B-200</code><quantity>1</quantity></Item></items><payment><cash/></payment></Order>
+─ back to DER, the same bytes: True
+<Item>
+  <code>C-300</code>
+  <quantity>7</quantity>
+</Item>
+─ Item.FromXml: quantity 7
+─ a word for a number: Asn1ParseException: Item.quantity: an integer expected (line 1, position 26).

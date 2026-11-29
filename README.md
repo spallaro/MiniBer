@@ -27,7 +27,7 @@ With a schema parsed at run time, values can also be read with the C# `dynamic` 
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a navigable schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: decode data into named, typed values (`Asn1Element`) and encode values from dictionaries, following the types of the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
-* **JSON**: values written and read as JSON with the JSON Encoding Rules (JER, X.697), from a schema or from generated classes.
+* **JSON and XML**: values written and read as JSON (JER, X.697) and as XML (BASIC-XER, X.693), from a schema or from generated classes.
 * **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode` (no reflection: trimming and AOT safe).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
@@ -746,6 +746,33 @@ string fromValues = shop.ToJson("Item", new Dictionary<string, object?> { ["code
 * A value without its type has no JSON form in X.697: the hexadecimal BER encoding used for it here is this library's own choice, read back by `FromJson`. Components of a later version of an extensible type are left out of the JSON, and skipped when reading.
 * The JSON reader and writer are part of the library: no dependency, and nothing that Native AOT or trimming can't handle.
 
+**XML.** `ToXml` and `FromXml` do the same with the basic XML Encoding Rules (BASIC-XER, X.693):
+
+```csharp
+string xml = shop.ToXml(order);
+// <Order><id>42</id><customer>Mario Rossi</customer><status><shipped/></status><items><Item><code>A-100</code><quantity>2</quantity></Item>...</items><payment><cash/></payment></Order>
+
+Asn1Element back = shop.FromXml(xml, "Order");
+```
+
+| ASN.1 | XML |
+|-------|-----|
+| The value itself | An element named after its type: `<Order>` |
+| SEQUENCE, SET | An element per component, named after it; absent components, and those with their DEFAULT value, are left out |
+| SEQUENCE OF, SET OF | An element per item, named after its type (`<Item>`, `<INTEGER>`) or after the identifier written before the type |
+| CHOICE | The element of the alternative: `<payment><cash/></payment>` |
+| BOOLEAN, ENUMERATED | An empty element: `<true/>`, `<shipped/>` |
+| NULL | An element without contents: `<note/>` |
+| INTEGER, REAL | A number; `<PLUS-INFINITY/>`, `<MINUS-INFINITY/>`, `<NOT-A-NUMBER/>` |
+| BIT STRING, OCTET STRING | Binary digits (`101`), hexadecimal digits (`01AB`) |
+| OBJECT IDENTIFIER, character strings, time types | Text |
+| ANY, open types | As for JSON: the value, or the hexadecimal digits of its BER encoding |
+
+* In a SEQUENCE OF or SET OF, a BOOLEAN, an ENUMERATED, a NULL and a CHOICE are not wrapped in an element of their type, because their value already is one: `<flags><true/><false/></flags>`.
+* `FromXml` also reads the forms other encoders write: `true` and `false` as text, an ENUMERATED item as text, a named number or named bits as empty elements. Components can come in any order; comments and processing instructions are skipped; a DTD is refused.
+* Invalid XML, or XML that is not a value of the type, throws `Asn1ParseException` with the path and the line. The checks of `FromJson` apply: `CheckConstraints`, 64 levels of nesting.
+* Only BASIC-XER: the encoding instructions of EXTENDED-XER are not supported. Strings can't hold the characters XML 1.0 can't (most control characters): `ToXml` throws `ArgumentException` for them.
+
 **Changing a decoded value.** Elements are read-only. Give `Encode` a dictionary that mixes decoded elements and new values:
 
 ```csharp
@@ -807,7 +834,7 @@ The generator needs the .NET 8 SDK (8.0.100) or Visual Studio 17.8, or later; th
 
 Each module gets a namespace (`MyApp.Asn1.Shop`), with:
 
-* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)`, `static Decode(data, options, maxDepth, maxNodes)` (the limits of chapter 8), `Encode(EncodingRules rules = Der)`, and `ToJson(bool indented = false)` and `static FromJson(string json, DecodeOptions options = None)` for the JSON form of chapter 13;
+* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)`, `static Decode(data, options, maxDepth, maxNodes)` (the limits of chapter 8), `Encode(EncodingRules rules = Der)`, and `ToJson`/`FromJson` and `ToXml`/`FromXml` for the JSON and XML forms of chapter 13;
 * an enum per ENUMERATED and per BIT STRING with named bits;
 * a static class named after the module (`ShopModule`) with the OBJECT IDENTIFIER values as `const string`, the INTEGER values as `const long`, and `Decode...`/`Encode...` methods for every type, also those that have no class (`ShopModule.EncodeStatus(Status.Delivered)`).
 
@@ -1113,6 +1140,8 @@ All the properties are read-only: nodes are made by the decoder and by the facto
 | `ToJson(Asn1Element element, bool indented = false)` | `string` | The value as JSON (JER). |
 | `ToJson(string typeName or Asn1Type type, object? value, bool indented = false)` | `string` | Same, from a value given as for `Encode`. |
 | `FromJson(string json, string typeName or Asn1Type type, DecodeOptions options = None)` | `Asn1Element` | Reads JSON (JER) as a value of the type. |
+| `ToXml(Asn1Element element, bool indented = false)`, `ToXml(typeName or type, value, indented)` | `string` | The value as XML (BASIC-XER). |
+| `FromXml(string xml, string typeName or Asn1Type type, DecodeOptions options = None)` | `Asn1Element` | Reads XML (BASIC-XER) as a value of the type. |
 
 `definedBy` is an `IReadOnlyDictionary<string, Asn1Type>`.
 

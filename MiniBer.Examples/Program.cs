@@ -328,6 +328,21 @@ namespace MiniBer.Examples
             Rejected("a string for a number", () => Item.FromJson("{\"code\":\"C-300\",\"quantity\":\"7\"}"));
         }
 
+        // Chapter 13: the XML Encoding Rules.
+        private static void Example15(Asn1Schema shop, byte[] der)
+        {
+            Title("Example 15: XML");
+
+            Asn1Element order = shop.Decode(der, "Order");
+            string xml = shop.ToXml(order);
+            Console.WriteLine($"─ {xml}");
+            Console.WriteLine($"─ back to DER, the same bytes: {shop.Encode(shop.FromXml(xml, "Order")).AsSpan().SequenceEqual(der)}");
+
+            Console.WriteLine(new Item { Code = "C-300", Quantity = 7 }.ToXml(indented: true));
+            Console.WriteLine($"─ Item.FromXml: quantity {Item.FromXml("<Item><code>C-300</code><quantity>7</quantity></Item>").Quantity}");
+            Rejected("a word for a number", () => Item.FromXml("<Item><code>C-300</code><quantity>seven</quantity></Item>"));
+        }
+
         private static void RunAll()
         {
             Example01();
@@ -344,6 +359,7 @@ namespace MiniBer.Examples
             Example12(der);
             Example13();
             Example14(shop, der);
+            Example15(shop, der);
         }
 
         static int Main(string[] args)

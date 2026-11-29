@@ -162,7 +162,7 @@ namespace MiniBer.Generator
             switch (decl.Kind)
             {
                 case DeclKind.Sequence:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "UnknownExtensions", "ToJson", "FromJson" })
+                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "UnknownExtensions", "ToJson", "FromJson", "ToXml", "FromXml" })
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     bool unnamedSeen = false;
@@ -195,7 +195,7 @@ namespace MiniBer.Generator
                     break;
 
                 case DeclKind.Choice:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None", "ToJson", "FromJson" })
+                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None", "ToJson", "FromJson", "ToXml", "FromXml" })
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     decl.AlternativesEnum = Names.Unique("Alternatives", decl.UsedNames);
@@ -613,6 +613,14 @@ namespace MiniBer.Generator
             w.Line($"/// <summary>Reads JSON written with the JSON Encoding Rules.</summary>");
             w.Line($"public static {decl.Name} FromJson(string json, global::MiniBer.DecodeOptions options = global::MiniBer.DecodeOptions.None) =>");
             w.Line($"    FromElement(global::{rootNamespace}.{Holder}.Schema.FromJson(json, AsnType, options));");
+            w.Line();
+            w.Line($"/// <summary>The value as XML, with the basic XML Encoding Rules (X.693).</summary>");
+            w.Line($"public string ToXml(bool indented = false) =>");
+            w.Line($"    global::{rootNamespace}.{Holder}.Schema.ToXml(AsnType, ToValue(), indented);");
+            w.Line();
+            w.Line($"/// <summary>Reads XML written with the basic XML Encoding Rules.</summary>");
+            w.Line($"public static {decl.Name} FromXml(string xml, global::MiniBer.DecodeOptions options = global::MiniBer.DecodeOptions.None) =>");
+            w.Line($"    FromElement(global::{rootNamespace}.{Holder}.Schema.FromXml(xml, AsnType, options));");
             w.Line();
         }
 
