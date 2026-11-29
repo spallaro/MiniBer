@@ -116,6 +116,32 @@ namespace MiniBer.Schema
         }
 
         /// <summary>
+        /// The value for the C# dynamic keyword: components are read as members (order.customer,
+        /// order.items[0].quantity) and give plain values.
+        /// </summary>
+        /// <remarks>
+        /// <para>
+        /// SEQUENCE, SET and CHOICE give an Asn1Dynamic; SEQUENCE OF and SET OF a List of values; INTEGER
+        /// an int, a long or a BigInteger (the smallest that fits); ENUMERATED the name of the item;
+        /// BOOLEAN a bool; character strings and OBJECT IDENTIFIER a string; OCTET STRING a byte[];
+        /// BIT STRING a BitString, or the names of the bits set if it has named bits; UTCTime and
+        /// GeneralizedTime a DateTimeOffset; NULL Asn1Null.Value; ANY and open types a Node, or their
+        /// value if a definedBy table decoded them.
+        /// </para>
+        /// <para>
+        /// Optional: an alternative to the indexers and to generated classes, not usable in
+        /// applications published with Native AOT.
+        /// </para>
+        /// </remarks>
+#if NET7_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.RequiresDynamicCode(Asn1Dynamic.NotForAot)]
+#endif
+#if NET5_0_OR_GREATER
+        [System.Diagnostics.CodeAnalysis.RequiresUnreferencedCode(Asn1Dynamic.NotForTrimming)]
+#endif
+        public dynamic? AsDynamic() => Asn1Dynamic.ValueOf(this);
+
+        /// <summary>
         /// The element at a path of field names separated by dots, e.g. "tbsCertificate.validity.notAfter".
         /// A CHOICE in the path can be crossed by naming its alternative or not. Null if any part is absent.
         /// </summary>

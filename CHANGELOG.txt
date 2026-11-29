@@ -1,5 +1,10 @@
 Changelog for MiniBer
 
+Unreleased
+
+Added
+- Asn1Element.AsDynamic(): decoded values for the C# dynamic keyword. Components are read as members (order.customer, order.items[0].quantity) and give plain values: int, long or BigInteger for INTEGER, the item name for ENUMERATED, a list for SEQUENCE OF. An absent OPTIONAL component is null, an unknown name throws RuntimeBinderException. Optional: marked as not usable with Native AOT and trimming, the rest of the library does not depend on it.
+
 Version 2.2.0
 
 Added

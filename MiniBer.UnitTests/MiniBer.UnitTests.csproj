@@ -36,6 +36,8 @@
   <!-- On .NET Framework, MSTest brings Newtonsoft.Json 9.0.1 (GHSA-5crp-9r3c-p9vr): use a fixed version. -->
   <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETFramework'">
     <PackageReference Include="Newtonsoft.Json" Version="13.0.3" />
+    <!-- The dynamic keyword (DynamicTests.cs) needs the C# runtime binder, which on .NET Framework is a reference to add. -->
+    <Reference Include="Microsoft.CSharp" />
   </ItemGroup>
 
   <ItemGroup>

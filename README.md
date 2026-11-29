@@ -18,6 +18,8 @@ It works at three levels, and each one can be used on its own:
 2. **Schema**: give the ASN.1 module text, and decode and encode values by type and component name, with tags, OPTIONAL, DEFAULT, CHOICE and extensions handled for you.
 3. **Generated classes**: add the ASN.1 modules to the project, and use C# classes with typed properties, `Decode` and `Encode`.
 
+With a schema parsed at run time, values can also be read with the C# `dynamic` keyword (`order.customer`): see chapter 12.
+
 ## Features
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
@@ -541,6 +543,40 @@ Asn1Element a = alg.Decode(data, "AlgorithmIdentifier", definedBy: parameters);
 string curve = a["parameters"]!.DefinedValue!.ObjectIdentifier; // "1.2.840.10045.3.1.7"
 ```
 
+**With the dynamic keyword.** `AsDynamic()` gives the same value for C# `dynamic`: components are read as members, and give plain values instead of elements.
+
+```csharp
+dynamic order = shop.Decode(data, "Order").AsDynamic()!;
+
+int id = order.id;                        // 42
+string customer = order.customer;         // "Mario Rossi"
+bool express = order.express;             // false, from the DEFAULT
+string status = order.status;             // "shipped": an ENUMERATED is the name of its item
+foreach (dynamic item in order.items)     // a List
+{
+    Console.WriteLine($"{item.code} x{item.quantity}");
+}
+string? paidWith = order.payment?.Choice; // "cash"; order.payment is null when absent
+```
+
+| ASN.1 | Value |
+|-------|-------|
+| SEQUENCE, SET, CHOICE | `Asn1Dynamic`: a member per component or alternative |
+| SEQUENCE OF, SET OF | `List<object?>` of the values |
+| INTEGER | `int` when it fits, else `long`, else `BigInteger`: assigning it to an `int`, a `long` or a `BigInteger` works whenever the value fits |
+| ENUMERATED | The name of the item (`string`); the number for an item of a later version |
+| BOOLEAN, NULL | `bool`, `Asn1Null.Value` |
+| Character strings, OBJECT IDENTIFIER, RELATIVE-OID | `string` |
+| OCTET STRING | `byte[]` |
+| BIT STRING | `BitString`; with named bits, the `List<string>` of the bits set |
+| UTCTime, GeneralizedTime | `DateTimeOffset` |
+| ANY, open types | A `Node`, or the decoded value with a `definedBy` table |
+
+* A name that is not a C# identifier is written with an underscore for the hyphen, or as the generated classes spell it: `ship-to` is `order.ship_to`, `order.shipTo` or `order.ShipTo`.
+* An absent OPTIONAL component is `null`, and so is a CHOICE alternative that was not chosen. A name that is not a component of the type throws `RuntimeBinderException`: a typo is an error, not an absent value.
+* `Asn1Dynamic` has two members of its own: `Choice`, the name of the chosen alternative of a CHOICE, and `Element`, the `Asn1Element` behind it (to encode the value again, or to reach the node and the type).
+* This part is optional, and has a cost: nothing is checked at compile time, and `dynamic` doesn't work in applications published with Native AOT (the compiler warns, IL3050, where `AsDynamic()` is called). On .NET Framework the project needs a reference to `Microsoft.CSharp`, as for any use of `dynamic`. The rest of the library doesn't depend on it.
+
 **A real example: an X.509 certificate**, with the RFC 5280 modules:
 
 ```csharp
@@ -781,7 +817,7 @@ The classes are generated from the modules embedded in the assembly, and decode 
 
 The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with no dependencies. The same API is available on all of them.
 
-* **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included.
+* **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included. The one exception is `Asn1Element.AsDynamic()`, for the `dynamic` keyword: it is marked as not AOT and not trimming safe, so the compiler warns only where it is called.
 * **Trimming** (.NET 6 and later): the library is marked trimmable and passes the trim analyzer.
 * **Debugging**: the PDBs are embedded in the assemblies, with the sources; from 2.0.3 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
 
@@ -956,6 +992,8 @@ A `List<Node>`, with:
 `definedBy` is an `IReadOnlyDictionary<string, Asn1Type>`.
 
 `Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
+
+`Asn1Element.AsDynamic()` gives the value for the C# `dynamic` keyword: an `Asn1Dynamic` (members by component name, plus `Element` and `Choice`) for SEQUENCE, SET and CHOICE, a list for SEQUENCE OF and SET OF, plain values for the other types (chapter 12).
 
 `Asn1Type` has `Kind`, `UniversalType`, `Tag` and `TagMode`, `Components` (with `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`), `IsExtensible`, `ElementType`, `NamedNumbers`, `DefinedBy`, `Constraint`, and for references `ReferenceName`, `Target` and `Resolve()`.
 
