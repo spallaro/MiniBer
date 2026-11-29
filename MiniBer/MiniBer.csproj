@@ -49,7 +49,7 @@
     <Authors>Sebastiano Pallaro</Authors>
     <!-- A fixed string, not the current year: the build output must not depend on the date. -->
     <Copyright>© 2025-2026 $(Authors)</Copyright>
-    <PackageReleaseNotes>$([System.IO.File]::ReadAllText($(MSBuildProjectDirectory)/../CHANGELOG.txt))</PackageReleaseNotes>
+    <PackageReleaseNotes>$([System.IO.File]::ReadAllText($(MSBuildProjectDirectory)/../CHANGELOG.md))</PackageReleaseNotes>
 
     <!-- Assembly related properties -->
     <AssemblyTitle>$(PackageId)</AssemblyTitle>

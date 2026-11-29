@@ -1,19 +1,22 @@
-Changelog for MiniBer
+# Changelog for MiniBer
 
-Version 3.0.0
+## 3.0.0
 
-Breaking changes (see "Upgrading from 2.x" in the README)
-- Nodes are read-only. The properties of Node have no public setter, Node has no public constructor, and Nodes is a read-only list (IReadOnlyList<Node>), no longer a List<Node>. A node can't say inconsistent things about itself any more (a length that is not the one of its contents, a negative tag number).
+### Breaking changes (see "Upgrading from 2.x" in the README)
+
+- Nodes are read-only. The properties of Node have no public setter, Node has no public constructor, and Nodes is a read-only list (`IReadOnlyList<Node>`), no longer a `List<Node>`. A node can't say inconsistent things about itself any more (a length that is not the one of its contents, a negative tag number).
 - Node.TryParseSubNodes takes an out parameter for the nodes it finds, and doesn't change the node: TryParseSubNodes(out Nodes? nodes), TryParseSubNodes(options, out Nodes? nodes).
-- Node.IdentifierOctets and Node.LengthOctets are IReadOnlyList<byte>, no longer List<byte>.
+- Node.IdentifierOctets and Node.LengthOctets are `IReadOnlyList<byte>`, no longer `List<byte>`.
 - The obsolete Node.IndefinitiveLength and Node.LengthOctects are removed: use IndefiniteLength and LengthOctets.
 - REAL is a double in generated classes (it was a Node) and in values read with AsDynamic().
 - Strict decoding (RequireDer, RequireCer) rejects a REAL that is not in the canonical form of X.690 11.3: base 2, no scaling factor, an odd mantissa, the exponent in the fewest octets; NR3 for the decimal form.
 
-Removed
+### Removed
+
 - The GitHub Actions workflow added in 2.2.0: tests and the Native AOT check are run locally (see "Examples and tests" in the README).
 
-Added
+### Added
+
 - Information object classes (X.681): the definition of a class (CLASS { ... } WITH SYNTAX { ... }) is read and kept in the schema, no longer skipped with a diagnostic. Asn1Schema.GetClass and TryGetClass, Asn1Module.Classes; Asn1Class with its fields (Asn1ClassField: kind, type, UNIQUE, OPTIONAL, DEFAULT) and its syntax (Asn1SyntaxItem). 
 - Information objects and object sets (X.681): read with the WITH SYNTAX of their class, or as a list of fields, and kept in the schema, no longer skipped with a diagnostic. Asn1Schema.GetObject, TryGetObject, GetObjectSet and TryGetObjectSet, Asn1Module.Objects and ObjectSets; Asn1Object with what it gives for each field (Asn1FieldSetting: a type, a value, an object or an object set); Asn1ObjectSet with its objects, those of the sets it names included, and Find(field, objectIdentifier). Objects and sets written in place, objects imported from other modules and Module.name references are read. 
 - Types found in the object sets (table constraints, X.682): the value of an open type CLASS.&Type({ObjectSet}{@component}) is decoded with the type the object set gives for the identifying component, and given in Asn1Element.DefinedValue, with no definedBy table; also for SET OF and SEQUENCE OF such values, and inside parameterized types. Encode builds such a value from plain values, when the identifying component is given. A definedBy table given to Decode is asked first, and now also for open types.
@@ -26,48 +29,54 @@ Added
 - Node.WithContents(bytes) and Node.WithNodes(nodes): copies of a node with other contents or other inner nodes, to change a tree. Nodes.Empty.
 - JSON Encoding Rules (JER, X.697): Asn1Schema.ToJson writes a decoded value, or a value given as for Encode, as JSON; Asn1Schema.FromJson reads it back, optionally checking the constraints. Generated classes get ToJson() and FromJson(json). The JSON reader and writer are part of the library: no dependency, AOT safe. Checked against the forms the asn1tools test suite expects for the same types and values, as is the XML of BASIC-XER.
 - DecodeOptions.NoCopy: the data is decoded where it is, without the copy the decoder otherwise makes; the nodes refer to the given array. Taken wherever DecodeOptions are: Decoder, Asn1Schema.Decode, generated classes.
-- Decoder.Decode(data, offset, count, options[, maxDepth, maxNodes]): a part of an array. Decoder.Decode(ReadOnlyMemory<byte>, ...) on .NET 6 and later. Asn1Schema.Decode(data, offset, count, ...).
+- Decoder.Decode(data, offset, count, options[, maxDepth, maxNodes]): a part of an array. Decoder.Decode(`ReadOnlyMemory<byte>`, ...) on .NET 6 and later. Asn1Schema.Decode(data, offset, count, ...).
 - Asn1Schema.Encode(type, value, rules, checkConstraints): the constraints of the schema checked before encoding, on request.
 - Asn1Schema.Decode(node, type, options): an already decoded node (e.g. the contents of an OCTET STRING) decoded with RequireDer, RequireCer or CheckConstraints.
 - Asn1Element.Time also reads DATE and DATE-TIME values, and the new Asn1Element.TimeOfDay reads TIME-OF-DAY, with or without the separators of the value notation. Their Value is still the text.
 - Tests on altered data: certificates, random bytes and ASN.1 modules changed at random must give a value or the documented exception. No defect was found.
 - MiniBer.Examples: an example for REAL values and constraints; its output is kept in expected-output.txt, and the program, also published with Native AOT, compares its own output with it (the verify option).
 
-Changed
+### Changed
+
 - Node.TryParseSubNodes reads the contents of a decoded node where they are, without copying them twice.
 - DecodeOptions.CheckConstraints now interprets the whole constraint notation of X.680 49 to 51, not only values, ranges and SIZE: permitted alphabets (FROM), inner subtyping (WITH COMPONENT, WITH COMPONENTS), contained subtypes, intersections, EXCEPT, ALL EXCEPT, open bounds, single values of strings and BOOLEAN. Data that breaks one of these, accepted with the option in 2.4.0, is now rejected. Extensible, PATTERN and user-defined constraints still never reject.
 - NuGet README: brought up to the current features (it was last updated for 2.0.1).
 
-Version 2.4.0
+## 2.4.0
 
-Added
+### Added
+
 - DecodeOptions.CheckConstraints: with a schema, values are checked against the constraints of their types that are values, ranges, sizes and unions of them (INTEGER (1 | 3 | 5..7), OCTET STRING (SIZE (16)), SEQUENCE (SIZE (1..MAX)) OF). Extensible constraints, permitted alphabets and the other kinds are not interpreted. Generated classes take the option too.
 - REAL: Node.ReadReal() reads the binary (base 2, 8, 16) and decimal encodings and the special values as a double; Node.Real(double) writes the DER/CER form; Asn1Element.Real; Asn1Schema.Encode takes a number for a REAL.
 - Asn1Schema.Encode takes dynamic values: an ExpandoObject for a SEQUENCE, SET or CHOICE, and values read with AsDynamic(). Keys that are not ASN.1 names are matched without hyphens, underscores and case (ship_to is ship-to), for dictionaries too.
 - Generated classes: Decode(data, options, maxDepth, maxNodes), on the classes and on the module class.
 - The tests workflow publishes MiniBer.Examples with Native AOT and runs it.
 
-Version 2.3.0
+## 2.3.0
 
-Added
+### Added
+
 - Asn1Element.AsDynamic(): decoded values for the C# dynamic keyword. Components are read as members (order.customer, order.items[0].quantity) and give plain values: int, long or BigInteger for INTEGER, the item name for ENUMERATED, a list for SEQUENCE OF. An absent OPTIONAL component is null, an unknown name throws RuntimeBinderException. Optional: marked as not usable with Native AOT and trimming, the rest of the library does not depend on it.
 
-Version 2.2.0
+## 2.2.0
 
-Added
+### Added
+
 - Decoder.Decode(data, options, maxDepth, maxNodes): a limit on the number of decoded nodes, inner ones included, for data from the outside (a node takes about 120 bytes whatever its size). Decoder.NoNodeLimit, the default, is no limit. Asn1Schema.Decode has the same overloads, with maxDepth and maxNodes.
 - A GitHub Actions workflow builds the solution and runs the tests at every push and pull request.
 
-Changed
+### Changed
+
 - Generated classes: a required SEQUENCE OF or SET OF property starts as an empty list instead of null, so it can be filled with a collection initializer or Add. An object encoded without setting it now writes an empty list, where it threw before. OPTIONAL lists still start as null.
 - The package has its project URL (the GitHub repository).
 - MiniBer.Examples follows the guide of the README: one example per chapter, generated classes included.
 
-Version 2.1.0
+## 2.1.0
 
 No change to the public API, but decoding is stricter in several places and CER output changed for long character strings: read the "Changed" list before updating.
 
-Changed
+### Changed
+
 - Strict decoding (RequireDer, RequireCer) checks the characters of the string types: valid UTF-8, BMPString and UniversalString lengths, no surrogates in a BMPString, the character sets of NumericString, PrintableString, IA5String and VisibleString. With a schema, also under implicit tags. Data with such characters, accepted before, is now rejected in strict mode.
 - Asn1Schema.Decode: an ENUMERATED value that is not one of the items throws Asn1ParseException, unless the type is extensible. It was accepted before, and became an undefined enum value in generated classes.
 - Strict decoding with a schema checks INTEGER value ranges written as a single range: (1..1000), (0..MAX), (0..maxValue). Extensible ranges, unions and the other constraints are still not interpreted.
@@ -85,7 +94,8 @@ Changed
 - Node.TryParseSubNodes returns false only for contents that are not TLVs (Asn1ParseException); it no longer catches other exceptions, nor writes to System.Diagnostics.Trace.
 - Constructed strings: the segments must be OCTET STRINGs (BIT STRINGs for a BIT STRING) or carry the tag of the string type itself. Other values among the segments, read as contents before, throw Asn1ParseException.
 
-Fixed
+### Fixed
+
 - Asn1Schema.Parse: types or values nested very deeply (some hundreds of levels) exhausted the stack and ended the process. Nesting is limited to 100 levels, with an Asn1SchemaException.
 - Asn1Schema.Parse: a CHOICE that is one of its own alternatives without a tag (A ::= CHOICE { x A, y INTEGER }) was accepted, and decoding with it exhausted the stack. It is an Asn1SchemaException.
 - CER: the segments of a character string longer than 1000 octets were written with the tag of the string type (e.g. 0C for a UTF8String) instead of OCTET STRING (04, X.690 8.23.6), and strict CER decoding expected the same. Other implementations (System.Formats.Asn1 among them) reject such data. Both now use OCTET STRING; segments with the old tags are still read as BER.
@@ -93,43 +103,51 @@ Fixed
 - Generator: a CHOICE with an alternative called "none" didn't compile (CS0102).
 - Asn1Schema.Decode: a SEQUENCE, SET, SEQUENCE OF or SET OF in the primitive form was read as empty and its contents ignored, also with RequireDer under an implicit tag. It throws Asn1ParseException.
 
-Version 2.0.3
+## 2.0.3
 
-Changed
+### Changed
+
 - Source Link: the PDBs map the sources to GitHub at the built commit, so a debugger can step into them; the package metadata names the repository and the commit.
 - Deterministic release builds: the same commit gives the same assemblies in any folder and checkout (fixed copyright year, normalized paths, line endings pinned by .gitattributes).
 - README: a complete guide, in 15 chapters, to all the features (nodes, reading values, strict DER/CER, untrusted data, building and encoding, ASN.1 modules, schema decoding and encoding, generated classes), with every example checked by running it; API reference completed.
 
-Fixed
+### Fixed
+
 - Asn1Schema.Encode: a BIT STRING with named bits given as a BitString or byte[] (or a decoded element) kept its trailing zero bits, so the DER and CER output was rejected by Decode with RequireDer/RequireCer (X.690 11.2.2). It is now written without them, as when given as bit names; unchanged with a SIZE constraint.
 - Asn1Schema.Diagnostics: the message for an information object class field named only the class ("ALGORITHM.&"): it now names the field ("ALGORITHM.&id").
 
-Version 2.0.2
+## 2.0.2
 
-Changed
+### Changed
+
 - The assemblies in the package are strong-name signed (public key token cf4485e69f785a73): MiniBer.dll for every target framework and the MiniBer.Generator analyzer. Versions up to 2.0.1 were not signed.
 
-Fixed
+### Fixed
+
 - Packing without building (pack with the no-build option) failed with NETSDK1085, because the package target asked to build the generator.
 
-Version 2.0.1
+## 2.0.1
 
-Changed
+### Changed
+
 - NuGet README: installation, examples (decoding and typed values, encoding, ASN.1 schema, generated C# classes) and links to the full documentation on GitHub.
 
-Fixed
+### Fixed
+
 - Tests: code coverage is collected on net8.0 and net10.0 too (PublishAot removed from the test project); new tests for OBJECT IDENTIFIER names, DEFAULT values and SET ordering. No change to the library.
 
-Version 2.0.0
+## 2.0.0
 
-Breaking changes
+### Breaking changes
+
 - Target frameworks: net462, net472, net6.0, net8.0 and net10.0 (were netstandard2.0 and net8.0). Platforms that only consume .NET Standard libraries (Mono, Unity, Xamarin) are no longer supported.
 - TagNumber of tags with three or more identifier octets: multi-octet tag numbers were summed instead of composed in base 128 (e.g. DF 81 04 is now 132, was 5). Searches by IdentifierOctets are not affected.
 - Length of an indefinite-length node is the length of its contents, without the end-of-contents octets (was 128).
 - Nesting is limited to Decoder.DefaultMaxDepth (64) levels: deeper data throws Asn1ParseException (use Decode(data, options, maxDepth) to change it).
 - IndefinitiveLength and LengthOctects are [Obsolete]: use IndefiniteLength and LengthOctets.
 
-Added
+### Added
+
 - Tag struct (class and number) and UniversalTypes enum; Node.Tag, Node.IsConstructed, public Node.Offset.
 - Nodes.Search(Tag), Search(Classes, int), recursive overloads of every Search, First(), Descendants().
 - Typed readers on Node: ReadBoolean, ReadInteger (BigInteger), ReadInt32, ReadInt64, ReadEnumerated, ReadNull, ReadBitString, ReadOctetString, ReadObjectIdentifier, ReadRelativeObjectIdentifier, ReadString, ReadUtcTime, ReadGeneralizedTime; constructed (BER) strings are concatenated.
@@ -138,17 +156,19 @@ Added
 - DecodeOptions.RequireDer and DecodeOptions.RequireCer: data that breaks the DER or CER rules throws Asn1ParseException, naming the X.690 clause and the offset.
 - MiniBer.Schema.Asn1Schema.Parse(): ASN.1 module text (X.680, 1988 syntax included) into a schema, with IMPORTS, COMPONENTS OF, EXPLICIT/IMPLICIT/AUTOMATIC TAGS, extension markers, OBJECT IDENTIFIER and INTEGER values; unsupported constructs (information object classes, parameterization, MACRO) reported in Diagnostics; errors with module, line and column.
 - Asn1Schema.Decode and Asn1Schema.Encode: values of schema types as Asn1Element trees (named fields, CHOICE alternatives, DEFAULT values, ANY DEFINED BY through a table, unknown extensions kept) and from dictionaries, enumerables, Asn1Choice and .NET values; with RequireDer/RequireCer, the rules that need the schema are checked too (implicitly tagged contents, DEFAULT values, named bits, SET and SET OF order).
-- MiniBer.Generator, a source generator in the package: ASN.1 modules given as AdditionalFiles (*.asn, *.asn1) become C# classes, enums and a static class per module with values and Decode.../Encode... methods; errors and unsupported constructs reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
+- MiniBer.Generator, a source generator in the package: ASN.1 modules given as AdditionalFiles (`*.asn`, `*.asn1`) become C# classes, enums and a static class per module with values and Decode.../Encode... methods; errors and unsupported constructs reported as compiler diagnostics (MBG001, MBG002) at the line of the .asn file.
 - Asn1Fields and Asn1Null, for Asn1Schema.Encode and the generated classes.
 - MiniBer.Examples Example03 (reading values), Example04 (encoding), Example05 (schema).
 - Tests on every target framework, on the ASN.1 modules of RFC 5280, 5652, 4511, 4120 and 3416, and on a self-signed X.509 certificate.
 
-Changed
+### Changed
+
 - The input is copied once and nested nodes share it; Node.Contents is copied out on first access, and is safe to read from several threads.
 - Still no dependencies; trimming from net6.0, AOT analysis on net8.0 and net10.0.
 - Lazy parsing of Nodes removed: it never had any effect (nodes were always parsed at construction).
 
-Fixed
+### Fixed
+
 - A definite length of 128 (81 80) was taken for an indefinite length.
 - Indefinite-length encodings never decoded: contents are read as nested TLVs up to the end-of-contents octets, instead of scanning for the first 00 00 bytes.
 - Indefinite length on a primitive encoding, lengths over int.MaxValue and the reserved length octet 0xFF throw Asn1ParseException, instead of silently skipping the contents.
@@ -158,7 +178,8 @@ Fixed
 - ReadInt32/ReadInt64 and OBJECT IDENTIFIER subidentifiers (at most 64 octets) can't cost quadratic time on crafted values.
 - Wrong lengths in MiniBer.Examples Example02.
 
-Version 1.0.3
+## 1.0.3
+
 - FIX: removed unused DecodeOptions.SmartDecode.
 - FIX: CHANGELOG file format to txt.
 - FIX: created README-NUGET.md for NuGet package.
@@ -166,12 +187,15 @@ Version 1.0.3
 - EVO: review of test methods.
 - EVO: added an example project: MiniBer.Examples.
 
-Version 1.0.2
+## 1.0.2
+
 - FIX: stop Nodes.Parse() if Data is empty.
 - FIX: removed test TLV_Error01().
 
-Version 1.0.1
+## 1.0.1
+
 - Updated README.md
 
-Version 1.0.0
+## 1.0.0
+
 - First released version
