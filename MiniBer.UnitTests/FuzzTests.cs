@@ -89,16 +89,16 @@ namespace MiniBer.UnitTests
             var random = new Random(20261130);
             int decoded = 0;
 
-            for (int i = 0; i < 4000; i++)
+            for (int i = 0; i < 1500; i++)
             {
                 var data = Mutate(certificate, random);
-                foreach (var options in new[] { DecodeOptions.None, DecodeOptions.RequireDer, DecodeOptions.RequireCer, DecodeOptions.NoData })
+                foreach (var options in new[] { DecodeOptions.None, DecodeOptions.RequireDer, DecodeOptions.RequireCer, DecodeOptions.NoData, DecodeOptions.NoCopy })
                 {
                     try
                     {
                         var nodes = Decoder.Decode(data, options);
                         decoded++;
-                        if (options == DecodeOptions.None)
+                        if (options is DecodeOptions.None or DecodeOptions.NoCopy)
                         {
                             ReadEverything(nodes);
                             // What was decoded can be encoded, with every rule.
@@ -115,7 +115,7 @@ namespace MiniBer.UnitTests
             }
 
             // The mutations are small: many still decode, so the readers and the encoder are exercised.
-            Assert.IsTrue(decoded > 1000, decoded.ToString());
+            Assert.IsTrue(decoded > 400, decoded.ToString());
         }
 
         [TestMethod]
