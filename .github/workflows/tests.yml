@@ -29,3 +29,10 @@ jobs:
 
       - name: Test
         run: dotnet test MiniBer.sln --no-build
+
+      # The examples use the library and the generated classes: published with Native AOT and run,
+      # they show that both work without a JIT.
+      - name: Native AOT
+        run: |
+          dotnet publish MiniBer.Examples/MiniBer.Examples.csproj -f net8.0 -r win-x64 -c Release -o aot
+          .\aot\MiniBer.Examples.exe
