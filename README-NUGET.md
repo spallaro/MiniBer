@@ -2,6 +2,8 @@
 
 Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 
+> **Please note:** this project is AI-assisted.
+
 **MiniBer** decodes, navigates and encodes ASN.1 data: from raw Tag-Length-Value nodes to typed values read with an ASN.1 schema, up to C# classes generated from ASN.1 modules. It targets the encoding rules used in cryptography, telecommunications and digital certificates.
 
 ## Features

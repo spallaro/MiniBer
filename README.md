@@ -8,6 +8,8 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 [![License: MIT](https://img.shields.io/badge/License-MIT-white.svg)](https://opensource.org/licenses/MIT)
 <!--[![Native AOT](https://img.shields.io/badge/.NET%20AOT-8%20|%2010-white)](https://learn.microsoft.com/dotnet/core/deploying/native-aot/)-->
 
+> **Please note:** this project is AI-assisted.
+
 ## Overview
 
 **MiniBer** is a developer-friendly library designed to parse and navigate **ASN.1** binary structures. It provides a straightforward way to handle Tag-Length-Value (TLV) data, supporting the most common encoding rules used in cryptography, telecommunications, and digital certificates.
