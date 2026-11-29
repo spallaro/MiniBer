@@ -133,7 +133,7 @@ namespace MiniBer.UnitTests
         [DataRow(1e300, "1E+300")]
         [DataRow(double.PositiveInfinity, "\"INF\"")]
         [DataRow(double.NegativeInfinity, "\"-INF\"")]
-        [DataRow(double.NaN, "\"NAN\"")]
+        [DataRow(double.NaN, "\"NaN\"")]
         public void Real_Values(double value, string expected)
         {
             var schema = Schema.Value;

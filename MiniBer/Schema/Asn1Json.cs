@@ -350,7 +350,7 @@ namespace MiniBer.Schema
         /// SEQUENCE and SET are objects (absent components and those with their DEFAULT value are left
         /// out), SEQUENCE OF and SET OF arrays, CHOICE an object with one member, the alternative.
         /// BOOLEAN, INTEGER and REAL are JSON values (infinities, NaN and minus zero the strings "INF",
-        /// "-INF", "NAN", "-0"), NULL is null, ENUMERATED the name of the item, OBJECT IDENTIFIER and the
+        /// "-INF", "NaN", "-0"), NULL is null, ENUMERATED the name of the item, OBJECT IDENTIFIER and the
         /// time types their text, OCTET STRING a string of hexadecimal digits, BIT STRING the same when
         /// its size is fixed by a constraint, otherwise an object with "value" and "length" (in bits).
         /// </para>
@@ -509,7 +509,7 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.Real:
                 {
                     double real = e.Real;
-                    if (double.IsNaN(real)) w.String("NAN");
+                    if (double.IsNaN(real)) w.String("NaN");
                     else if (double.IsPositiveInfinity(real)) w.String("INF");
                     else if (double.IsNegativeInfinity(real)) w.String("-INF");
                     else if (real == 0 && BitConverter.DoubleToInt64Bits(real) < 0) w.String("-0");
@@ -659,9 +659,9 @@ namespace MiniBer.Schema
                             return real;
                         case JsonValue.Kinds.String when json.Text == "INF": return double.PositiveInfinity;
                         case JsonValue.Kinds.String when json.Text == "-INF": return double.NegativeInfinity;
-                        case JsonValue.Kinds.String when json.Text == "NAN": return double.NaN;
+                        case JsonValue.Kinds.String when json.Text is "NaN" or "NAN": return double.NaN;
                         case JsonValue.Kinds.String when json.Text == "-0": return -0.0;
-                        default: throw JsonError(path, "a number, \"INF\", \"-INF\", \"NAN\" or \"-0\"", json);
+                        default: throw JsonError(path, "a number, \"INF\", \"-INF\", \"NaN\" or \"-0\"", json);
                     }
                 case Asn1TypeKind.BitString:
                 {
