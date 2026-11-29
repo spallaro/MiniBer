@@ -227,6 +227,7 @@ namespace MiniBer.Schema
                 foreach (var module in schema.modules)
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveValueRange);
+                    foreach (var type in module.types.Values) Walk(type, ResolveConstraints);
                 }
             }
 
@@ -251,6 +252,102 @@ namespace MiniBer.Schema
                 type.RangeMaximum = maximum;
                 type.HasValueRange = true;
             }
+
+            /// <summary>
+            /// The constraints DecodeOptions.CheckConstraints checks: the text of the constraint is a
+            /// sequence of "(...)" groups, or "SIZE (...)" before OF. A group that is a union of values
+            /// and ranges, or SIZE of one, is kept; any other group is left as text.
+            /// </summary>
+            private void ResolveConstraints(Asn1Type type)
+            {
+                var text = type.Constraint;
+                if (text == null) return;
+
+                int i = 0;
+                while (i < text.Length)
+                {
+                    while (i < text.Length && text[i] == ' ') i++;
+                    if (i >= text.Length) break;
+
+                    bool size = false;
+                    if (string.CompareOrdinal(text, i, "SIZE", 0, 4) == 0)
+                    {
+                        size = true;
+                        i += 4;
+                        while (i < text.Length && text[i] == ' ') i++;
+                    }
+                    if (i >= text.Length || text[i] != '(') return;
+                    int close = MatchingParenthesis(text, i);
+                    if (close < 0) return;
+                    AddConstraint(type, text.Substring(i + 1, close - i - 1).Trim(), size);
+                    i = close + 1;
+                }
+            }
+
+            private static int MatchingParenthesis(string text, int open)
+            {
+                int depth = 0;
+                bool quoted = false;
+                for (int i = open; i < text.Length; i++)
+                {
+                    char c = text[i];
+                    if (c == '"') quoted = !quoted;
+                    if (quoted) continue;
+                    if (c == '(') depth++;
+                    else if (c == ')' && --depth == 0) return i;
+                }
+                return -1;
+            }
+
+            private void AddConstraint(Asn1Type type, string inner, bool size)
+            {
+                if (!size && inner.StartsWith("SIZE", StringComparison.Ordinal))
+                {
+                    // (SIZE (...)) and nothing else in the group.
+                    var rest = inner.Substring(4).Trim();
+                    if (rest.Length > 1 && rest[0] == '(' && MatchingParenthesis(rest, 0) == rest.Length - 1)
+                    {
+                        AddConstraint(type, rest.Substring(1, rest.Length - 2).Trim(), size: true);
+                    }
+                    return;
+                }
+                // Extensible, or not made of values and ranges only: not interpreted.
+                if (inner.Length == 0 || inner.Contains("...") || inner.IndexOfAny(NotAUnionOfRanges) >= 0)
+                {
+                    return;
+                }
+
+                var ranges = new List<Asn1Range>();
+                foreach (var part in inner.Replace(" UNION ", "|").Split('|'))
+                {
+                    var bounds = part.Split(RangeSeparator, StringSplitOptions.None);
+                    BigInteger? minimum, maximum;
+                    if (bounds.Length == 1)
+                    {
+                        // A single value: neither MIN nor MAX.
+                        if (!TryBound(bounds[0].Trim(), "", type.Module, out minimum) || minimum == null) return;
+                        maximum = minimum;
+                    }
+                    else if (bounds.Length != 2 ||
+                             !TryBound(bounds[0].Trim(), "MIN", type.Module, out minimum) ||
+                             !TryBound(bounds[1].Trim(), "MAX", type.Module, out maximum))
+                    {
+                        return;
+                    }
+                    ranges.Add(new Asn1Range(minimum, maximum));
+                }
+
+                if (size)
+                {
+                    (type.SizeConstraints ??= []).Add([.. ranges]);
+                }
+                else
+                {
+                    (type.ValueConstraints ??= []).Add([.. ranges]);
+                }
+            }
+
+            private static readonly char[] NotAUnionOfRanges = ['(', ')', '"', '\'', '<', '{', ',', '^', '!', ':'];
 
             private bool TryBound(string text, string unbounded, Asn1Module module, out BigInteger? bound)
             {

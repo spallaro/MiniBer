@@ -595,6 +595,10 @@ namespace MiniBer.Generator
             w.Line($"public static {decl.Name} Decode(byte[] data, global::MiniBer.DecodeOptions options = global::MiniBer.DecodeOptions.None) =>");
             w.Line($"    FromElement(global::{rootNamespace}.{Holder}.Schema.Decode(data, AsnType, options));");
             w.Line();
+            w.Line($"/// <summary>Decodes BER, DER or CER data, with limits on its nesting and on its number of nodes (see Decoder.Decode).</summary>");
+            w.Line($"public static {decl.Name} Decode(byte[] data, global::MiniBer.DecodeOptions options, int maxDepth, int maxNodes) =>");
+            w.Line($"    FromElement(global::{rootNamespace}.{Holder}.Schema.Decode(data, AsnType, options, maxDepth, maxNodes));");
+            w.Line();
             w.Line($"/// <summary>Encodes the value.</summary>");
             w.Line($"public byte[] Encode(global::MiniBer.EncodingRules rules = global::MiniBer.EncodingRules.Der) =>");
             w.Line($"    global::{rootNamespace}.{Holder}.Schema.Encode(AsnType, ToValue(), rules);");
@@ -780,6 +784,10 @@ namespace MiniBer.Generator
                 w.Line($"/// <summary>Decodes a value of {Summary(schemaName)}.</summary>");
                 w.Line($"public static {type.Name} Decode{suffix}(byte[] data, global::MiniBer.DecodeOptions options = global::MiniBer.DecodeOptions.None) =>");
                 w.Line($"    {FromElement($"global::{rootNamespace}.{Holder}.Schema.Decode(data, {asnType}, options)", type)};");
+                w.Line();
+                w.Line($"/// <summary>Decodes a value of {Summary(schemaName)}, with limits on the nesting and on the number of nodes of the data.</summary>");
+                w.Line($"public static {type.Name} Decode{suffix}(byte[] data, global::MiniBer.DecodeOptions options, int maxDepth, int maxNodes) =>");
+                w.Line($"    {FromElement($"global::{rootNamespace}.{Holder}.Schema.Decode(data, {asnType}, options, maxDepth, maxNodes)", type)};");
                 w.Line();
                 w.Line($"/// <summary>Encodes a value of {Summary(schemaName)}.</summary>");
                 w.Line($"public static byte[] Encode{suffix}({type.Name} value, global::MiniBer.EncodingRules rules = global::MiniBer.EncodingRules.Der) =>");

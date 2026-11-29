@@ -66,7 +66,8 @@ namespace MiniBer.Schema
                     ? "No value in the data."
                     : $"The data holds {nodes.Count} values, one expected (offset {nodes[1].Offset}).");
             }
-            return Decode(nodes[0], type, StrictRules.FromOptions(options), definedBy);
+            return Decode(nodes[0], type, StrictRules.FromOptions(options), definedBy,
+                options.HasFlag(DecodeOptions.CheckConstraints));
         }
 
         /// <summary>
@@ -76,14 +77,15 @@ namespace MiniBer.Schema
         public Asn1Element Decode(Node node, Asn1Type type, IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
             Decode(node, type, null, definedBy);
 
-        private static Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy)
+        private static Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy,
+            bool checkConstraints = false)
         {
             if (node == null)
             {
                 throw new ArgumentNullException(nameof(node));
             }
             var name = type.Name ?? type.ToString();
-            return new SchemaDecoder(strict, definedBy).Decode(type, node, name, name);
+            return new SchemaDecoder(strict, definedBy, checkConstraints).Decode(type, node, name, name);
         }
 
         /// <summary>
@@ -247,7 +249,7 @@ namespace MiniBer.Schema
         // Decoder.
         // ---------------------------------------------------------------
 
-        private sealed class SchemaDecoder(EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy)
+        private sealed class SchemaDecoder(EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy, bool checkConstraints)
         {
             public Asn1Element Decode(Asn1Type position, Node node, string name, string path)
             {
@@ -256,12 +258,17 @@ namespace MiniBer.Schema
                 Node n = node;
                 bool matched = false; // the outermost tag of the next level was replaced by an implicit tag
                 List<Asn1Type>? ranges = null; // value ranges written at the position or at a reference behind it
+                List<Asn1Type>? constrained = null; // the same, for DecodeOptions.CheckConstraints
                 for (int guard = 0; ; guard++)
                 {
                     if (guard > 1000) throw Error(path, "references loop", node);
                     if (t != null && t.HasValueRange && strict != null)
                     {
                         (ranges ??= []).Add(t);
+                    }
+                    if (checkConstraints && t != null && (t.ValueConstraints != null || t.SizeConstraints != null))
+                    {
+                        (constrained ??= []).Add(t);
                     }
                     if (t == null)
                     {
@@ -333,12 +340,14 @@ namespace MiniBer.Schema
                     case Asn1TypeKind.SequenceOf:
                     case Asn1TypeKind.SetOf:
                         DecodeOf(element, t, n, path);
+                        CheckConstraints(constrained, t, element, path, n);
                         break;
                     default:
                         Guard(path, () => ReadPrimitive(element, t, n));
                         CheckEnumerated(t, element, path, n);
                         CheckValueRanges(ranges, t, element, path, n);
                         CheckNamedBits(position, t, element, path, n);
+                        CheckConstraints(constrained, t, element, path, n);
                         break;
                 }
                 return element;
@@ -429,6 +438,41 @@ namespace MiniBer.Schema
                         (range.RangeMaximum is BigInteger maximum && value > maximum))
                     {
                         throw Error(path, $"Not valid {rules.ToString().ToUpperInvariant()}: the INTEGER is out of the range {range.Constraint} (X.680 51.4)", n);
+                    }
+                }
+            }
+
+            /// <summary>
+            /// DecodeOptions.CheckConstraints: the value of an INTEGER and the size of a string or of a
+            /// SEQUENCE OF or SET OF, against the constraints written at the position and at the
+            /// references behind it (X.680 51.2, 51.4, 51.5).
+            /// </summary>
+            private static void CheckConstraints(List<Asn1Type>? constrained, Asn1Type t, Asn1Element element, string path, Node n)
+            {
+                if (constrained == null)
+                {
+                    return;
+                }
+                BigInteger? size = t.Kind switch
+                {
+                    Asn1TypeKind.OctetString when element.Value is byte[] bytes => bytes.Length,
+                    Asn1TypeKind.BitString when element.Value is BitString bits => bits.Length,
+                    // Characters, not UTF-16 units: a surrogate pair is one character.
+                    Asn1TypeKind.CharacterString when element.Value is string text => text.Length - text.Count(char.IsLowSurrogate),
+                    Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf => element.Items.Count,
+                    _ => null,
+                };
+                foreach (var type in constrained)
+                {
+                    if (t.Kind == Asn1TypeKind.Integer && element.Value is BigInteger value && type.ValueConstraints != null &&
+                        type.ValueConstraints.Any(union => !union.Any(range => range.Contains(value))))
+                    {
+                        throw Error(path, $"the INTEGER is not allowed by the constraint {type.Constraint}", n);
+                    }
+                    if (size is BigInteger count && type.SizeConstraints != null &&
+                        type.SizeConstraints.Any(union => !union.Any(range => range.Contains(count))))
+                    {
+                        throw Error(path, $"the size {count} is not allowed by the constraint {type.Constraint}", n);
                     }
                 }
             }
@@ -707,6 +751,10 @@ namespace MiniBer.Schema
 
             private Node Body(Asn1Type t, Asn1Type position, object? value, string path)
             {
+                if (value is Asn1Dynamic decoded)
+                {
+                    value = decoded.Element; // a value read with AsDynamic(), given back
+                }
                 if (value is Asn1Element element)
                 {
                     value = FromElement(element);
@@ -722,6 +770,9 @@ namespace MiniBer.Schema
                         return Node.Create(Tag.Enumerated, Node.IntegerContents(ToInteger(t, value, path)));
                     case Asn1TypeKind.Null:
                         return Node.Null();
+                    // A number; a Node or its encoding are still accepted (the default case).
+                    case Asn1TypeKind.Real when value is double or float or decimal or int or long:
+                        return Node.Real(Convert.ToDouble(value, CultureInfo.InvariantCulture));
                     case Asn1TypeKind.BitString:
                         return Node.BitString(WithoutTrailingZeroBits(t, position, ToBitString(t, value, path)));
                     case Asn1TypeKind.OctetString:
@@ -780,12 +831,17 @@ namespace MiniBer.Schema
                                 alternative = pair.Key;
                                 chosen = pair.Value;
                                 break;
+                            // A dictionary (or an ExpandoObject) with one entry: the alternative and its value.
+                            case IEnumerable<KeyValuePair<string, object?>> one when one.Take(2).Count() == 1:
+                                alternative = one.First().Key;
+                                chosen = one.First().Value;
+                                break;
                             case Node raw when t.IsExtensible:
                                 return raw; // unknown alternative kept from decoding
                             default:
                                 throw Expected(path, "Asn1Choice", value);
                         }
-                        var c = t.Components.FirstOrDefault(x => x.Name == alternative)
+                        var c = t.Components.FirstOrDefault(x => x.Name == (ComponentName(t, alternative) ?? alternative))
                             ?? throw new ArgumentException($"{path}: {alternative} is not an alternative of {t}.");
                         return Build(c.Type, chosen, $"{path}.{c.Name}");
                     }
@@ -805,11 +861,9 @@ namespace MiniBer.Schema
                 var values = new Dictionary<string, object?>(StringComparer.Ordinal);
                 foreach (var pair in pairs)
                 {
-                    if (!t.Components.Any(c => c.Name == pair.Key))
-                    {
-                        throw new ArgumentException($"{path}: {pair.Key} is not a component of {t}.");
-                    }
-                    values[pair.Key] = pair.Value;
+                    var name = ComponentName(t, pair.Key)
+                        ?? throw new ArgumentException($"{path}: {pair.Key} is not a component of {t}.");
+                    values[name] = pair.Value;
                 }
 
                 var nodes = new List<Node>();
@@ -837,6 +891,31 @@ namespace MiniBer.Schema
             /// <summary>
             /// The value of an element in the form Body() takes.
             /// </summary>
+            /// <summary>
+            /// The component a key stands for: its ASN.1 name, or, for keys that come from C# members
+            /// (ExpandoObject, where a hyphen can't be written), the name without hyphens, underscores
+            /// and case: ship_to, shipTo and ShipTo are ship-to. Null if none, or more than one, matches.
+            /// </summary>
+            private static string? ComponentName(Asn1Type t, string key)
+            {
+                foreach (var c in t.Components)
+                {
+                    if (c.Name == key) return c.Name;
+                }
+                string Fold(string name) => name.Replace("-", "").Replace("_", "").ToUpperInvariant();
+                var wanted = Fold(key);
+                string? found = null;
+                foreach (var c in t.Components)
+                {
+                    if (c.Name.Length > 0 && Fold(c.Name) == wanted)
+                    {
+                        if (found != null) return null;
+                        found = c.Name;
+                    }
+                }
+                return found;
+            }
+
             private static object? FromElement(Asn1Element e) => e.Kind switch
             {
                 Asn1TypeKind.Sequence or Asn1TypeKind.Set => Asn1Fields.From(e),

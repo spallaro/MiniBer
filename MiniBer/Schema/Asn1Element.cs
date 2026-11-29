@@ -195,6 +195,13 @@ namespace MiniBer.Schema
 
         public byte[] Bytes => Read().Value as byte[] ?? throw NotA("OCTET STRING");
 
+        /// <summary>
+        /// The value of a REAL, as a double (see Node.ReadReal). Value stays the node of the REAL.
+        /// </summary>
+        public double Real => Read().Kind == Asn1TypeKind.Real && Read().Value is Node real
+            ? real.ReadReal()
+            : throw NotA("REAL");
+
         public BitString Bits => Read().Value as BitString ?? throw NotA("BIT STRING");
 
         public string ObjectIdentifier => Read().Kind is Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid && Read().Value is string s

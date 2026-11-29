@@ -1,5 +1,14 @@
 Changelog for MiniBer
 
+Unreleased
+
+Added
+- DecodeOptions.CheckConstraints: with a schema, values are checked against the constraints of their types that are values, ranges, sizes and unions of them (INTEGER (1 | 3 | 5..7), OCTET STRING (SIZE (16)), SEQUENCE (SIZE (1..MAX)) OF). Extensible constraints, permitted alphabets and the other kinds are not interpreted. Generated classes take the option too.
+- REAL: Node.ReadReal() reads the binary (base 2, 8, 16) and decimal encodings and the special values as a double; Node.Real(double) writes the DER/CER form; Asn1Element.Real; Asn1Schema.Encode takes a number for a REAL.
+- Asn1Schema.Encode takes dynamic values: an ExpandoObject for a SEQUENCE, SET or CHOICE, and values read with AsDynamic(). Keys that are not ASN.1 names are matched without hyphens, underscores and case (ship_to is ship-to), for dictionaries too.
+- Generated classes: Decode(data, options, maxDepth, maxNodes), on the classes and on the module class.
+- The tests workflow publishes MiniBer.Examples with Native AOT and runs it.
+
 Version 2.3.0
 
 Added

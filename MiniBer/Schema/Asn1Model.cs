@@ -358,6 +358,18 @@ namespace MiniBer.Schema
     }
 
     /// <summary>
+    /// A range of a constraint; a null bound is MIN or MAX.
+    /// </summary>
+    internal readonly struct Asn1Range(BigInteger? minimum, BigInteger? maximum)
+    {
+        public BigInteger? Minimum { get; } = minimum;
+        public BigInteger? Maximum { get; } = maximum;
+
+        public bool Contains(BigInteger value) =>
+            (Minimum is not BigInteger min || value >= min) && (Maximum is not BigInteger max || value <= max);
+    }
+
+    /// <summary>
     /// An ASN.1 type, as written in a module.
     /// </summary>
     /// <remarks>
@@ -479,6 +491,17 @@ namespace MiniBer.Schema
         internal BigInteger? RangeMinimum { get; set; }
 
         internal BigInteger? RangeMaximum { get; set; }
+
+        /// <summary>
+        /// The constraints on the value that could be interpreted: each one a union of ranges (a
+        /// single value is a range of one), and all of them must hold. Null if none.
+        /// </summary>
+        internal List<Asn1Range[]>? ValueConstraints { get; set; }
+
+        /// <summary>
+        /// The same for SIZE constraints: on the number of octets, bits, characters or elements.
+        /// </summary>
+        internal List<Asn1Range[]>? SizeConstraints { get; set; }
 
         public int Line { get; }
         public int Column { get; }

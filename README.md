@@ -212,6 +212,7 @@ bool flag = seq[3].ReadBoolean();           // true
 | `ReadInt32()`, `ReadInt64()` | `int`, `long` | Throw if the value doesn't fit: `INTEGER of 9 octets doesn't fit an Int64`. |
 | `ReadEnumerated()` | `int` | |
 | `ReadNull()` | | Checks that the contents are empty. |
+| `ReadReal()` | `double` | Binary (base 2, 8, 16) and decimal encodings, infinities, NaN, minus zero. Values beyond a double are rounded. |
 | `ReadBitString()` | `BitString` | Primitive or constructed (BER segments are joined). |
 | `ReadOctetString()` | `byte[]` | Primitive or constructed. The segments of a constructed string must be OCTET STRINGs (BIT STRINGs for a BIT STRING), or carry the tag of the string type itself: anything else throws. |
 | `ReadObjectIdentifier()`, `ReadRelativeObjectIdentifier()` | `string` | Dotted: `1.2.840.113549`, `8571.3.2`. |
@@ -327,6 +328,7 @@ Node node = Node.Sequence(
 | `Node.Integer(long)`, `Node.Integer(BigInteger)` | INTEGER (`-129` is `02 02 FF 7F`) |
 | `Node.Enumerated(int)` | ENUMERATED |
 | `Node.Null()` | NULL |
+| `Node.Real(double)` | REAL, in the form DER and CER require: base 2 (`1.5` is `09 03 80 FF 03`), special octets for infinities, NaN and minus zero |
 | `Node.BitString(BitString)`, `Node.BitString(byte[] bytes, int unusedBits = 0)` | BIT STRING |
 | `Node.OctetString(byte[])` | OCTET STRING |
 | `Node.ObjectIdentifier(string)`, `Node.RelativeObjectIdentifier(string)` | OBJECT IDENTIFIER, RELATIVE-OID |
@@ -526,6 +528,22 @@ schema.Decode([0x30, 0x06, 0x80, 0x01, 0x01, 0x81, 0x01, 0x00], "S", DecodeOptio
 // Asn1ParseException: S.b: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
 ```
 
+**Constraints.** `DecodeOptions.CheckConstraints` checks the values against the constraints of their types, with or without a strict option:
+
+```csharp
+// Key ::= OCTET STRING (SIZE (16)), given 2 octets.
+schema.Decode(data, "Key", DecodeOptions.CheckConstraints);
+// Asn1ParseException: Key: the size 2 is not allowed by the constraint (SIZE (16)) (offset 0).
+```
+
+* INTEGER: single values, ranges and unions of them: `(1..10)`, `(1 | 3 | 5..7)`, `(0..MAX)`, `(maxValue)`.
+* SIZE, the same way: octets of an OCTET STRING, bits of a BIT STRING, characters of a character string, elements of a SEQUENCE OF or SET OF, also written the 1988 way (`SEQUENCE SIZE (1..5) OF`).
+* Bounds can be numbers, `MIN`, `MAX` or INTEGER value references. Constraints written at the position and at the types it refers to are all checked.
+* Not interpreted, and so never a reason to reject: extensible constraints (`(1..10, ...)`), permitted alphabets (`FROM`), inner subtyping (`WITH COMPONENTS`), table and user-defined constraints.
+* Generated classes take the option too: `Order.Decode(data, DecodeOptions.CheckConstraints)`. Without a schema (`Decoder.Decode`) it has no effect.
+
+**REAL.** A REAL value stays a node in `Value`; `Real` reads it as a `double`: `element["weight"]!.Real`.
+
 **ANY DEFINED BY.** Without more information, an ANY value stays a node (`Value` is a `Node`). Pass `definedBy`, a table from the value of the identifying component (an OBJECT IDENTIFIER, or an INTEGER as text) to a type, to decode it:
 
 ```csharp
@@ -595,7 +613,7 @@ foreach (Asn1Element extension in certificate.Get("tbsCertificate.extensions")!.
 }
 ```
 
-Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. Other constraints (SIZE, FROM, unions, single values) are not checked, and no constraint is checked without a strict option or when encoding. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
+Values of open types (information object fields, parameterized types), of types from modules not given, of REAL, EXTERNAL and EMBEDDED PDV are kept as nodes. The other constraints are checked with `DecodeOptions.CheckConstraints` (below), and none is checked when encoding. The character sets of PrintableString, IA5String and the like are checked only with `RequireDer`/`RequireCer` (chapter 6), also under implicit tags. An OPTIONAL ANY or open type followed by other components takes the next value, whatever its tag.
 
 ### 13. Encoding with a schema
 
@@ -630,12 +648,32 @@ byte[] der = shop.Encode("Order", new Dictionary<string, object?>
 | OCTET STRING | `byte[]` |
 | OBJECT IDENTIFIER, RELATIVE-OID, character strings | `string` |
 | UTCTime, GeneralizedTime | `DateTimeOffset`, or `DateTime` (taken as UTC if its `Kind` is unspecified) |
-| ANY, open types, REAL, EXTERNAL... | A `Node`, or the encoded bytes |
+| REAL | `double`, `float`, `decimal`, `int`, `long`; or a `Node` |
+| ANY, open types, EXTERNAL... | A `Node`, or the encoded bytes |
+| Any type | A value read with `AsDynamic()` |
 | Any type | An `Asn1Element` decoded before |
 
 Absent OPTIONAL components are left out of the dictionary (or given as `null`). DEFAULT components can be left out too; a value equal to the DEFAULT is not written (X.690 11.5). For a BIT STRING without named bits, trailing zero bits are part of the value: `'1010'B` is not the DEFAULT `'101'B`. A BIT STRING with named bits is always written without trailing zero bits (11.2.2), whether it is given as bit names, a `BitString` or `byte[]`: `new[] { "read", "exec" }` and `new BitString([0xA0], 0)` both give `03 02 05 A0`. With a SIZE constraint the bits are written as given, because the constraint can require trailing zeros. A missing required component, an unknown named number or an invalid value throw `ArgumentException`, naming the path: `Order: component customer is missing.`
 
 `Encode` also takes an `Asn1Type`, and a third argument for the rules: `shop.Encode("Item", value, EncodingRules.Cer)`.
+
+**From dynamic values.** A SEQUENCE or SET can also be an `ExpandoObject` (it is a dictionary of its members), so a value can be built with `dynamic`, and values read with `AsDynamic()` can be put in it:
+
+```csharp
+dynamic item = new ExpandoObject();
+item.code = "A-100";
+item.quantity = 2;
+
+dynamic order = new ExpandoObject();
+order.id = 42;
+order.customer = "Mario Rossi";
+order.status = "shipped";
+order.items = new List<object> { item };
+
+byte[] der = shop.Encode("Order", (object)order);
+```
+
+Keys that are not ASN.1 names are matched as in chapter 12: `ship_to`, `shipTo` and `ShipTo` are `ship-to`; a key that matches no component throws `ArgumentException`. A CHOICE can be a dictionary or an `ExpandoObject` with one member, the alternative. Anonymous types (`new { id = 42 }`) are not accepted: reading them needs reflection.
 
 **Changing a decoded value.** Elements are read-only. Give `Encode` a dictionary that mixes decoded elements and new values:
 
@@ -698,7 +736,7 @@ The generator needs the .NET 8 SDK (8.0.100) or Visual Studio 17.8, or later; th
 
 Each module gets a namespace (`MyApp.Asn1.Shop`), with:
 
-* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)` and `Encode(EncodingRules rules = Der)`;
+* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)`, `static Decode(data, options, maxDepth, maxNodes)` (the limits of chapter 8) and `Encode(EncodingRules rules = Der)`;
 * an enum per ENUMERATED and per BIT STRING with named bits;
 * a static class named after the module (`ShopModule`) with the OBJECT IDENTIFIER values as `const string`, the INTEGER values as `const long`, and `Decode...`/`Encode...` methods for every type, also those that have no class (`ShopModule.EncodeStatus(Status.Delivered)`).
 
@@ -818,6 +856,7 @@ The classes are generated from the modules embedded in the assembly, and decode 
 The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with no dependencies. The same API is available on all of them.
 
 * **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included. The one exception is `Asn1Element.AsDynamic()`, for the `dynamic` keyword: it is marked as not AOT and not trimming safe, so the compiler warns only where it is called.
+  The examples are published with Native AOT and run by the tests workflow at every push.
 * **Trimming** (.NET 6 and later): the library is marked trimmable and passes the trim analyzer.
 * **Debugging**: the PDBs are embedded in the assemblies, with the sources; from 2.0.3 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
 
@@ -843,6 +882,7 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 | `NoData`     | The data has tags and lengths only, without contents (e.g. EMV data object lists). |
 | `RequireDer` | Data must be valid DER. |
 | `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
+| `CheckConstraints` | With a schema: values must satisfy the value and SIZE constraints of their types. |
 
 ### Object MiniBer.Encoder
 | Method | Return type | Description |
@@ -917,6 +957,7 @@ A `List<Node>`, with:
 | `Node.Integer(long value)`, `Node.Integer(BigInteger value)` | INTEGER |
 | `Node.Enumerated(int value)` | ENUMERATED |
 | `Node.Null()` | NULL |
+| `Node.Real(double value)` | REAL |
 | `Node.BitString(BitString value)`, `Node.BitString(byte[] bytes, int unusedBits = 0)` | BIT STRING |
 | `Node.OctetString(byte[] value)` | OCTET STRING |
 | `Node.ObjectIdentifier(string value)` | OBJECT IDENTIFIER |
@@ -935,6 +976,7 @@ A `List<Node>`, with:
 | `ReadInt32()`, `ReadInt64()` | `int`, `long` | INTEGER (throws if it doesn't fit) |
 | `ReadEnumerated()` | `int` | ENUMERATED |
 | `ReadNull()` | | NULL |
+| `ReadReal()` | `double` | REAL |
 | `ReadBitString()` | `BitString` | BIT STRING (primitive or constructed) |
 | `ReadOctetString()` | `byte[]` | OCTET STRING (primitive or constructed) |
 | `ReadObjectIdentifier()` | `string` | OBJECT IDENTIFIER, dotted (`1.2.840.113549`) |
@@ -991,7 +1033,7 @@ A `List<Node>`, with:
 
 `definedBy` is an `IReadOnlyDictionary<string, Asn1Type>`.
 
-`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
+`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Real`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
 
 `Asn1Element.AsDynamic()` gives the value for the C# `dynamic` keyword: an `Asn1Dynamic` (members by component name, plus `Element` and `Choice`) for SEQUENCE, SET and CHOICE, a list for SEQUENCE OF and SET OF, plain values for the other types (chapter 12).
 
