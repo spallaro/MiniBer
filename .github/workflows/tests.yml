@@ -31,8 +31,9 @@ jobs:
         run: dotnet test MiniBer.sln --no-build
 
       # The examples use the library and the generated classes: published with Native AOT and run,
-      # they show that both work without a JIT.
+      # they show that both work without a JIT. Their output must be the expected one.
       - name: Native AOT
         run: |
           dotnet publish MiniBer.Examples/MiniBer.Examples.csproj -f net8.0 -r win-x64 -c Release -o aot
-          .\aot\MiniBer.Examples.exe
+          .\aot\MiniBer.Examples.exe --verify MiniBer.Examples\expected-output.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

@@ -6,6 +6,11 @@ namespace MiniBer.Examples
     /// <summary>
     /// One example per chapter of the guide in README.md. Run with: dotnet run -f net8.0
     /// </summary>
+    /// <remarks>
+    /// With "--verify expected-output.txt" the output is compared with that file, and the exit code
+    /// says whether it matches: the tests workflow runs it this way after publishing with Native AOT.
+    /// "--write expected-output.txt" writes the file again, after the examples change.
+    /// </remarks>
     internal class Program
     {
         // The module of chapters 11 to 14 (also in Schemas/Shop.asn, for the generated classes).
@@ -272,10 +277,40 @@ namespace MiniBer.Examples
             Rejected("status 77", () => Order.Decode([0x30, 0x0B, 0x80, 0x01, 0x01, 0x81, 0x01, 0x58, 0x83, 0x01, 0x4D, 0xA4, 0x00]));
         }
 
-        static void Main(string[] args)
+        // Chapters 5, 9 and 12: REAL values, and the constraints of the schema.
+        private static void Example13()
         {
-            Console.OutputEncoding = System.Text.Encoding.UTF8;
+            Title("Example 13: REAL values and constraints");
 
+            byte[] real = MiniBer.Encoder.Encode(MiniBer.Node.Real(1.5));
+            double back = MiniBer.Decoder.Decode(real)[0].ReadReal();
+            Console.WriteLine($"─ Node.Real(1.5): {real.ToHexString(true)}, read back: {back.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+
+            Asn1Schema lab = Asn1Schema.Parse(@"
+                Lab DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+                    Sample ::= SEQUENCE {
+                        name   UTF8String (SIZE (1..8)),
+                        weight REAL,
+                        grade  INTEGER (1 | 3 | 5..7)
+                    }
+                END");
+            byte[] Sample(string name, int grade) => lab.Encode("Sample", new Dictionary<string, object?>
+            {
+                ["name"] = name,
+                ["weight"] = 0.25,
+                ["grade"] = grade,
+            });
+
+            Asn1Element sample = lab.Decode(Sample("S-1", 5), "Sample", MiniBer.DecodeOptions.CheckConstraints);
+            Console.WriteLine($"─ name {sample["name"]!.Text}, weight {sample["weight"]!.Real.ToString(System.Globalization.CultureInfo.InvariantCulture)}, grade {sample["grade"]!.Int32}");
+
+            Rejected("grade 4, without the option", () => lab.Decode(Sample("S-1", 4), "Sample"));
+            Rejected("grade 4, CheckConstraints", () => lab.Decode(Sample("S-1", 4), "Sample", MiniBer.DecodeOptions.CheckConstraints));
+            Rejected("a name of 9 characters", () => lab.Decode(Sample("SAMPLE-01", 5), "Sample", MiniBer.DecodeOptions.CheckConstraints));
+        }
+
+        private static void RunAll()
+        {
             Example01();
             MiniBer.Nodes nodes = Example02();
             Example03(nodes);
@@ -288,6 +323,51 @@ namespace MiniBer.Examples
             Asn1Schema shop = Example10();
             byte[] der = Example11(shop);
             Example12(der);
+            Example13();
+        }
+
+        static int Main(string[] args)
+        {
+            Console.OutputEncoding = System.Text.Encoding.UTF8;
+
+            if (args.Length != 2 || (args[0] != "--verify" && args[0] != "--write"))
+            {
+                RunAll();
+                return 0;
+            }
+
+            // The output is captured by the program itself, so that the comparison doesn't depend on
+            // how a shell redirects and decodes it.
+            var console = Console.Out;
+            var captured = new StringWriter();
+            Console.SetOut(captured);
+            RunAll();
+            Console.SetOut(console);
+            string actual = captured.ToString().Replace("\r\n", "\n");
+
+            if (args[0] == "--write")
+            {
+                File.WriteAllText(args[1], actual);
+                Console.WriteLine($"Written: {args[1]}");
+                return 0;
+            }
+
+            string[] expected = File.ReadAllText(args[1]).Replace("\r\n", "\n").Split('\n');
+            string[] lines = actual.Split('\n');
+            for (int i = 0; i < Math.Max(expected.Length, lines.Length); i++)
+            {
+                string want = i < expected.Length ? expected[i] : "<nothing>";
+                string got = i < lines.Length ? lines[i] : "<nothing>";
+                if (want != got)
+                {
+                    Console.WriteLine($"The output differs at line {i + 1}.");
+                    Console.WriteLine($"  expected: {want}");
+                    Console.WriteLine($"  found:    {got}");
+                    return 1;
+                }
+            }
+            Console.WriteLine($"The output is the expected one ({lines.Length} lines).");
+            return 0;
         }
     }
 }
