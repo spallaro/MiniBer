@@ -243,7 +243,26 @@ namespace MiniBer.Schema
                         pos += 2;
                         if (Peek().Is("CLASS"))
                         {
-                            throw new UnsupportedAssignment($"Information object class {first.Text} is not supported: skipped.");
+                            Asn1Class parsed;
+                            try
+                            {
+                                parsed = ParseClass(first);
+                            }
+                            catch (Asn1SchemaException ex)
+                            {
+                                // A form of class definition that is not understood: the module is still read.
+                                syntaxHalf = 0;
+                                throw new UnsupportedAssignment($"Information object class {first.Text} is not supported ({ex.Message.TrimEnd('.')}): skipped.");
+                            }
+                            if (module!.classes.ContainsKey(first.Text) || module.types.ContainsKey(first.Text))
+                            {
+                                throw Error($"{first.Text} is defined twice.", first);
+                            }
+                            module.classes[first.Text] = parsed;
+                            // Objects and object sets are not read yet: where the class is used as a
+                            // type (ext EXTENSION ::= { ... }), it still stands for something skipped.
+                            module.unsupportedNames.Add(first.Text);
+                            return;
                         }
                         var type = ParseType();
                         type.Name = first.Text;
@@ -294,9 +313,216 @@ namespace MiniBer.Schema
             }
         }
 
+        // ---------------------------------------------------------------
+        // Information object classes (X.681 9 and 10).
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// CLASS "{" field "," ... "}" [ WITH SYNTAX "{" ... "}" ]
+        /// </summary>
+        private Asn1Class ParseClass(Asn1Token name)
+        {
+            Expect("CLASS");
+            Expect("{");
+            var fields = new List<Asn1ClassField>();
+            do
+            {
+                var field = ParseClassField();
+                if (fields.Any(f => f.Name == field.Name))
+                {
+                    throw Error($"Field &{field.Name} is defined twice.", Peek());
+                }
+                fields.Add(field);
+            }
+            while (Accept(","));
+            Expect("}");
+
+            List<Asn1SyntaxItem>? syntax = null;
+            if (Accept("WITH"))
+            {
+                Expect("SYNTAX");
+                Expect("{");
+                syntax = ParseSyntaxItems("}");
+                foreach (var item in AllSyntaxFields(syntax))
+                {
+                    if (fields.All(f => f.Name != item))
+                    {
+                        throw Error($"WITH SYNTAX names &{item}, which is not a field of the class.", name);
+                    }
+                }
+            }
+            return new Asn1Class(name.Text, module!, fields, syntax, name.Line, name.Column);
+        }
+
+        private static IEnumerable<string> AllSyntaxFields(IEnumerable<Asn1SyntaxItem> items)
+        {
+            foreach (var item in items)
+            {
+                if (item.Field != null) yield return item.Field;
+                if (item.Group != null)
+                {
+                    foreach (var inner in AllSyntaxFields(item.Group)) yield return inner;
+                }
+            }
+        }
+
+        /// <summary>
+        /// A field: its name says whether it holds one thing (lower case: a value or an object) or a
+        /// type or a set (upper case); what follows says of what.
+        /// </summary>
+        private Asn1ClassField ParseClassField()
+        {
+            Expect("&");
+            var name = ExpectIdentifier("a field name");
+            bool upper = char.IsUpper(name.Text[0]);
+            var field = new Asn1ClassField(name.Text, upper ? Asn1FieldKind.Type : Asn1FieldKind.FixedTypeValue, name.Line, name.Column);
+            bool ends = Peek().Is(",") || Peek().Is("}") || Peek().Is("OPTIONAL") || Peek().Is("DEFAULT");
+
+            if (upper && ends)
+            {
+                // &Type [OPTIONAL | DEFAULT Type]
+                if (Accept("OPTIONAL"))
+                {
+                    field.IsOptional = true;
+                }
+                else if (Accept("DEFAULT"))
+                {
+                    field.HasDefault = true;
+                    field.DefaultType = ParseType();
+                }
+                return field;
+            }
+
+            if (Peek().Is("&"))
+            {
+                // The type is the one held by another field: &value &Type, &Values &Type.
+                field.Kind = upper ? Asn1FieldKind.VariableTypeValueSet : Asn1FieldKind.VariableTypeValue;
+                var path = new System.Text.StringBuilder();
+                do
+                {
+                    Expect("&");
+                    path.Append(path.Length > 0 ? ".&" : "&").Append(ExpectIdentifier("a field name").Text);
+                }
+                while (Accept("."));
+                field.TypeField = path.ToString();
+            }
+            else
+            {
+                // A type, or the name of a class: which one is known when the modules are resolved.
+                field.Kind = upper ? Asn1FieldKind.ValueSet : Asn1FieldKind.FixedTypeValue;
+                field.Type = ParseType();
+                if (!upper && Accept("UNIQUE"))
+                {
+                    field.IsUnique = true;
+                }
+            }
+
+            if (Accept("OPTIONAL"))
+            {
+                field.IsOptional = true;
+            }
+            else if (Accept("DEFAULT"))
+            {
+                field.HasDefault = true;
+                if (upper)
+                {
+                    // A value set or an object set: kept out of the model.
+                    SkipBalanced("{", "}");
+                }
+                else
+                {
+                    field.DefaultValue = ParseValue();
+                }
+            }
+            return field;
+        }
+
+        // "[[" and "]]" are single tokens for the lexer (version brackets); in a WITH SYNTAX they are
+        // two brackets each. This is 1 when the first half of such a token was already taken.
+        private int syntaxHalf;
+
+        private string SyntaxSymbol()
+        {
+            var t = Peek();
+            if (t.Is("[[") || t.Is("]]"))
+            {
+                string half = t.Text.Substring(0, 1);
+                if (syntaxHalf == 0)
+                {
+                    syntaxHalf = 1;
+                }
+                else
+                {
+                    syntaxHalf = 0;
+                    pos++;
+                }
+                return half;
+            }
+            pos++;
+            return t.Kind == Asn1TokenKind.Symbol ? t.Text : "";
+        }
+
+        /// <summary>
+        /// The items of a WITH SYNTAX, up to the closing "}" or "]": words in capital letters and
+        /// commas, &amp;fields, and optional groups in brackets.
+        /// </summary>
+        private List<Asn1SyntaxItem> ParseSyntaxItems(string close)
+        {
+            Enter(Peek());
+            try
+            {
+                var items = new List<Asn1SyntaxItem>();
+                while (true)
+                {
+                    var t = Peek();
+                    if (t.Kind == Asn1TokenKind.EndOfText)
+                    {
+                        throw Error("WITH SYNTAX not closed.", t);
+                    }
+                    if (t.Kind == Asn1TokenKind.Identifier)
+                    {
+                        if (t.Text.Any(char.IsLower))
+                        {
+                            throw Error($"A word of a WITH SYNTAX is in capital letters, found {t}.", t);
+                        }
+                        pos++;
+                        items.Add(new Asn1SyntaxItem(t.Text, null, null));
+                        continue;
+                    }
+                    string symbol = SyntaxSymbol();
+                    if (symbol == close)
+                    {
+                        if (items.Count == 0)
+                        {
+                            throw Error("An empty WITH SYNTAX or optional group.", t);
+                        }
+                        return items;
+                    }
+                    switch (symbol)
+                    {
+                        case "&":
+                            items.Add(new Asn1SyntaxItem(null, ExpectIdentifier("a field name").Text, null));
+                            break;
+                        case ",":
+                            items.Add(new Asn1SyntaxItem(",", null, null));
+                            break;
+                        case "[":
+                            items.Add(new Asn1SyntaxItem(null, null, ParseSyntaxItems("]")));
+                            break;
+                        default:
+                            throw Error($"Unexpected {t} in a WITH SYNTAX.", t);
+                    }
+                }
+            }
+            finally
+            {
+                nesting--;
+            }
+        }
+
         private void AddType(Asn1Token name, Asn1Type type)
         {
-            if (module!.types.ContainsKey(name.Text))
+            if (module!.types.ContainsKey(name.Text) || module.classes.ContainsKey(name.Text))
             {
                 throw Error($"Type {name.Text} is defined twice.", name);
             }

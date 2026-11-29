@@ -320,6 +320,11 @@ namespace MiniBer.Schema
         public IReadOnlyDictionary<string, Asn1ValueAssignment> Values => values;
 
         /// <summary>
+        /// Information object classes (X.681), by name.
+        /// </summary>
+        public IReadOnlyDictionary<string, Asn1Class> Classes => classes;
+
+        /// <summary>
         /// Imported symbols, with the name of the module they come from.
         /// </summary>
         public IReadOnlyDictionary<string, string> Imports => imports;
@@ -335,6 +340,7 @@ namespace MiniBer.Schema
         internal readonly Dictionary<string, Asn1Type> types = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Asn1ValueAssignment> values = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, string> imports = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1Class> classes = new(StringComparer.Ordinal);
 
         /// <summary>
         /// Names of skipped assignments (classes, object sets, parameterized assignments, MACROs):

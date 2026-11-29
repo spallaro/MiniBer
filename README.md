@@ -463,11 +463,13 @@ The model, to explore a schema:
 
 | Object | Members |
 |--------|---------|
-| `Asn1Schema` | `Modules`, `Diagnostics`, `GetModule(name)`, `GetType(name)`/`TryGetType`, `GetValue(name)`/`TryGetValue` (by `Name` or `Module.Name`) |
-| `Asn1Module` | `Name`, `ObjectIdentifier`, `TagDefault`, `ExtensibilityImplied`, `Types`, `Values`, `Imports` |
+| `Asn1Schema` | `Modules`, `Diagnostics`, `GetModule(name)`, `GetType(name)`/`TryGetType`, `GetValue(name)`/`TryGetValue`, `GetClass(name)`/`TryGetClass` (by `Name` or `Module.Name`) |
+| `Asn1Module` | `Name`, `ObjectIdentifier`, `TagDefault`, `ExtensibilityImplied`, `Types`, `Values`, `Classes`, `Imports` |
 | `Asn1Type` | `Kind` (`Asn1TypeKind`), `Name`, `Module`, `UniversalType`, `Tag` and `TagMode` (here, after automatic tagging: `[0] IMPLICIT`), `Components`, `IsExtensible`, `ElementType` (SEQUENCE OF, SET OF), `NamedNumbers` (INTEGER, ENUMERATED, BIT STRING), `DefinedBy`, `Constraint` (as text, e.g. `(0..4294967295)`), `ReferenceName`, `Target` and `Resolve()` for references, `Line`, `Column` |
 | `Asn1Component` | `Name`, `Type`, `IsOptional`, `DefaultValue`, `IsExtensionAddition`, `CanBeAbsent` |
 | `Asn1ValueAssignment` | `Name`, `Type`, `Value` (`Asn1Value`: `Kind`, `Text`, `Number`, `ObjectIdentifier`, `Elements`), `Module` |
+| `Asn1Class` | `Name`, `Module`, `Fields`, `GetField(name)`, `Syntax` (the `WITH SYNTAX`, as `Asn1SyntaxItem`: `Literal`, `Field` or `Group`), `Line`, `Column` |
+| `Asn1ClassField` | `Name` (without the `&`), `Kind` (`Asn1FieldKind`), `Type`, `TypeField`, `ClassName` and `Class`, `IsUnique`, `IsOptional`, `HasDefault`, `DefaultValue`, `DefaultType`, `CanBeAbsent` |
 
 `shop.GetType("Status").NamedNumbers` gives `received(0), shipped(1), delivered(2)`; the `status` component of `Order` is a reference (`Kind` `Reference`, `ReferenceName` `Status`) that `Resolve()` turns into the ENUMERATED type.
 
@@ -479,13 +481,36 @@ Supported:
 * `IMPORTS` between the given modules, `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
 * Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
 * Constraints are kept as text (`Asn1Type.Constraint`), not checked.
+* Information object classes (X.681): the definition of a class is read, with its fields and its `WITH SYNTAX`, and kept in the schema. Nothing uses it yet when decoding: see below.
 
-Not supported, reported in `Asn1Schema.Diagnostics` without failing: information object classes and object sets (X.681), constraints with table references (X.682), parameterization (X.683), MACRO. Types depending on them (`CLASS.&field`, `Type{...}`, `INSTANCE OF`) become `Asn1TypeKind.OpenType`. Information objects (values of a class, e.g. `rsa ALGORITHM ::= {...}`, also of `TYPE-IDENTIFIER`) are skipped. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
+An information object class describes the rows of a table: in the modules of RFC 5912, the extensions a certificate can have, each with its identifier and the type of its value.
+
+```csharp
+var pkix = Asn1Schema.Parse(@"
+    M DEFINITIONS ::= BEGIN
+        EXTENSION ::= CLASS {
+            &id        OBJECT IDENTIFIER UNIQUE,
+            &ExtnType,
+            &Critical  BOOLEAN DEFAULT {TRUE | FALSE}
+        } WITH SYNTAX { SYNTAX &ExtnType IDENTIFIED BY &id [CRITICALITY &Critical] }
+    END");
+
+Asn1Class extension = pkix.GetClass("EXTENSION");
+foreach (Asn1ClassField field in extension.Fields)
+{
+    Console.WriteLine($"{field.Name}: {field.Kind}"); // id: FixedTypeValue, ExtnType: Type, Critical: ValueSet
+}
+bool unique = extension.GetField("&id")!.IsUnique;    // true: &id identifies the row
+```
+
+The kind of a field (`Asn1FieldKind`) is `Type` (`&Type`), `FixedTypeValue` (`&id OBJECT IDENTIFIER`), `VariableTypeValue` (`&value &Type`), `ValueSet` (`&Values INTEGER`), `VariableTypeValueSet` (`&Values &Type`), `Object` (`&algorithm ALGORITHM`) or `ObjectSet` (`&Algorithms ALGORITHM`).
+
+Not supported, reported in `Asn1Schema.Diagnostics` without failing: information objects and object sets (X.681), constraints with table references (X.682), parameterization (X.683), MACRO. Types depending on them (`CLASS.&field`, `Type{...}`, `INSTANCE OF`) become `Asn1TypeKind.OpenType`. Information objects (values of a class, e.g. `rsa ALGORITHM ::= {...}`, also of `TYPE-IDENTIFIER`) are skipped, and so is a class whose definition is not understood. Imports from modules that were not given are reported too: their type references have a null `Target`, and values depending on them have a null `ObjectIdentifier`/`Number`.
 
 ```csharp
 foreach (Asn1Diagnostic d in schema.Diagnostics)
 {
-    Console.WriteLine(d); // Information object class ALGORITHM is not supported: skipped. (module M, line 2, column 3)
+    Console.WriteLine(d); // Information object rsa is not supported: skipped. (module M, line 2, column 3)
 }
 ```
 
@@ -931,7 +956,7 @@ byte[] der = keyUsage.Encode(); // 30 0B 06 03 55 1D 0F 04 04 03 02 02 84
 | Id | Severity | Meaning |
 |----|----------|---------|
 | MBG001 | Error | ASN.1 error: syntax, unknown type, invalid value. |
-| MBG002 | Warning | Construct not supported (information object classes, parameterization...), or an import from a module not given. |
+| MBG002 | Warning | Construct not supported (information objects, parameterization...), or an import from a module not given. |
 | MBG003 | Warning | Part of a type not generated, e.g. a second component without a name. |
 | MBG900 | Error | The generator itself failed: please report it. |
 
@@ -1125,6 +1150,7 @@ All the properties are read-only: nodes are made by the decoder and by the facto
 | `Diagnostics` | `IReadOnlyList<Asn1Diagnostic>` | Unsupported constructs, imports from missing modules (`Message`, `ModuleName`, `Line`, `Column`). |
 | `GetType(string name)`, `TryGetType(...)` | `Asn1Type` | A type by `Name` or `Module.Name`. |
 | `GetValue(string name)`, `TryGetValue(...)` | `Asn1ValueAssignment` | A value by `name` or `Module.name`. |
+| `GetClass(string name)`, `TryGetClass(...)` | `Asn1Class` | An information object class by `NAME` or `Module.NAME`. |
 | `GetModule(string name)` | `Asn1Module?` | A module by name. |
 | `Decode(byte[] data, string typeName, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Decodes data as a value of the type. |
 | `Decode(byte[] data, Asn1Type type, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Same, with the type. |

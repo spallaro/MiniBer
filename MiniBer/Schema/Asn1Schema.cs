@@ -106,6 +106,19 @@ namespace MiniBer.Schema
         public bool TryGetValue(string name, out Asn1ValueAssignment? value) =>
             TryFind(name, m => m.values, out value, out _);
 
+        /// <summary>
+        /// An information object class by name: "CLASS" (defined in a single module) or "Module.CLASS".
+        /// </summary>
+        /// <exception cref="KeyNotFoundException">No such class, or "CLASS" is defined in more modules.</exception>
+        public Asn1Class GetClass(string name) =>
+            TryFind(name, m => m.classes, out var found, out var error) ? found! : throw new KeyNotFoundException(error);
+
+        /// <summary>
+        /// An information object class by name: "CLASS" (defined in a single module) or "Module.CLASS".
+        /// </summary>
+        public bool TryGetClass(string name, out Asn1Class? found) =>
+            TryFind(name, m => m.classes, out found, out _);
+
         private bool TryFind<T>(string name, Func<Asn1Module, Dictionary<string, T>> table, out T? found, out string error)
             where T : class
         {
@@ -164,9 +177,20 @@ namespace MiniBer.Schema
                     }
                 }
 
+                // The fields of the classes: a field written with the name of a class holds objects, not
+                // values. Known only now that every module is there.
+                foreach (var module in schema.modules)
+                {
+                    foreach (var field in module.classes.Values.SelectMany(c => c.fields))
+                    {
+                        ClassifyField(field, module);
+                    }
+                }
+
                 // 1. References.
                 foreach (var module in schema.modules)
                 {
+                    foreach (var type in ClassTypes(module)) Walk(type, LinkReference);
                     foreach (var type in module.types.Values) Walk(type, LinkReference);
                     foreach (var value in module.values.Values) Walk(value.Type, LinkReference);
                 }
@@ -187,6 +211,7 @@ namespace MiniBer.Schema
                 // 2. COMPONENTS OF and automatic tagging (needs the referenced SEQUENCEs).
                 foreach (var module in schema.modules)
                 {
+                    foreach (var type in ClassTypes(module)) Walk(type, Expand);
                     foreach (var type in module.types.Values) Walk(type, Expand);
                     foreach (var value in module.values.Values) Walk(value.Type, Expand);
                 }
@@ -194,6 +219,7 @@ namespace MiniBer.Schema
                 // 3. Tag modes, named numbers.
                 foreach (var module in schema.modules)
                 {
+                    foreach (var type in ClassTypes(module)) Walk(type, Finish);
                     foreach (var type in module.types.Values) Walk(type, Finish);
                     foreach (var value in module.values.Values) Walk(value.Type, Finish);
                 }
@@ -267,6 +293,59 @@ namespace MiniBer.Schema
                     return true;
                 }
                 return false;
+            }
+
+            /// <summary>
+            /// The types written in the fields of the classes of a module.
+            /// </summary>
+            private static IEnumerable<Asn1Type> ClassTypes(Asn1Module module)
+            {
+                foreach (var field in module.classes.Values.SelectMany(c => c.fields))
+                {
+                    if (field.Type != null) yield return field.Type;
+                    if (field.DefaultType != null) yield return field.DefaultType;
+                }
+            }
+
+            /// <summary>
+            /// X.681 9.9, 9.11: a field followed by the name of a class is an object field (lower
+            /// case) or an object set field (upper case).
+            /// </summary>
+            private void ClassifyField(Asn1ClassField field, Asn1Module module)
+            {
+                if (field.Type is not { Kind: Asn1TypeKind.Reference, Tag: null } reference)
+                {
+                    return;
+                }
+                string name = reference.ReferenceName!;
+                Asn1Class? found = null;
+                bool isClass;
+                if (reference.ReferenceModule != null)
+                {
+                    isClass = schema.GetModule(reference.ReferenceModule)?.classes.TryGetValue(name, out found) == true;
+                }
+                else if (module.classes.TryGetValue(name, out found))
+                {
+                    isClass = true;
+                }
+                else if (!module.types.ContainsKey(name) && module.imports.TryGetValue(name, out var from) &&
+                         schema.GetModule(from)?.classes.TryGetValue(name, out found) == true)
+                {
+                    isClass = true;
+                }
+                else
+                {
+                    // The classes every module has (X.681 annex A and B).
+                    isClass = !module.types.ContainsKey(name) && name is "TYPE-IDENTIFIER" or "ABSTRACT-SYNTAX";
+                }
+                if (!isClass)
+                {
+                    return;
+                }
+                field.Kind = field.Kind == Asn1FieldKind.ValueSet ? Asn1FieldKind.ObjectSet : Asn1FieldKind.Object;
+                field.ClassName = name;
+                field.Class = found;
+                field.Type = null;
             }
 
             /// <summary>

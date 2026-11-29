@@ -429,7 +429,7 @@ namespace MiniBer.UnitTests
             Assert.IsFalse(schema.TryGetType("Param", out _));
 
             var messages = string.Join("\n", schema.Diagnostics.Select(d => d.Message));
-            StringAssert.Contains(messages, "Information object class ALGORITHM");
+            Assert.IsFalse(messages.Contains("Information object class ALGORITHM is not supported")); // classes are read
             StringAssert.Contains(messages, "Information object (set) SupportedAlgorithms");
             StringAssert.Contains(messages, "Parameterized assignment Param");
             StringAssert.Contains(messages, "MACRO OPERATION");
@@ -437,7 +437,8 @@ namespace MiniBer.UnitTests
             StringAssert.Contains(messages, "Information object rsa");
             StringAssert.Contains(messages, "Information object instance");
             Assert.IsFalse(schema.TryGetValue("rsa", out _));
-            Assert.AreEqual(3, schema.Diagnostics.Single(d => d.Message.Contains("Information object class ALGORITHM")).Line);
+            Assert.AreEqual(3, schema.GetClass("ALGORITHM").Line);
+            Assert.AreEqual(5, schema.Diagnostics.Single(d => d.Message.Contains("Information object (set) SupportedAlgorithms")).Line);
         }
 
         [TestMethod]
@@ -451,7 +452,7 @@ namespace MiniBer.UnitTests
                     S ::= SEQUENCE { algorithm ALGORITHM }
                 END");
 
-            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("X").Kind); // after a skipped CLASS on the same line
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("X").Kind); // after a CLASS on the same line
             Assert.AreEqual(Asn1TypeKind.OpenType, Component(schema.GetType("S"), "algorithm").Type.Resolve()!.Kind);
             Assert.IsFalse(schema.TryGetValue("sha", out _));
         }
