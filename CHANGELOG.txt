@@ -13,7 +13,7 @@ Breaking changes (the next version is 3.0.0; see "Upgrading from 2.x" in the REA
 Added
 - XML Encoding Rules (BASIC-XER, X.693): Asn1Schema.ToXml and FromXml, and ToXml() and FromXml(xml) on generated classes. A DTD is refused; nesting is limited to 64 levels. EXTENDED-XER is not supported.
 - Node.WithContents(bytes) and Node.WithNodes(nodes): copies of a node with other contents or other inner nodes, to change a tree. Nodes.Empty.
-- JSON Encoding Rules (JER, X.697): Asn1Schema.ToJson writes a decoded value, or a value given as for Encode, as JSON; Asn1Schema.FromJson reads it back, optionally checking the constraints. Generated classes get ToJson() and FromJson(json). The JSON reader and writer are part of the library: no dependency, AOT safe.
+- JSON Encoding Rules (JER, X.697): Asn1Schema.ToJson writes a decoded value, or a value given as for Encode, as JSON; Asn1Schema.FromJson reads it back, optionally checking the constraints. Generated classes get ToJson() and FromJson(json). The JSON reader and writer are part of the library: no dependency, AOT safe. Checked against the forms the asn1tools test suite expects for the same types and values, as is the XML of BASIC-XER.
 - DecodeOptions.NoCopy: the data is decoded where it is, without the copy the decoder otherwise makes; the nodes refer to the given array. Taken wherever DecodeOptions are: Decoder, Asn1Schema.Decode, generated classes.
 - Decoder.Decode(data, offset, count, options[, maxDepth, maxNodes]): a part of an array. Decoder.Decode(ReadOnlyMemory<byte>, ...) on .NET 6 and later. Asn1Schema.Decode(data, offset, count, ...).
 - Asn1Schema.Encode(type, value, rules, checkConstraints): the constraints of the schema checked before encoding, on request.

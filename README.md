@@ -734,7 +734,7 @@ string fromValues = shop.ToJson("Item", new Dictionary<string, object?> { ["code
 | CHOICE | An object with one member, the alternative: `{"cash":null}` |
 | BOOLEAN, NULL | `true`, `false`, `null` |
 | INTEGER | A number, of any size |
-| REAL | A number; `"INF"`, `"-INF"`, `"NAN"` and `"-0"` for the special values |
+| REAL | A number; `"INF"`, `"-INF"`, `"NaN"` and `"-0"` for the special values |
 | ENUMERATED | The name of the item: `"shipped"` (the number, for an item of a later version) |
 | OBJECT IDENTIFIER, character strings, time types | A string: `"1.2.840.113549"`, `"20261130100000Z"` |
 | OCTET STRING | Hexadecimal digits: `"01AB"` |
@@ -1179,7 +1179,7 @@ Other changes of behavior:
 
 `MiniBer.Examples` is a console program with one example per chapter of the guide (`dotnet run --project MiniBer.Examples -f net8.0`). Its output is in `MiniBer.Examples/expected-output.txt`: run it with `-- --verify expected-output.txt` to compare, and with `-- --write expected-output.txt` after changing the examples.
 
-`MiniBer.UnitTests` holds the tests (`dotnet test MiniBer.sln`). They include tests on altered data (`FuzzTests.cs`): valid data and ASN.1 modules with bytes changed at random, from a fixed seed, must give a value or the documented exception, never another one.
+`MiniBer.UnitTests` holds the tests (`dotnet test MiniBer.sln`). `InteropTests.cs` holds JSON and XML as another implementation writes them (the forms the test suite of [asn1tools](https://github.com/eerimoq/asn1tools) expects), which MiniBer must read and write the same. They also include tests on altered data (`FuzzTests.cs`): valid data and ASN.1 modules with bytes changed at random, from a fixed seed, must give a value or the documented exception, never another one.
 
 A GitHub Actions workflow (`.github/workflows/tests.yml`) builds the solution and runs the tests on Windows at every push and pull request; then it publishes the examples with Native AOT and checks their output.
 
