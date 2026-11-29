@@ -8,7 +8,7 @@ namespace MiniBer.Examples
     /// </summary>
     /// <remarks>
     /// With "--verify expected-output.txt" the output is compared with that file, and the exit code
-    /// says whether it matches: the tests workflow runs it this way after publishing with Native AOT.
+    /// says whether it matches: run this way after publishing with Native AOT, it checks the native build.
     /// "--write expected-output.txt" writes the file again, after the examples change.
     /// </remarks>
     internal class Program

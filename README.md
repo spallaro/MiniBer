@@ -955,7 +955,7 @@ The classes are generated from the modules embedded in the assembly, and decode 
 The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with no dependencies. The same API is available on all of them.
 
 * **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included. The one exception is `Asn1Element.AsDynamic()`, for the `dynamic` keyword: it is marked as not AOT and not trimming safe, so the compiler warns only where it is called.
-  The examples are published with Native AOT by the tests workflow at every push, and their output is compared with the expected one.
+  The examples publish as a Native AOT executable that checks its own output: see "Examples and tests".
 * **Trimming** (.NET 6 and later): the library is marked trimmable and passes the trim analyzer.
 * **Debugging**: the PDBs are embedded in the assemblies, with the sources; from 2.0.3 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
 
@@ -1181,7 +1181,17 @@ Other changes of behavior:
 
 `MiniBer.UnitTests` holds the tests (`dotnet test MiniBer.sln`). `InteropTests.cs` holds JSON and XML as another implementation writes them (the forms the test suite of [asn1tools](https://github.com/eerimoq/asn1tools) expects), which MiniBer must read and write the same. They also include tests on altered data (`FuzzTests.cs`): valid data and ASN.1 modules with bytes changed at random, from a fixed seed, must give a value or the documented exception, never another one.
 
-A GitHub Actions workflow (`.github/workflows/tests.yml`) builds the solution and runs the tests on Windows at every push and pull request; then it publishes the examples with Native AOT and checks their output.
+**Native AOT, locally.** The examples publish as a native executable for `net8.0` and `net10.0`; run with `--verify`, the executable checks its own output:
+
+```powershell
+$env:PATH += ";C:\Program Files (x86)\Microsoft Visual Studio\Installer"
+dotnet publish MiniBer.Examples -c Release -f net8.0 -r win-x64 -o aot
+.ot\MiniBer.Examples.exe --verify MiniBer.Examples\expected-output.txt
+```
+
+On Windows the native link step needs the Visual Studio C++ build tools, and `vswhere.exe` on the `PATH` (the first line; a Visual Studio Developer PowerShell already has it). No AOT or trim warning is expected.
+
+Tests and the Native AOT check are run locally, before every release: there is no CI workflow in the repository.
 
 ## Building the package
 
