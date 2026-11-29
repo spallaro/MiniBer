@@ -27,6 +27,7 @@ With a schema parsed at run time, values can also be read with the C# `dynamic` 
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a navigable schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: decode data into named, typed values (`Asn1Element`) and encode values from dictionaries, following the types of the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
+* **JSON**: values written and read as JSON with the JSON Encoding Rules (JER, X.697), from a schema or from generated classes.
 * **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode` (no reflection: trimming and AOT safe).
 * **Typed values**: read BOOLEAN, INTEGER (any size), ENUMERATED, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
@@ -698,6 +699,39 @@ byte[] der = shop.Encode("Order", (object)order);
 
 Keys that are not ASN.1 names are matched as in chapter 12: `ship_to`, `shipTo` and `ShipTo` are `ship-to`; a key that matches no component throws `ArgumentException`. A CHOICE can be a dictionary or an `ExpandoObject` with one member, the alternative. Anonymous types (`new { id = 42 }`) are not accepted: reading them needs reflection.
 
+**JSON.** `ToJson` writes a value with the JSON Encoding Rules (JER, X.697), and `FromJson` reads it back: a way to show ASN.1 values, to store them as text, or to exchange them with systems that speak JSON.
+
+```csharp
+Asn1Element order = shop.Decode(der, "Order");
+
+string json = shop.ToJson(order);
+// {"id":42,"customer":"Mario Rossi","status":"shipped","items":[{"code":"A-100","quantity":2},{"code":"B-200","quantity":1}],"payment":{"cash":null}}
+
+Asn1Element back = shop.FromJson(json, "Order");
+byte[] again = shop.Encode(back);                       // the same bytes as der
+
+string fromValues = shop.ToJson("Item", new Dictionary<string, object?> { ["code"] = "C-1", ["quantity"] = 3 }, indented: true);
+```
+
+| ASN.1 | JSON |
+|-------|------|
+| SEQUENCE, SET | An object; absent components, and those with their DEFAULT value, are left out |
+| SEQUENCE OF, SET OF | An array |
+| CHOICE | An object with one member, the alternative: `{"cash":null}` |
+| BOOLEAN, NULL | `true`, `false`, `null` |
+| INTEGER | A number, of any size |
+| REAL | A number; `"INF"`, `"-INF"`, `"NAN"` and `"-0"` for the special values |
+| ENUMERATED | The name of the item: `"shipped"` (the number, for an item of a later version) |
+| OBJECT IDENTIFIER, character strings, time types | A string: `"1.2.840.113549"`, `"20261130100000Z"` |
+| OCTET STRING | Hexadecimal digits: `"01AB"` |
+| BIT STRING | With a size fixed by a constraint, hexadecimal digits; otherwise `{"value":"A0","length":3}` |
+| ANY, open types | The value, if a `definedBy` table decoded it; otherwise the hexadecimal digits of its BER encoding |
+
+* `FromJson(json, type, DecodeOptions.CheckConstraints)` also checks the constraints of the schema.
+* Text that is not JSON, or not a value of the type, throws `Asn1ParseException`, with the path and the position: `Item.quantity: an integer expected, found a string (position 27).` Nesting is limited to 64 levels.
+* A value without its type has no JSON form in X.697: the hexadecimal BER encoding used for it here is this library's own choice, read back by `FromJson`. Components of a later version of an extensible type are left out of the JSON, and skipped when reading.
+* The JSON reader and writer are part of the library: no dependency, and nothing that Native AOT or trimming can't handle.
+
 **Changing a decoded value.** Elements are read-only. Give `Encode` a dictionary that mixes decoded elements and new values:
 
 ```csharp
@@ -759,7 +793,7 @@ The generator needs the .NET 8 SDK (8.0.100) or Visual Studio 17.8, or later; th
 
 Each module gets a namespace (`MyApp.Asn1.Shop`), with:
 
-* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)`, `static Decode(data, options, maxDepth, maxNodes)` (the limits of chapter 8) and `Encode(EncodingRules rules = Der)`;
+* a class per SEQUENCE, SET and CHOICE, with `static Decode(byte[] data, DecodeOptions options = None)`, `static Decode(data, options, maxDepth, maxNodes)` (the limits of chapter 8), `Encode(EncodingRules rules = Der)`, and `ToJson(bool indented = false)` and `static FromJson(string json, DecodeOptions options = None)` for the JSON form of chapter 13;
 * an enum per ENUMERATED and per BIT STRING with named bits;
 * a static class named after the module (`ShopModule`) with the OBJECT IDENTIFIER values as `const string`, the INTEGER values as `const long`, and `Decode...`/`Encode...` methods for every type, also those that have no class (`ShopModule.EncodeStatus(Status.Delivered)`).
 
@@ -1059,6 +1093,9 @@ A `List<Node>`, with:
 | `Encode(string typeName or Asn1Type type, object? value, EncodingRules rules, bool checkConstraints)` | `byte[]` | Same, checking the constraints first if asked. |
 | `Encode(Asn1Element element, EncodingRules rules = Der)` | `byte[]` | Encodes a decoded element again. |
 | `ToNode(Asn1Type type, object? value)` | `Node` | Builds the node of a value, to nest or encode later. |
+| `ToJson(Asn1Element element, bool indented = false)` | `string` | The value as JSON (JER). |
+| `ToJson(string typeName or Asn1Type type, object? value, bool indented = false)` | `string` | Same, from a value given as for `Encode`. |
+| `FromJson(string json, string typeName or Asn1Type type, DecodeOptions options = None)` | `Asn1Element` | Reads JSON (JER) as a value of the type. |
 
 `definedBy` is an `IReadOnlyDictionary<string, Asn1Type>`.
 

@@ -183,6 +183,45 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void FromJson_MutatedJson_ThrowsOnlyAsn1ParseException()
+        {
+            var schema = Rfc.Value;
+            var type = schema.GetType("PKIX1Explicit88.Certificate");
+            string json = schema.ToJson(schema.Decode(TestCertificates.SelfSignedDer(), type));
+            var random = new Random(20261130);
+            string[] pieces = ["{", "}", "[", "]", ",", ":", "\"", "\\", "null", "true", "1e999", "-", "0", "\\u12", " ", "\"INF\""];
+            int read = 0;
+
+            for (int i = 0; i < 1000; i++)
+            {
+                var text = new System.Text.StringBuilder(json);
+                int changes = random.Next(1, 4);
+                for (int c = 0; c < changes; c++)
+                {
+                    int at = random.Next(text.Length);
+                    switch (random.Next(3))
+                    {
+                        case 0: text.Remove(at, Math.Min(random.Next(1, 20), text.Length - at)); break;
+                        case 1: text.Insert(at, pieces[random.Next(pieces.Length)]); break;
+                        default: text[at] = (char)random.Next(0x20, 0x7F); break;
+                    }
+                }
+                try
+                {
+                    var element = schema.FromJson(text.ToString(), type, DecodeOptions.CheckConstraints);
+                    read++;
+                    _ = schema.ToJson(element);
+                }
+                catch (Asn1ParseException)
+                {
+                    // Rejected: fine.
+                }
+            }
+
+            Assert.IsTrue(read > 15, read.ToString());
+        }
+
+        [TestMethod]
         public void SchemaParse_MutatedModules_ThrowOnlyAsn1SchemaException()
         {
             var modules = Directory

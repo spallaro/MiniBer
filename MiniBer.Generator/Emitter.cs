@@ -162,7 +162,7 @@ namespace MiniBer.Generator
             switch (decl.Kind)
             {
                 case DeclKind.Sequence:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "UnknownExtensions" })
+                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "UnknownExtensions", "ToJson", "FromJson" })
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     bool unnamedSeen = false;
@@ -195,7 +195,7 @@ namespace MiniBer.Generator
                     break;
 
                 case DeclKind.Choice:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None" })
+                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None", "ToJson", "FromJson" })
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     decl.AlternativesEnum = Names.Unique("Alternatives", decl.UsedNames);
@@ -602,6 +602,14 @@ namespace MiniBer.Generator
             w.Line($"/// <summary>Encodes the value.</summary>");
             w.Line($"public byte[] Encode(global::MiniBer.EncodingRules rules = global::MiniBer.EncodingRules.Der) =>");
             w.Line($"    global::{rootNamespace}.{Holder}.Schema.Encode(AsnType, ToValue(), rules);");
+            w.Line();
+            w.Line($"/// <summary>The value as JSON, with the JSON Encoding Rules (X.697).</summary>");
+            w.Line($"public string ToJson(bool indented = false) =>");
+            w.Line($"    global::{rootNamespace}.{Holder}.Schema.ToJson(AsnType, ToValue(), indented);");
+            w.Line();
+            w.Line($"/// <summary>Reads JSON written with the JSON Encoding Rules.</summary>");
+            w.Line($"public static {decl.Name} FromJson(string json, global::MiniBer.DecodeOptions options = global::MiniBer.DecodeOptions.None) =>");
+            w.Line($"    FromElement(global::{rootNamespace}.{Holder}.Schema.FromJson(json, AsnType, options));");
             w.Line();
         }
 

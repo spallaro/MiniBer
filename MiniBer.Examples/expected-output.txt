@@ -93,3 +93,13 @@ Example 13: REAL values and constraints
 ─ grade 4, without the option: accepted
 ─ grade 4, CheckConstraints: Asn1ParseException: Sample.grade: the INTEGER is not allowed by the constraint (1 | 3 | 5..7) (offset 12).
 ─ a name of 9 characters: Asn1ParseException: Sample.name: the size 9 is not allowed by the constraint (SIZE (1..8)) (offset 2).
+
+Example 14: JSON
+─ {"id":42,"customer":"Mario Rossi","status":"shipped","items":[{"code":"A-100","quantity":2},{"code":"B-200","quantity":1}],"payment":{"cash":null}}
+─ back to DER, the same bytes: True
+{
+  "code": "C-300",
+  "quantity": 7
+}
+─ Item.FromJson: quantity 7
+─ a string for a number: Asn1ParseException: Item.quantity: an integer expected, found a string (position 27).

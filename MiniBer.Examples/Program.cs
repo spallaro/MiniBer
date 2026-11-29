@@ -309,6 +309,23 @@ namespace MiniBer.Examples
             Rejected("a name of 9 characters", () => lab.Decode(Sample("SAMPLE-01", 5), "Sample", MiniBer.DecodeOptions.CheckConstraints));
         }
 
+        // Chapter 13: the JSON Encoding Rules.
+        private static void Example14(Asn1Schema shop, byte[] der)
+        {
+            Title("Example 14: JSON");
+
+            Asn1Element order = shop.Decode(der, "Order");
+            string json = shop.ToJson(order);
+            Console.WriteLine($"─ {json}");
+
+            Asn1Element back = shop.FromJson(json, "Order");
+            Console.WriteLine($"─ back to DER, the same bytes: {shop.Encode(back).AsSpan().SequenceEqual(der)}");
+
+            Console.WriteLine(new Item { Code = "C-300", Quantity = 7 }.ToJson(indented: true));
+            Console.WriteLine($"─ Item.FromJson: quantity {Item.FromJson("{\"code\":\"C-300\",\"quantity\":7}").Quantity}");
+            Rejected("a string for a number", () => Item.FromJson("{\"code\":\"C-300\",\"quantity\":\"7\"}"));
+        }
+
         private static void RunAll()
         {
             Example01();
@@ -324,6 +341,7 @@ namespace MiniBer.Examples
             byte[] der = Example11(shop);
             Example12(der);
             Example13();
+            Example14(shop, der);
         }
 
         static int Main(string[] args)
