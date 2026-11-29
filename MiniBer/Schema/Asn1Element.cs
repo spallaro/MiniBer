@@ -208,7 +208,45 @@ namespace MiniBer.Schema
             ? s
             : throw NotA("OBJECT IDENTIFIER");
 
-        public DateTimeOffset Time => Read().Value is DateTimeOffset t ? t : throw NotA("UTCTime or GeneralizedTime");
+        /// <summary>
+        /// The value of a UTCTime or GeneralizedTime; also of a DATE (at midnight) and of a DATE-TIME,
+        /// which have no time zone and are given with offset 0.
+        /// </summary>
+        public DateTimeOffset Time => Read().Value is DateTimeOffset t
+            ? t
+            : Read().DateDigits(UniversalTypes.Date, 8, "yyyyMMdd") ??
+              Read().DateDigits(UniversalTypes.DateTime, 14, "yyyyMMddHHmmss") ??
+              throw NotA("UTCTime, GeneralizedTime, DATE or DATE-TIME");
+
+        /// <summary>
+        /// The value of a TIME-OF-DAY, as the time elapsed since midnight.
+        /// </summary>
+        public TimeSpan TimeOfDay => Read().DateDigits(UniversalTypes.TimeOfDay, 6, "HHmmss") is DateTimeOffset time
+            ? time.TimeOfDay
+            : throw NotA("TIME-OF-DAY");
+
+        /// <summary>
+        /// DATE, TIME-OF-DAY and DATE-TIME are kept as text in Value. Their digits are read with or
+        /// without the separators of the value notation ("1985-11-06" or "19851106"): encoders differ.
+        /// </summary>
+        private DateTimeOffset? DateDigits(UniversalTypes type, int digits, string format)
+        {
+            if (Kind != Asn1TypeKind.Time || Definition?.UniversalType != type || Value is not string text)
+            {
+                return null;
+            }
+            var compact = text.Replace("-", "").Replace(":", "").Replace("T", "");
+            if (compact.Length != digits ||
+                !DateTime.TryParseExact(compact, format, CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out var value))
+            {
+                // The text came from the data.
+                throw new Asn1ParseException(Node is Node node
+                    ? $"{Name}: invalid {Definition} value {text.ForMessage()} (offset {node.Offset})."
+                    : $"{Name}: invalid {Definition} value {text.ForMessage()}.");
+            }
+            return new DateTimeOffset(value, TimeSpan.Zero);
+        }
 
         internal string? TimeText { get; set; }
 

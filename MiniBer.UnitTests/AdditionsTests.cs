@@ -349,5 +349,107 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("30 03 02 01 01", Hex(schema.Encode("T", new Dictionary<string, object?> { ["ship-to"] = 1 })));
             Assert.ThrowsException<ArgumentException>(() => schema.Encode("T", new Dictionary<string, object?> { ["ship_to"] = 1 }));
         }
+
+        // ---------------------------------------------------------------
+        // Decoding a node with options.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void DecodeNode_WithOptions()
+        {
+            // An extension-like value: an OCTET STRING holding the encoding of S.
+            var schema = Asn1Schema.Parse(@"M DEFINITIONS IMPLICIT TAGS ::= BEGIN
+                S ::= SEQUENCE { n [0] INTEGER (1..10), flag [1] BOOLEAN DEFAULT FALSE }
+            END");
+            var type = schema.GetType("S");
+            Node Inner(string hex)
+            {
+                var outer = Decoder.Decode(Hex(hex))[0];
+                Assert.IsTrue(outer.TryParseSubNodes());
+                return outer.Nodes![0];
+            }
+
+            var valid = Inner("04 05 30 03 80 01 05");
+            Assert.AreEqual(5, schema.Decode(valid, type, DecodeOptions.RequireDer | DecodeOptions.CheckConstraints)["n"]!.Int32);
+
+            // flag written as FALSE, its DEFAULT: not DER, found with the schema.
+            var withDefault = Inner("04 08 30 06 80 01 05 81 01 00");
+            Assert.IsFalse(schema.Decode(withDefault, type)["flag"]!.Boolean);
+            Assert.IsFalse(schema.Decode(withDefault, type, DecodeOptions.None)["flag"]!.Boolean);
+            StringAssert.Contains(
+                Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(withDefault, type, DecodeOptions.RequireDer)).Message,
+                "equal to the DEFAULT");
+
+            // n = 11: out of its constraint.
+            var outOfRange = Inner("04 05 30 03 80 01 0B");
+            Assert.AreEqual(11, schema.Decode(outOfRange, type, DecodeOptions.None)["n"]!.Int32);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(outOfRange, type, DecodeOptions.CheckConstraints));
+
+            Assert.ThrowsException<ArgumentException>(() =>
+                schema.Decode(valid, type, DecodeOptions.RequireDer | DecodeOptions.RequireCer));
+            Assert.ThrowsException<ArgumentNullException>(() => schema.Decode(valid, null!, DecodeOptions.None));
+        }
+
+        // ---------------------------------------------------------------
+        // DATE, TIME-OF-DAY and DATE-TIME.
+        // ---------------------------------------------------------------
+
+        private static readonly Lazy<Asn1Schema> Dates = new(() => Asn1Schema.Parse(@"
+            M DEFINITIONS ::= BEGIN
+                D ::= DATE
+                T ::= TIME-OF-DAY
+                DT ::= DATE-TIME
+                G ::= GeneralizedTime
+            END"));
+
+        private static byte[] Tagged(int universal, string text) =>
+            Encoder.Encode(Node.Create(Tag.Universal((UniversalTypes)universal), System.Text.Encoding.ASCII.GetBytes(text)));
+
+        [TestMethod]
+        [DataRow("19851106")]   // without the separators of the value notation
+        [DataRow("1985-11-06")] // with them
+        public void Date_IsReadAsATime(string text)
+        {
+            var element = Dates.Value.Decode(Tagged(31, text), "D");
+
+            Assert.AreEqual(text, element.Text); // the text is still the value
+            Assert.AreEqual(new DateTimeOffset(1985, 11, 6, 0, 0, 0, TimeSpan.Zero), element.Time);
+        }
+
+        [TestMethod]
+        [DataRow("183023")]
+        [DataRow("18:30:23")]
+        public void TimeOfDay_IsReadAsATimeSpan(string text)
+        {
+            var element = Dates.Value.Decode(Tagged(32, text), "T");
+
+            Assert.AreEqual(new TimeSpan(18, 30, 23), element.TimeOfDay);
+            Assert.ThrowsException<InvalidOperationException>(() => element.Time); // not a date
+        }
+
+        [TestMethod]
+        [DataRow("19851106183023")]
+        [DataRow("1985-11-06T18:30:23")]
+        public void DateTime_IsReadAsATime(string text)
+        {
+            var element = Dates.Value.Decode(Tagged(33, text), "DT");
+
+            Assert.AreEqual(new DateTimeOffset(1985, 11, 6, 18, 30, 23, TimeSpan.Zero), element.Time);
+            Assert.ThrowsException<InvalidOperationException>(() => element.TimeOfDay);
+        }
+
+        [TestMethod]
+        public void Dates_InvalidText_ThrowsAsn1ParseException()
+        {
+            Assert.ThrowsException<Asn1ParseException>(() => Dates.Value.Decode(Tagged(31, "19851306"), "D").Time);   // month 13
+            Assert.ThrowsException<Asn1ParseException>(() => Dates.Value.Decode(Tagged(31, "1985"), "D").Time);
+            Assert.ThrowsException<Asn1ParseException>(() => Dates.Value.Decode(Tagged(32, "256000"), "T").TimeOfDay);
+            Assert.ThrowsException<Asn1ParseException>(() => Dates.Value.Decode(Tagged(33, "not a date"), "DT").Time);
+
+            // The other time types are as before.
+            var generalized = Dates.Value.Decode(Encoder.Encode(Node.GeneralizedTime(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero))), "G");
+            Assert.AreEqual(new DateTimeOffset(2026, 1, 2, 3, 4, 5, TimeSpan.Zero), generalized.Time);
+            Assert.ThrowsException<InvalidOperationException>(() => generalized.TimeOfDay);
+        }
     }
 }

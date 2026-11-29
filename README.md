@@ -492,7 +492,7 @@ string? paidWith = order["payment"]!.Choice;            // "cash"
 string code = order.Get("items")!.Items[1]["code"]!.Text; // "B-200"
 ```
 
-`Decode` also takes an `Asn1Type` instead of the type name, and `Decode(node, type)` decodes a node already decoded.
+`Decode` also takes an `Asn1Type` instead of the type name. `Decode(node, type)` decodes a node already decoded, e.g. the contents of an OCTET STRING after `TryParseSubNodes()`; `Decode(node, type, options)` does it with `RequireDer`, `RequireCer` or `CheckConstraints`, for the rules that need the schema.
 
 What an `Asn1Element` gives:
 
@@ -543,6 +543,8 @@ schema.Decode(data, "Key", DecodeOptions.CheckConstraints);
 * Generated classes take the option too: `Order.Decode(data, DecodeOptions.CheckConstraints)`. Without a schema (`Decoder.Decode`) it has no effect.
 
 **REAL.** A REAL value stays a node in `Value`; `Real` reads it as a `double`: `element["weight"]!.Real`.
+
+**DATE, TIME-OF-DAY, DATE-TIME.** Their value is the text (`Text`); `Time` reads a DATE (at midnight) and a DATE-TIME as a `DateTimeOffset` with offset 0, and `TimeOfDay` a TIME-OF-DAY as a `TimeSpan`. The digits are read with or without the separators of the value notation (`1985-11-06` or `19851106`). To encode them, give the text. DURATION is text only.
 
 **ANY DEFINED BY.** Without more information, an ANY value stays a node (`Value` is a `Node`). Pass `definedBy`, a table from the value of the identifying component (an OBJECT IDENTIFIER, or an INTEGER as text) to a type, to decode it:
 
@@ -856,7 +858,7 @@ The classes are generated from the modules embedded in the assembly, and decode 
 The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with no dependencies. The same API is available on all of them.
 
 * **Native AOT** (.NET 8 and 10): the library is marked AOT compatible, and nothing uses reflection, generated classes included. The one exception is `Asn1Element.AsDynamic()`, for the `dynamic` keyword: it is marked as not AOT and not trimming safe, so the compiler warns only where it is called.
-  The examples are published with Native AOT and run by the tests workflow at every push.
+  The examples are published with Native AOT by the tests workflow at every push, and their output is compared with the expected one.
 * **Trimming** (.NET 6 and later): the library is marked trimmable and passes the trim analyzer.
 * **Debugging**: the PDBs are embedded in the assemblies, with the sources; from 2.0.3 they also carry Source Link, so a debugger can step into the MiniBer sources on GitHub.
 
@@ -1026,6 +1028,7 @@ A `List<Node>`, with:
 | `Decode(byte[] data, Asn1Type type, DecodeOptions options = None, definedBy = null)` | `Asn1Element` | Same, with the type. |
 | `Decode(byte[] data, string typeName or Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes, definedBy = null)` | `Asn1Element` | Same, with the limits of `Decoder.Decode`. |
 | `Decode(Node node, Asn1Type type, definedBy = null)` | `Asn1Element` | Decodes an already decoded node. |
+| `Decode(Node node, Asn1Type type, DecodeOptions options, definedBy = null)` | `Asn1Element` | Same, with the strict rules that need the schema and the constraints. |
 | `Encode(string typeName, object? value, EncodingRules rules = Der)` | `byte[]` | Encodes a value of the type. |
 | `Encode(Asn1Type type, object? value, EncodingRules rules = Der)` | `byte[]` | Same, with the type. |
 | `Encode(Asn1Element element, EncodingRules rules = Der)` | `byte[]` | Encodes a decoded element again. |
@@ -1033,7 +1036,7 @@ A `List<Node>`, with:
 
 `definedBy` is an `IReadOnlyDictionary<string, Asn1Type>`.
 
-`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Real`, `Text`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
+`Asn1Element` has `Name`, `Type`, `Definition`, `Kind`, `Node`, `IsDefault`, `Value`; `Boolean`, `Integer`, `Int32`, `Int64`, `Real`, `Text`, `TimeOfDay`, `Bytes`, `Bits`, `NamedBits`, `NamedValue`, `ObjectIdentifier`, `Time`; `Fields` and `this[name]` (SEQUENCE, SET), `Items` (SEQUENCE OF, SET OF), `Choice` and `Chosen` (CHOICE), `DefinedValue` (ANY DEFINED BY), `UnknownExtensions`, and `Get("a.b.c")` for paths.
 
 `Asn1Element.AsDynamic()` gives the value for the C# `dynamic` keyword: an `Asn1Dynamic` (members by component name, plus `Element` and `Choice`) for SEQUENCE, SET and CHOICE, a list for SEQUENCE OF and SET OF, plain values for the other types (chapter 12).
 
@@ -1043,7 +1046,11 @@ Values for `Encode`: `Asn1Choice(string alternative, object? value)` for a CHOIC
 
 ## Examples and tests
 
-`MiniBer.Examples` is a console program with one example per chapter of the guide (`dotnet run --project MiniBer.Examples -f net8.0`). `MiniBer.UnitTests` holds the tests (`dotnet test MiniBer.sln`); a GitHub Actions workflow (`.github/workflows/tests.yml`) builds the solution and runs them on Windows at every push and pull request.
+`MiniBer.Examples` is a console program with one example per chapter of the guide (`dotnet run --project MiniBer.Examples -f net8.0`). Its output is in `MiniBer.Examples/expected-output.txt`: run it with `-- --verify expected-output.txt` to compare, and with `-- --write expected-output.txt` after changing the examples.
+
+`MiniBer.UnitTests` holds the tests (`dotnet test MiniBer.sln`). They include tests on altered data (`FuzzTests.cs`): valid data and ASN.1 modules with bytes changed at random, from a fixed seed, must give a value or the documented exception, never another one.
+
+A GitHub Actions workflow (`.github/workflows/tests.yml`) builds the solution and runs the tests on Windows at every push and pull request; then it publishes the examples with Native AOT and checks their output.
 
 ## Building the package
 

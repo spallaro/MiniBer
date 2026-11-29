@@ -77,6 +77,19 @@ namespace MiniBer.Schema
         public Asn1Element Decode(Node node, Asn1Type type, IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
             Decode(node, type, null, definedBy);
 
+        /// <summary>
+        /// Decodes an already decoded node as a value of the given type, with options: e.g. the contents
+        /// of an OCTET STRING, parsed with TryParseSubNodes or decoded apart.
+        /// </summary>
+        /// <param name="options">RequireDer or RequireCer check the rules that need the schema (DEFAULT
+        /// values, SET order, contents under implicit tags...); the rules on identifier and length octets
+        /// were, or were not, checked when the node was decoded. CheckConstraints checks the constraints.</param>
+        /// <exception cref="Asn1ParseException">The node is not a valid value of the type.</exception>
+        public Asn1Element Decode(Node node, Asn1Type type, DecodeOptions options,
+            IReadOnlyDictionary<string, Asn1Type>? definedBy = null) =>
+            Decode(node, type ?? throw new ArgumentNullException(nameof(type)), StrictRules.FromOptions(options), definedBy,
+                options.HasFlag(DecodeOptions.CheckConstraints));
+
         private static Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy,
             bool checkConstraints = false)
         {

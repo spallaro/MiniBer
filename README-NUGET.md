@@ -7,14 +7,14 @@ Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
 ## Features
 
 * **Decoding**: BER, DER and CER data; optionally reject data that is not valid DER or CER, with the X.690 clause in the error.
-* **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, REAL, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime and GeneralizedTime.
+* **Typed values**: BOOLEAN, INTEGER (any size), ENUMERATED, REAL, NULL, BIT STRING, OCTET STRING, OBJECT IDENTIFIER, character strings, UTCTime, GeneralizedTime, DATE, TIME-OF-DAY and DATE-TIME.
 * **Encoding**: build nodes from typed values and encode them with BER, DER or CER; decoded data can be re-encoded byte for byte (BER) or normalized (DER).
 * **ASN.1 modules**: parse ASN.1 module text (X.680, 1988 syntax included) into a schema, with references, imports, tags and OBJECT IDENTIFIER values resolved.
 * **Schema-driven decoding and encoding**: named, typed values that follow the schema (tags, OPTIONAL, DEFAULT, CHOICE, extensions).
 * **Constraints**: optionally check values against the value ranges and SIZE constraints of the schema.
 * **The dynamic keyword**: read decoded values as members (`order.customer`), and build values to encode the same way.
 * **Generated C# classes**: a source generator, included in the package, turns ASN.1 modules into C# classes with typed properties, `Decode` and `Encode`.
-* **Safe on untrusted data**: malformed lengths, excessive nesting and, on request, too many values throw `Asn1ParseException`, instead of exhausting memory or the stack.
+* **Safe on untrusted data**: malformed lengths, excessive nesting and, on request, too many values throw `Asn1ParseException`, instead of exhausting memory or the stack. Tested on randomly altered data.
 * **Compatibility**: .NET 10, 8 and 6, .NET Framework 4.7.2 and 4.6.2. No dependencies. Native AOT on .NET 8 and 10 (no reflection), trimming from .NET 6. Strong-named, with Source Link.
 
 ## Decoding and reading values

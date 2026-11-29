@@ -1,5 +1,16 @@
 Changelog for MiniBer
 
+Unreleased
+
+Added
+- Asn1Schema.Decode(node, type, options): an already decoded node (e.g. the contents of an OCTET STRING) decoded with RequireDer, RequireCer or CheckConstraints.
+- Asn1Element.Time also reads DATE and DATE-TIME values, and the new Asn1Element.TimeOfDay reads TIME-OF-DAY, with or without the separators of the value notation. Their Value is still the text.
+- Tests on altered data: certificates, random bytes and ASN.1 modules changed at random must give a value or the documented exception. No defect was found.
+- MiniBer.Examples: an example for REAL values and constraints; its output is kept in expected-output.txt, and the tests workflow compares it after publishing with Native AOT.
+
+Changed
+- NuGet README: brought up to the current features (it was last updated for 2.0.1).
+
 Version 2.4.0
 
 Added
