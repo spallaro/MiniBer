@@ -280,7 +280,25 @@ namespace MiniBer.Schema
         public Asn1Value Value { get; }
         public Asn1Module Module { get; }
 
+        // Where the "{" of the value is among the tokens of the module, if the value is in braces and
+        // its type is a plain reference: it may turn out to be an information object. -1 otherwise.
+        internal int bodyStart = -1;
+
         public override string ToString() => $"{Name} {Type} ::= {Value}";
+    }
+
+    /// <summary>
+    /// "Name GOVERNOR ::= { ... }", kept until the modules are resolved: an object set if the
+    /// governor is a class.
+    /// </summary>
+    internal sealed class Asn1PendingSet(string name, string governor, string? governorModule, int bodyStart, int line, int column)
+    {
+        public string Name { get; } = name;
+        public string Governor { get; } = governor;
+        public string? GovernorModule { get; } = governorModule;
+        public int BodyStart { get; } = bodyStart;
+        public int Line { get; } = line;
+        public int Column { get; } = column;
     }
 
     /// <summary>
@@ -325,6 +343,16 @@ namespace MiniBer.Schema
         public IReadOnlyDictionary<string, Asn1Class> Classes => classes;
 
         /// <summary>
+        /// Information objects (X.681), by name.
+        /// </summary>
+        public IReadOnlyDictionary<string, Asn1Object> Objects => objects;
+
+        /// <summary>
+        /// Information object sets (X.681), by name.
+        /// </summary>
+        public IReadOnlyDictionary<string, Asn1ObjectSet> ObjectSets => objectSets;
+
+        /// <summary>
         /// Imported symbols, with the name of the module they come from.
         /// </summary>
         public IReadOnlyDictionary<string, string> Imports => imports;
@@ -341,6 +369,13 @@ namespace MiniBer.Schema
         internal readonly Dictionary<string, Asn1ValueAssignment> values = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, string> imports = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Asn1Class> classes = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1Object> objects = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1ObjectSet> objectSets = new(StringComparer.Ordinal);
+
+        // Until the modules are resolved: objects and object sets are read then, when their classes
+        // are known, from the tokens of the module.
+        internal readonly List<Asn1PendingSet> pendingSets = [];
+        internal List<Asn1Token>? tokens;
 
         /// <summary>
         /// Names of skipped assignments (classes, object sets, parameterized assignments, MACROs):

@@ -15,8 +15,8 @@ namespace MiniBer.Schema
     /// Supported: the X.680 type notation (SEQUENCE, SET, CHOICE, OF, OPTIONAL, DEFAULT, extensions,
     /// COMPONENTS OF, tags with EXPLICIT/IMPLICIT/AUTOMATIC TAGS), the 1988 ANY DEFINED BY, value
     /// assignments (OBJECT IDENTIFIER and INTEGER values are resolved), IMPORTS between the given
-    /// modules. Constraints are kept as text. Information object classes, object sets, parameterization
-    /// and MACROs are not supported: they are reported in Diagnostics, and types depending on them
+    /// modules, information object classes, objects and object sets (X.681). Table constraints,
+    /// parameterization and MACROs are not supported: they are reported in Diagnostics, and types depending on them
     /// become Asn1TypeKind.OpenType. Imports from modules that are not given are reported in
     /// Diagnostics too, and their references have a null Target.
     /// </remarks>
@@ -119,6 +119,32 @@ namespace MiniBer.Schema
         public bool TryGetClass(string name, out Asn1Class? found) =>
             TryFind(name, m => m.classes, out found, out _);
 
+        /// <summary>
+        /// An information object by name: "name" (defined in a single module) or "Module.name".
+        /// </summary>
+        /// <exception cref="KeyNotFoundException">No such object, or "name" is defined in more modules.</exception>
+        public Asn1Object GetObject(string name) =>
+            TryFind(name, m => m.objects, out var found, out var error) ? found! : throw new KeyNotFoundException(error);
+
+        /// <summary>
+        /// An information object by name: "name" (defined in a single module) or "Module.name".
+        /// </summary>
+        public bool TryGetObject(string name, out Asn1Object? found) =>
+            TryFind(name, m => m.objects, out found, out _);
+
+        /// <summary>
+        /// An information object set by name: "Name" (defined in a single module) or "Module.Name".
+        /// </summary>
+        /// <exception cref="KeyNotFoundException">No such set, or "Name" is defined in more modules.</exception>
+        public Asn1ObjectSet GetObjectSet(string name) =>
+            TryFind(name, m => m.objectSets, out var found, out var error) ? found! : throw new KeyNotFoundException(error);
+
+        /// <summary>
+        /// An information object set by name: "Name" (defined in a single module) or "Module.Name".
+        /// </summary>
+        public bool TryGetObjectSet(string name, out Asn1ObjectSet? found) =>
+            TryFind(name, m => m.objectSets, out found, out _);
+
         private bool TryFind<T>(string name, Func<Asn1Module, Dictionary<string, T>> table, out T? found, out string error)
             where T : class
         {
@@ -187,7 +213,12 @@ namespace MiniBer.Schema
                     }
                 }
 
+                // Objects and object sets: read now that the classes, which say how they are written,
+                // are known.
+                ReadObjects();
+
                 // 1. References.
+                foreach (var type in ObjectTypes()) Walk(type, LinkReference);
                 foreach (var module in schema.modules)
                 {
                     foreach (var type in ClassTypes(module)) Walk(type, LinkReference);
@@ -195,7 +226,8 @@ namespace MiniBer.Schema
                     foreach (var value in module.values.Values) Walk(value.Type, LinkReference);
                 }
 
-                // Information objects (values of a skipped class) can't be described: dropped.
+                // Information objects of a class that is not there (skipped, or one of the classes
+                // every module has) can't be described: dropped.
                 foreach (var module in schema.modules)
                 {
                     foreach (var value in module.values.Values.Where(v => v.Type.Resolve()?.Kind == Asn1TypeKind.OpenType).ToList())
@@ -209,6 +241,7 @@ namespace MiniBer.Schema
                 }
 
                 // 2. COMPONENTS OF and automatic tagging (needs the referenced SEQUENCEs).
+                foreach (var type in ObjectTypes()) Walk(type, Expand);
                 foreach (var module in schema.modules)
                 {
                     foreach (var type in ClassTypes(module)) Walk(type, Expand);
@@ -217,6 +250,7 @@ namespace MiniBer.Schema
                 }
 
                 // 3. Tag modes, named numbers.
+                foreach (var type in ObjectTypes()) Walk(type, Finish);
                 foreach (var module in schema.modules)
                 {
                     foreach (var type in ClassTypes(module)) Walk(type, Finish);
@@ -248,6 +282,7 @@ namespace MiniBer.Schema
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveDefaults);
                 }
+                LinkObjects();
 
                 // 5. Value ranges of INTEGER types (needs the values).
                 foreach (var module in schema.modules)
@@ -293,6 +328,249 @@ namespace MiniBer.Schema
                     return true;
                 }
                 return false;
+            }
+
+            // ---------------------------------------------------------------
+            // Information objects and object sets.
+            // ---------------------------------------------------------------
+
+            // Every object, those written in place inside sets and other objects included.
+            private readonly List<Asn1Object> allObjects = [];
+            private readonly List<Asn1ObjectSet> allSets = [];
+
+            /// <summary>
+            /// A class with a definition among the given modules, by the name written in a module.
+            /// </summary>
+            private Asn1Class? FindClass(string name, string? qualifier, Asn1Module module)
+            {
+                Asn1Class? found;
+                if (qualifier != null)
+                {
+                    return schema.GetModule(qualifier)?.classes.TryGetValue(name, out found) == true ? found : null;
+                }
+                if (module.classes.TryGetValue(name, out found))
+                {
+                    return found;
+                }
+                return !module.types.ContainsKey(name) && module.imports.TryGetValue(name, out var from) &&
+                       schema.GetModule(from)?.classes.TryGetValue(name, out found) == true ? found : null;
+            }
+
+            private void ReadObjects()
+            {
+                foreach (var module in schema.modules)
+                {
+                    // name CLASS ::= { ... } was read as a value: an object, if CLASS is a class.
+                    foreach (var value in module.values.Values.Where(v => v.bodyStart >= 0).ToList())
+                    {
+                        var objectClass = FindClass(value.Type.ReferenceName!, value.Type.ReferenceModule, module);
+                        if (objectClass == null)
+                        {
+                            continue;
+                        }
+                        module.values.Remove(value.Name);
+                        try
+                        {
+                            module.objects[value.Name] = Asn1Parser.ParseObjectAt(module, value.bodyStart, value.Name, objectClass, schema.diagnostics);
+                        }
+                        catch (Asn1SchemaException ex)
+                        {
+                            module.unsupportedNames.Add(value.Name);
+                            schema.diagnostics.Add(new Asn1Diagnostic(
+                                $"Information object {value.Name} is not supported ({ex.Message.TrimEnd('.')}): skipped.",
+                                module.Name, value.Value.Line, value.Value.Column));
+                        }
+                    }
+
+                    foreach (var pending in module.pendingSets)
+                    {
+                        var objectClass = FindClass(pending.Governor, pending.GovernorModule, module);
+                        if (objectClass == null)
+                        {
+                            // A set of values of a type, or of objects of a class that is not there.
+                            schema.diagnostics.Add(new Asn1Diagnostic(
+                                $"Information object (set) {pending.Name} is not supported: skipped.",
+                                module.Name, pending.Line, pending.Column));
+                            continue;
+                        }
+                        try
+                        {
+                            module.objectSets[pending.Name] = Asn1Parser.ParseObjectSetAt(module, pending.BodyStart, pending.Name, objectClass, schema.diagnostics);
+                        }
+                        catch (Asn1SchemaException ex)
+                        {
+                            schema.diagnostics.Add(new Asn1Diagnostic(
+                                $"Information object set {pending.Name} is not supported ({ex.Message.TrimEnd('.')}): skipped.",
+                                module.Name, pending.Line, pending.Column));
+                        }
+                    }
+                }
+
+                foreach (var module in schema.modules)
+                {
+                    foreach (var item in module.objects.Values) Collect(item);
+                    foreach (var set in module.objectSets.Values) Collect(set);
+                    module.pendingSets.Clear();
+                    module.tokens = null;
+                }
+            }
+
+            private void Collect(Asn1Object item)
+            {
+                allObjects.Add(item);
+                foreach (var setting in item.settings)
+                {
+                    if (setting.Object != null) Collect(setting.Object);
+                    if (setting.ObjectSet != null) Collect(setting.ObjectSet);
+                }
+            }
+
+            private void Collect(Asn1ObjectSet set)
+            {
+                allSets.Add(set);
+                foreach (var element in set.elements)
+                {
+                    if (element.Object != null) Collect(element.Object);
+                }
+            }
+
+            /// <summary>
+            /// The types the objects give for their type fields.
+            /// </summary>
+            private IEnumerable<Asn1Type> ObjectTypes() =>
+                allObjects.SelectMany(o => o.settings).Where(s => s.Type != null).Select(s => s.Type!);
+
+            private T? FindNamed<T>(string name, Asn1Module module, Func<Asn1Module, Dictionary<string, T>> table)
+                where T : class
+            {
+                int dot = name.IndexOf('.');
+                if (dot > 0)
+                {
+                    var other = schema.GetModule(name.Substring(0, dot));
+                    return other != null && table(other).TryGetValue(name.Substring(dot + 1), out var qualified) ? qualified : null;
+                }
+                if (table(module).TryGetValue(name, out var local))
+                {
+                    return local;
+                }
+                return module.imports.TryGetValue(name, out var from) && schema.GetModule(from) is Asn1Module source &&
+                       table(source).TryGetValue(name, out var imported) ? imported : null;
+            }
+
+            /// <summary>
+            /// References between objects and sets, the values of the fields, the objects of each set.
+            /// </summary>
+            private void LinkObjects()
+            {
+                foreach (var item in allObjects)
+                {
+                    foreach (var setting in item.settings)
+                    {
+                        if (setting.reference != null)
+                        {
+                            if (setting.Field.Kind == Asn1FieldKind.Object)
+                            {
+                                setting.Object = FindNamed(setting.reference, item.Module, m => m.objects);
+                            }
+                            else
+                            {
+                                setting.ObjectSet = FindNamed(setting.reference, item.Module, m => m.objectSets);
+                            }
+                            if (setting.Object == null && setting.ObjectSet == null)
+                            {
+                                // Not defined, skipped, or of a module that was not given.
+                                schema.diagnostics.Add(new Asn1Diagnostic(
+                                    $"{setting.reference}, given for &{setting.Name}, is not available: the field is left empty.",
+                                    item.Module.Name, setting.Line, setting.Column));
+                            }
+                        }
+                        else if (setting.Value != null && setting.Field.Kind is Asn1FieldKind.FixedTypeValue or Asn1FieldKind.VariableTypeValue)
+                        {
+                            ResolveSetting(item, setting);
+                        }
+                    }
+                }
+
+                var done = new HashSet<Asn1ObjectSet>();
+                foreach (var set in allSets)
+                {
+                    Flatten(set, done, []);
+                }
+            }
+
+            private void ResolveSetting(Asn1Object item, Asn1FieldSetting setting)
+            {
+                // The type of the value: the one of the field, or the one the object gives for the
+                // field that holds it.
+                var type = setting.Field.Kind == Asn1FieldKind.FixedTypeValue
+                    ? setting.Field.Type?.Resolve()
+                    : item[setting.Field.TypeField!]?.Type?.Resolve();
+                var value = setting.Value!;
+                try
+                {
+                    if (type?.Kind is Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid)
+                    {
+                        value.ObjectIdentifier ??= Oid(value, item.Module, [], relative: type.Kind == Asn1TypeKind.RelativeOid);
+                    }
+                    else if (type?.Kind is Asn1TypeKind.Integer or Asn1TypeKind.Enumerated)
+                    {
+                        value.Number ??= IntegerValue(value, item.Module, [], type);
+                    }
+                }
+                catch (MissingModuleValue)
+                {
+                    // Reported by the missing module diagnostic.
+                }
+            }
+
+            private List<Asn1Object> Flatten(Asn1ObjectSet set, HashSet<Asn1ObjectSet> done, HashSet<Asn1ObjectSet> visiting)
+            {
+                if (done.Contains(set))
+                {
+                    return set.objects;
+                }
+                if (!visiting.Add(set))
+                {
+                    throw new Asn1SchemaException($"Object set {set.Name} refers back to itself.", set.Module.Name, set.Line, set.Column);
+                }
+                var objects = new List<Asn1Object>();
+                var seen = new HashSet<Asn1Object>();
+                void Add(Asn1Object item, Asn1ObjectSet.Element at)
+                {
+                    if (item.Class != set.Class)
+                    {
+                        throw new Asn1SchemaException(
+                            $"{item.Name ?? "An object"} is of class {item.Class.Name}, not {set.Class.Name}.", set.Module.Name, at.Line, at.Column);
+                    }
+                    if (seen.Add(item)) objects.Add(item);
+                }
+
+                foreach (var element in set.elements)
+                {
+                    if (element.Object != null)
+                    {
+                        Add(element.Object, element);
+                    }
+                    else if (FindNamed(element.Reference!, set.Module, m => m.objects) is Asn1Object named)
+                    {
+                        Add(named, element);
+                    }
+                    else if (FindNamed(element.Reference!, set.Module, m => m.objectSets) is Asn1ObjectSet inner)
+                    {
+                        foreach (var item in Flatten(inner, done, visiting)) Add(item, element);
+                    }
+                    else
+                    {
+                        // Not defined, skipped, or of a module that was not given.
+                        schema.diagnostics.Add(new Asn1Diagnostic(
+                            $"{element.Reference} is not available: left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
+                            set.Module.Name, element.Line, element.Column));
+                    }
+                }
+                set.objects = objects;
+                visiting.Remove(set);
+                done.Add(set);
+                return objects;
             }
 
             /// <summary>

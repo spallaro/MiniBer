@@ -13,7 +13,7 @@ namespace MiniBer.Schema
     /// Recursive-descent parser of ASN.1 modules (X.680), 1988 syntax included (ANY DEFINED BY).
     /// </summary>
     /// <remarks>
-    /// Information object classes, object sets, parameterized assignments and MACROs are skipped
+    /// Parameterized assignments and MACROs are skipped
     /// with a diagnostic. Inside types, class field references (CLASS.&amp;field), parameterized
     /// references, INSTANCE OF and selection types become open types, with a diagnostic.
     /// References are resolved afterwards by Asn1Schema.
@@ -111,7 +111,7 @@ namespace MiniBer.Schema
             {
                 throw Error($"Module names start with an upper-case letter: {nameToken}.", nameToken);
             }
-            module = new Asn1Module(nameToken.Text, nameToken.Line, nameToken.Column);
+            module = new Asn1Module(nameToken.Text, nameToken.Line, nameToken.Column) { tokens = tokens };
 
             if (Peek().Is("{"))
             {
@@ -259,8 +259,7 @@ namespace MiniBer.Schema
                                 throw Error($"{first.Text} is defined twice.", first);
                             }
                             module.classes[first.Text] = parsed;
-                            // Objects and object sets are not read yet: where the class is used as a
-                            // type (ext EXTENSION ::= { ... }), it still stands for something skipped.
+                            // Not a type: where it is written as one, it stands for an open type.
                             module.unsupportedNames.Add(first.Text);
                             return;
                         }
@@ -278,9 +277,27 @@ namespace MiniBer.Schema
                     {
                         throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
                     }
-                    if (Peek(1).IsTypeReference && Peek(2).Is("::="))
+                    // Name GOVERNOR ::= { ... }, Name Module.GOVERNOR ::= { ... }: an object set, if the
+                    // governor is a class. Known when the modules are resolved.
+                    int after = Peek(1).IsTypeReference && Peek(2).Is(".") && Peek(3).IsTypeReference ? 4 : 2;
+                    if (Peek(1).IsTypeReference && Peek(after).Is("::="))
                     {
-                        throw new UnsupportedAssignment($"Information object (set) {first.Text} is not supported: skipped.");
+                        if (!Peek(after + 1).Is("{"))
+                        {
+                            throw new UnsupportedAssignment($"Information object (set) {first.Text} is not supported: skipped.");
+                        }
+                        if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
+                            module.pendingSets.Any(p => p.Name == first.Text))
+                        {
+                            throw Error($"{first.Text} is defined twice.", first);
+                        }
+                        string governor = Peek(after - 1).Text;
+                        string? governorModule = after == 4 ? Peek(1).Text : null;
+                        pos += after + 1;
+                        module.pendingSets.Add(new Asn1PendingSet(first.Text, governor, governorModule, pos, first.Line, first.Column));
+                        module.unsupportedNames.Add(first.Text); // not a type either
+                        SkipBalanced("{", "}");
+                        return;
                     }
                     throw Error($"Expected \"::=\" after {first}, found {Peek(1)}.", Peek(1));
                 }
@@ -294,12 +311,13 @@ namespace MiniBer.Schema
                     Next();
                     var type = ParseType();
                     Expect("::=");
+                    int bodyStart = type.Kind == Asn1TypeKind.Reference && type.Tag == null && Peek().Is("{") ? pos : -1;
                     var value = ParseValue();
                     if (module!.values.ContainsKey(first.Text))
                     {
                         throw Error($"Value {first.Text} is defined twice.", first);
                     }
-                    module.values[first.Text] = new Asn1ValueAssignment(first.Text, type, value, module);
+                    module.values[first.Text] = new Asn1ValueAssignment(first.Text, type, value, module) { bodyStart = bodyStart };
                     return;
                 }
 
@@ -520,9 +538,255 @@ namespace MiniBer.Schema
             }
         }
 
+        // ---------------------------------------------------------------
+        // Information objects and object sets (X.681 11 and 12). Read when the modules are
+        // resolved, from the tokens of the module: the class says how an object is written.
+        // ---------------------------------------------------------------
+
+        internal static Asn1Object ParseObjectAt(Asn1Module module, int start, string name, Asn1Class objectClass, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            return parser.ParseObjectDefinition(name, objectClass);
+        }
+
+        internal static Asn1ObjectSet ParseObjectSetAt(Asn1Module module, int start, string name, Asn1Class objectClass, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            return parser.ParseObjectSetDefinition(name, objectClass);
+        }
+
+        /// <summary>
+        /// "{" ... "}": the fields in the WITH SYNTAX of the class or, if it has none, as
+        /// &amp;field setting, ...
+        /// </summary>
+        private Asn1Object ParseObjectDefinition(string? name, Asn1Class objectClass)
+        {
+            var open = Expect("{");
+            Enter(open);
+            try
+            {
+                var result = new Asn1Object(name, objectClass, module!, open.Line, open.Column);
+                if (objectClass.Syntax == null || Peek().Is("&"))
+                {
+                    if (!Peek().Is("}"))
+                    {
+                        do
+                        {
+                            Expect("&");
+                            var fieldName = ExpectIdentifier("a field name");
+                            var field = objectClass.GetField(fieldName.Text)
+                                ?? throw Error($"Class {objectClass.Name} has no field &{fieldName.Text}.", fieldName);
+                            AddSetting(result, field);
+                        }
+                        while (Accept(","));
+                    }
+                }
+                else
+                {
+                    ParseDefinedSyntax(objectClass.Syntax, result);
+                }
+                Expect("}");
+
+                var missing = objectClass.Fields.FirstOrDefault(f => !f.CanBeAbsent && result[f.Name] == null);
+                if (missing != null)
+                {
+                    throw Error($"Field &{missing.Name} of class {objectClass.Name} is not given.", open);
+                }
+                return result;
+            }
+            finally
+            {
+                nesting--;
+            }
+        }
+
+        private void ParseDefinedSyntax(IReadOnlyList<Asn1SyntaxItem> items, Asn1Object result)
+        {
+            foreach (var item in items)
+            {
+                if (item.Literal != null)
+                {
+                    var t = Peek();
+                    if (!IsLiteral(t, item.Literal))
+                    {
+                        throw Error($"Expected {item.Literal}, found {t}.", t);
+                    }
+                    pos++;
+                }
+                else if (item.Field != null)
+                {
+                    AddSetting(result, result.Class.GetField(item.Field)!);
+                }
+                else if (GroupStarts(item.Group!))
+                {
+                    ParseDefinedSyntax(item.Group!, result);
+                }
+            }
+        }
+
+        private static bool IsLiteral(Asn1Token t, string literal) =>
+            t.Kind is Asn1TokenKind.Identifier or Asn1TokenKind.Symbol && t.Text == literal;
+
+        /// <summary>
+        /// True if what comes next is the beginning of the optional group.
+        /// </summary>
+        private bool GroupStarts(IReadOnlyList<Asn1SyntaxItem> group)
+        {
+            foreach (var item in group)
+            {
+                if (item.Group == null)
+                {
+                    return item.Literal != null ? IsLiteral(Peek(), item.Literal) : !Peek().Is("}");
+                }
+                if (GroupStarts(item.Group))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// What an object gives for a field: a type, a value, a set in braces, an object or an object set.
+        /// </summary>
+        private void AddSetting(Asn1Object result, Asn1ClassField field)
+        {
+            var t = Peek();
+            if (result[field.Name] != null)
+            {
+                throw Error($"Field &{field.Name} is given twice.", t);
+            }
+            var setting = new Asn1FieldSetting(field, t.Line, t.Column);
+            switch (field.Kind)
+            {
+                case Asn1FieldKind.Type:
+                    setting.Type = ParseType();
+                    break;
+                case Asn1FieldKind.FixedTypeValue:
+                case Asn1FieldKind.VariableTypeValue:
+                    setting.Value = ParseValue();
+                    break;
+                case Asn1FieldKind.ValueSet:
+                case Asn1FieldKind.VariableTypeValueSet:
+                    if (!t.Is("{"))
+                    {
+                        throw Error($"Expected a value set in braces for &{field.Name}, found {t}.", t);
+                    }
+                    setting.Value = ParseBraces();
+                    break;
+                case Asn1FieldKind.Object:
+                    if (t.Is("{"))
+                    {
+                        setting.Object = ParseObjectDefinition(null, ClassOf(field, t));
+                    }
+                    else
+                    {
+                        setting.reference = ParseObjectReference(lower: true);
+                    }
+                    break;
+                default:
+                    if (t.Is("{"))
+                    {
+                        setting.ObjectSet = ParseObjectSetDefinition(null, ClassOf(field, t));
+                    }
+                    else
+                    {
+                        setting.reference = ParseObjectReference(lower: false);
+                    }
+                    break;
+            }
+            result.settings.Add(setting);
+        }
+
+        private Asn1Class ClassOf(Asn1ClassField field, Asn1Token at) =>
+            field.Class ?? throw Error($"Objects of class {field.ClassName} are not supported.", at);
+
+        /// <summary>
+        /// name, Module.name (an object), Name, Module.Name (an object set); with lower null, either.
+        /// </summary>
+        private string ParseObjectReference(bool? lower)
+        {
+            var t = ExpectIdentifier(lower == false ? "an object set" : "an object");
+            string text = t.Text;
+            var last = t;
+            if (t.IsTypeReference && Peek().Is(".") && Peek(1).Kind == Asn1TokenKind.Identifier)
+            {
+                Next();
+                last = Next();
+                text += "." + last.Text;
+            }
+            if (lower != null && last.IsValueReference != lower)
+            {
+                throw Error(lower == true ? $"Expected an object, found {t}." : $"Expected an object set, found {t}.", t);
+            }
+            if (Peek().Is("."))
+            {
+                throw Error($"A field of {text} ({text}.&...) as an object or object set is not supported.", t);
+            }
+            return text;
+        }
+
+        /// <summary>
+        /// "{" objects and object sets, separated by "|" or UNION, with "..." "}"
+        /// </summary>
+        private Asn1ObjectSet ParseObjectSetDefinition(string? name, Asn1Class objectClass)
+        {
+            var open = Expect("{");
+            Enter(open);
+            try
+            {
+                var result = new Asn1ObjectSet(name, objectClass, module!, open.Line, open.Column);
+                while (!Accept("}"))
+                {
+                    var t = Peek();
+                    if (t.Kind == Asn1TokenKind.EndOfText)
+                    {
+                        throw Error("\"{\" not closed.", open);
+                    }
+                    if (Accept(",") || Accept("|") || Accept("UNION"))
+                    {
+                        continue;
+                    }
+                    if (Accept("..."))
+                    {
+                        result.IsExtensible = true;
+                        continue;
+                    }
+                    var element = new Asn1ObjectSet.Element { Line = t.Line, Column = t.Column };
+                    if (t.Is("{"))
+                    {
+                        element.Object = ParseObjectDefinition(null, objectClass);
+                    }
+                    else if (t.Kind == Asn1TokenKind.Identifier && !t.Is("EXCEPT") && !t.Is("INTERSECTION") && !t.Is("ALL"))
+                    {
+                        element.Reference = ParseObjectReference(lower: null);
+                        if (Peek().Is("{"))
+                        {
+                            throw Error($"Parameterized {element.Reference}{{...}} in an object set is not supported.", t);
+                        }
+                    }
+                    else
+                    {
+                        throw Error($"{t} in an object set is not supported.", t);
+                    }
+                    result.elements.Add(element);
+                }
+                return result;
+            }
+            finally
+            {
+                nesting--;
+            }
+        }
+
         private void AddType(Asn1Token name, Asn1Type type)
         {
-            if (module!.types.ContainsKey(name.Text) || module.classes.ContainsKey(name.Text))
+            if (module!.types.ContainsKey(name.Text) || module.classes.ContainsKey(name.Text) ||
+                module.pendingSets.Any(p => p.Name == name.Text))
             {
                 throw Error($"Type {name.Text} is defined twice.", name);
             }

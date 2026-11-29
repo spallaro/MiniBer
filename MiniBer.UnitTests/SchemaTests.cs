@@ -430,15 +430,16 @@ namespace MiniBer.UnitTests
 
             var messages = string.Join("\n", schema.Diagnostics.Select(d => d.Message));
             Assert.IsFalse(messages.Contains("Information object class ALGORITHM is not supported")); // classes are read
-            StringAssert.Contains(messages, "Information object (set) SupportedAlgorithms");
+            StringAssert.Contains(messages, "dsa is not available: left out of the object set SupportedAlgorithms");
             StringAssert.Contains(messages, "Parameterized assignment Param");
             StringAssert.Contains(messages, "MACRO OPERATION");
             StringAssert.Contains(messages, "INSTANCE OF");
-            StringAssert.Contains(messages, "Information object rsa");
             StringAssert.Contains(messages, "Information object instance");
-            Assert.IsFalse(schema.TryGetValue("rsa", out _));
+            Assert.IsFalse(schema.TryGetValue("rsa", out _)); // an object, not a value
+            Assert.AreEqual("1.2.840.113549.1.1.1", schema.GetObject("rsa")["id"]!.Value!.ObjectIdentifier);
+            Assert.AreEqual(1, schema.GetObjectSet("SupportedAlgorithms").Objects.Count);
             Assert.AreEqual(3, schema.GetClass("ALGORITHM").Line);
-            Assert.AreEqual(5, schema.Diagnostics.Single(d => d.Message.Contains("Information object (set) SupportedAlgorithms")).Line);
+            Assert.AreEqual(5, schema.Diagnostics.Single(d => d.Message.Contains("dsa is not available")).Line);
         }
 
         [TestMethod]

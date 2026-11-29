@@ -8,6 +8,10 @@ MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
     Measure ::= SEQUENCE { weight REAL, tolerance REAL OPTIONAL }
     Basket ::= SEQUENCE { items SEQUENCE OF INTEGER, notes SEQUENCE OF UTF8String OPTIONAL }
     maxWide INTEGER ::= 5000000000
-    -- A class is read and gives no code: nothing is generated for it, and nothing is reported.
+    -- Classes, objects and object sets are read and give no code: nothing is generated for them,
+    -- and nothing is reported.
     OPTION ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL } WITH SYNTAX { ID &id [TYPE &Type] }
+    option-level OPTION ::= { ID 1 TYPE Level }
+    option-plain OPTION ::= { ID 2 }
+    Options OPTION ::= { option-level | option-plain, ... }
 END

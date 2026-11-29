@@ -35,6 +35,7 @@
     <Compile Include="..\MiniBer\Schema\Asn1Lexer.cs" Link="Linked\Asn1Lexer.cs" />
     <Compile Include="..\MiniBer\Schema\Asn1Model.cs" Link="Linked\Asn1Model.cs" />
     <Compile Include="..\MiniBer\Schema\Asn1Class.cs" Link="Linked\Asn1Class.cs" />
+    <Compile Include="..\MiniBer\Schema\Asn1Object.cs" Link="Linked\Asn1Object.cs" />
     <Compile Include="..\MiniBer\Schema\Asn1Parser.cs" Link="Linked\Asn1Parser.cs" />
     <Compile Include="..\MiniBer\Schema\Asn1Schema.cs" Link="Linked\Asn1Schema.cs" />
     <Compile Include="..\MiniBer\Schema\Asn1SchemaException.cs" Link="Linked\Asn1SchemaException.cs" />

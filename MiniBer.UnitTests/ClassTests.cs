@@ -4,7 +4,7 @@ namespace MiniBer.UnitTests
 {
     /// <summary>
     /// Information object classes (X.681 9 and 10): the definitions are read and kept in the schema.
-    /// Objects, object sets and table constraints are not read yet.
+    /// For their objects and object sets see ObjectTests.
     /// </summary>
     [TestClass]
     public sealed class ClassTests
@@ -264,9 +264,9 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void Class_ObjectsStillSkipped()
+        public void Class_FieldsAsTypes_StillOpenTypes()
         {
-            // What uses the class is not read yet: as before, skipped and reported.
+            // Table constraints are not used yet: a field of a class as a type is an open type.
             var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN" + Extension + @"
                 ext-a EXTENSION ::= { SYNTAX INTEGER IDENTIFIED BY { 1 2 3 } }
                 Exts EXTENSION ::= { ext-a, ... }
@@ -276,9 +276,10 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(3, schema.GetClass("EXTENSION").Fields.Count);
             Assert.IsTrue(schema.GetType("S").Components.All(x => x.Type.Kind == Asn1TypeKind.OpenType));
             var messages = string.Join("\n", schema.Diagnostics.Select(d => d.Message));
-            StringAssert.Contains(messages, "Information object ext-a is not supported");
-            StringAssert.Contains(messages, "Information object (set) Exts is not supported");
-            Assert.IsFalse(messages.Contains("Information object class EXTENSION is not supported"));
+            StringAssert.Contains(messages, "Information object class field EXTENSION.&id is not supported");
+            StringAssert.Contains(messages, "Information object class field EXTENSION.&ExtnType is not supported");
+            Assert.AreEqual(2, schema.Diagnostics.Count);
+            Assert.AreEqual("1.2.3", schema.GetObjectSet("Exts").Objects.Single()["id"]!.Value!.ObjectIdentifier);
         }
     }
 }
