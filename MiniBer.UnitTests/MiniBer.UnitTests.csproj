@@ -57,8 +57,10 @@
     <CompilerVisibleProperty Include="MiniBerNamespace" />
     <CompilerVisibleProperty Include="RootNamespace" />
     <None Include="Asn1Modules\*.asn" CopyToOutputDirectory="PreserveNewest" />
+    <None Update="Asn1Modules\Rfc5912\*.asn" CopyToOutputDirectory="PreserveNewest" />
     <None Include="TestData\*" CopyToOutputDirectory="PreserveNewest" />
     <AdditionalFiles Include="Asn1Modules\*.asn" />
+    <AdditionalFiles Include="Asn1Modules\Rfc5912\*.asn" />
     <!-- Own test module, for cases the RFC modules do not have (see HardeningTests.cs). -->
     <AdditionalFiles Include="TestModules\*.asn" />
   </ItemGroup>

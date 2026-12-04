@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Found by reading the ASN.1 modules of RFC 5912 as they are published: the fifteen modules are now read together, and a certificate is decoded with them.
+Found by reading the ASN.1 modules of RFC 5912 as they are published: the fifteen modules are now read together, and a certificate is decoded with them. The modules are among the test data, and classes are generated from them.
 
 ### Added
 
