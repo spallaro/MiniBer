@@ -45,7 +45,7 @@
     <RepositoryUrl>https://github.com/spallaro/MiniBer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
     <PackageTags>tlv;ber;der;cer;asn;asn1;asn.1</PackageTags>
-    <PackageIcon>Logo.png</PackageIcon>
+    <PackageIcon>MiniBer.png</PackageIcon>
     <Authors>Sebastiano Pallaro</Authors>
     <!-- A fixed string, not the current year: the build output must not depend on the date. -->
     <Copyright>© 2025-2026 $(Authors)</Copyright>
@@ -65,7 +65,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="..\Logo.png" Pack="true" PackagePath="\" />
+    <None Include="..\MiniBer.png" Pack="true" PackagePath="\" />
     <None Include="..\README-NUGET.md" Pack="true" PackagePath="\README.md" />
   </ItemGroup>
 
