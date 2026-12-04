@@ -378,7 +378,7 @@ namespace MiniBer.Schema
         /// or XML): the SEQUENCE or SET types being built, the innermost last, each with its values.
         /// </summary>
         private static KeyValuePair<object?, Asn1Type?> IdentifyIn(
-            IReadOnlyList<KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>> frames, Asn1AtReference reference)
+            List<KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>> frames, Asn1AtReference reference)
         {
             // "@.a" is of the innermost type, one more dot one level out; "@a" is searched from the innermost out.
             int first = reference.Levels >= 1 ? frames.Count - reference.Levels : frames.Count - 1;
