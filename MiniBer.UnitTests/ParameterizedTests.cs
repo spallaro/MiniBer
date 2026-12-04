@@ -218,10 +218,8 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        [DataRow("value{INTEGER:n} Point ::= { x n }", "Parameterized assignment value")]
         [DataRow("Values{INTEGER:n} INTEGER ::= { n | 5 }", "Parameterized assignment Values")]
-        [DataRow("value{INTEGER:n} INTEGER ::= n", "Parameterized assignment value")]
-        [DataRow("CLS{T} ::= CLASS { &id T }", "Parameterized assignment CLS")]
+        [DataRow("value{INTEGER:n} ::= n", "Parameterized assignment value")]
         [DataRow("Odd{T, T} ::= SEQUENCE { a T }", "Parameterized assignment Odd")]
         [DataRow("Odd{} ::= INTEGER", "Parameterized assignment Odd")]
         [DataRow("Odd{INTEGER:} ::= INTEGER", "Parameterized assignment Odd")]
@@ -312,6 +310,137 @@ namespace MiniBer.UnitTests
                     Wrong OTHER ::= { AllOf{OTHER, {Set}} }
                 END"));
             StringAssert.Contains(ex.Message, "is of class THING, not OTHER");
+        }
+
+        [TestMethod]
+        public void ParameterizedValues()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    limit{INTEGER:n} INTEGER ::= n
+                    twice{INTEGER:n} INTEGER ::= limit{n}
+                    arc{INTEGER:last} OBJECT IDENTIFIER ::= { 1 2 last }
+                    point{INTEGER:n} Point ::= { x n }
+                    Point ::= SEQUENCE { x INTEGER }
+
+                    five INTEGER ::= limit{5}
+                    six INTEGER ::= twice{6}
+                    also INTEGER ::= limit{five}
+                    oid OBJECT IDENTIFIER ::= arc{9}
+                    p Point ::= point{3}
+                    Size ::= SEQUENCE {
+                        count  INTEGER DEFAULT limit{7},
+                        id     OBJECT IDENTIFIER DEFAULT arc{4},
+                        other  OBJECT IDENTIFIER DEFAULT oid
+                    }
+                    Holder{INTEGER:max} ::= SEQUENCE { n INTEGER DEFAULT limit{max} }
+                    Use ::= Holder{11}
+                    unknown INTEGER ::= nowhere{1}
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            Assert.IsFalse(schema.TryGetValue("limit", out _)); // without parameters, it is not a value
+            Assert.AreEqual(5, schema.GetValue("five").Value.Number);
+            Assert.AreEqual(6, schema.GetValue("six").Value.Number); // a parameterized value that uses another
+            Assert.AreEqual(5, schema.GetValue("also").Value.Number);
+            Assert.AreEqual("1.2.9", schema.GetValue("oid").Value.ObjectIdentifier);
+            Assert.AreEqual(Asn1ValueKind.Identifier, schema.GetValue("p").Value.Kind);
+            Assert.IsNull(schema.GetValue("unknown").Value.Number); // not defined: not resolved, like a value of another module
+
+            // As a DEFAULT, and inside a parameterized type with its parameter.
+            var size = schema.GetType("Size");
+            Assert.AreEqual(7, size.Components[0].DefaultValue!.Number);
+            Assert.AreEqual("1.2.4", size.Components[1].DefaultValue!.ObjectIdentifier);
+            Assert.AreEqual("1.2.9", size.Components[2].DefaultValue!.ObjectIdentifier);
+            var decoded = schema.Decode([0x30, 0x00], "Size");
+            Assert.AreEqual(7, decoded["count"]!.Int32);
+            Assert.AreEqual("1.2.4", decoded["id"]!.ObjectIdentifier);
+            Assert.AreEqual(11, schema.Decode([0x30, 0x00], "Use")["n"]!.Int32);
+            // A value equal to the DEFAULT is not encoded.
+            CollectionAssert.AreEqual(new byte[] { 0x30, 0x00 }, schema.Encode("Size", new Dictionary<string, object?> { ["count"] = 7, ["id"] = "1.2.4" }));
+        }
+
+        [TestMethod]
+        [DataRow("limit{INTEGER:n} INTEGER ::= n bad INTEGER ::= limit{1, 2}", "found more")]
+        [DataRow("loop{INTEGER:n} INTEGER ::= loop{n} bad INTEGER ::= loop{1}", "refers back to itself")]
+        [DataRow("arc{INTEGER:n} INTEGER ::= n bad OBJECT IDENTIFIER ::= arc{1}", "is not an OBJECT IDENTIFIER value")]
+        [DataRow("bad OBJECT IDENTIFIER ::= nowhere{1}", "Parameterized value nowhere{...} is not defined")]
+        [DataRow("limit{INTEGER:n} INTEGER ::= n limit{INTEGER:n} INTEGER ::= n", "defined twice")]
+        [DataRow("NAME{T} ::= CLASS { &id T } NAME{T} ::= CLASS { &id T }", "defined twice")]
+        public void ParameterizedValues_Wrong_Throw(string body, string reason)
+        {
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse("M DEFINITIONS ::= BEGIN\n" + body.Replace(" bad ", "\nbad ").Replace(" limit{INTEGER:n} INTEGER ::= n", "\nlimit{INTEGER:n} INTEGER ::= n").Replace(" NAME{T} ::=", "\nNAME{T} ::=") + "\nEND"));
+            StringAssert.Contains(ex.Message, reason);
+        }
+
+        [TestMethod]
+        public void ParameterizedClasses()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    TYPED{T} ::= CLASS { &id INTEGER UNIQUE, &value T, &Type OPTIONAL }
+                        WITH SYNTAX { ID &id VALUE &value [TYPE &Type] }
+                    PAIR{T, INTEGER:size} ::= CLASS { &id INTEGER UNIQUE, &first T, &count INTEGER DEFAULT size }
+
+                    t-one TYPED{BOOLEAN} ::= { ID 1 VALUE TRUE }
+                    t-two TYPED{BOOLEAN} ::= { ID 2 VALUE FALSE TYPE UTF8String }
+                    Flags TYPED{BOOLEAN} ::= { t-one | t-two, ... }
+                    n-one TYPED{INTEGER} ::= { ID 1 VALUE 5 }
+                    Numbers TYPED{INTEGER} ::= { n-one | { ID 2 VALUE 6 } }
+                    p-one PAIR{Flag, 3} ::= { &id 1, &first TRUE }
+                    Flag ::= BOOLEAN
+
+                    Message ::= SEQUENCE { id INTEGER, value [0] ANY OPTIONAL }
+                    After ::= BOOLEAN
+
+                    bad-args TYPED{1} ::= { ID 1 VALUE TRUE }
+                    BadSet TYPED{1} ::= { t-one }
+                    no-class UNKNOWN{BOOLEAN} ::= { ID 1 VALUE TRUE }
+                END");
+
+            Assert.IsFalse(schema.TryGetClass("TYPED", out _)); // without parameters, it is not a class
+            Assert.IsFalse(schema.TryGetType("TYPED", out _));
+            Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
+
+            // The class is read once for each way it is used.
+            var one = schema.GetObject("t-one");
+            var flags = schema.GetObjectSet("Flags");
+            Assert.AreEqual("TYPED", one.Class.Name);
+            Assert.AreSame(one.Class, schema.GetObject("t-two").Class);
+            Assert.AreSame(one.Class, flags.Class);
+            Assert.AreNotSame(one.Class, schema.GetObject("n-one").Class);
+            Assert.AreEqual(Asn1TypeKind.Boolean, one.Class.GetField("value")!.Type!.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetObject("n-one").Class.GetField("value")!.Type!.Resolve()!.Kind);
+            Assert.AreEqual("ID &id VALUE &value [TYPE &Type]", string.Join(" ", one.Class.Syntax!));
+
+            Assert.AreEqual("TRUE", one["value"]!.Value!.Text);
+            Assert.AreEqual(UniversalTypes.Utf8String, schema.GetObject("t-two")["Type"]!.Type!.Resolve()!.UniversalType);
+            Assert.AreEqual(2, flags.Objects.Count);
+            Assert.IsTrue(flags.IsExtensible);
+            Assert.AreEqual(5, schema.GetObject("n-one")["value"]!.Value!.Number);
+            Assert.AreEqual(6, schema.GetObjectSet("Numbers").Objects[1]["value"]!.Value!.Number);
+
+            // A type of the module and a value given for the parameters.
+            var pair = schema.GetObject("p-one").Class;
+            Assert.AreSame(schema.GetType("Flag"), pair.GetField("first")!.Type!.Resolve());
+            Assert.AreEqual(3, pair.GetField("count")!.DefaultValue!.Number);
+
+            // What can't be read is reported, and the rest of the module is read.
+            var messages = schema.Diagnostics.Select(d => d.Message).ToList();
+            Assert.IsTrue(messages.Any(m => m.StartsWith("Information object bad-args is not supported (Expected a type")), string.Join("\n", messages));
+            Assert.IsTrue(messages.Any(m => m.StartsWith("Information object set BadSet is not supported (Expected a type")), string.Join("\n", messages));
+            Assert.IsTrue(messages.Any(m => m.StartsWith("Parameterized type UNKNOWN{...} is not supported")), string.Join("\n", messages));
+            Assert.IsFalse(schema.TryGetObject("bad-args", out _));
+            Assert.IsFalse(schema.TryGetObjectSet("BadSet", out _));
+
+            // An object of the class read for other parameters is of another class.
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    TYPED{T} ::= CLASS { &id INTEGER UNIQUE, &value T }
+                    n-one TYPED{INTEGER} ::= { &id 1, &value 5 }
+                    Wrong TYPED{BOOLEAN} ::= { n-one }
+                END"));
+            StringAssert.Contains(ex.Message, "n-one is of class TYPED, not TYPED");
         }
 
         [TestMethod]

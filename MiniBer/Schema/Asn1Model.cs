@@ -247,6 +247,11 @@ namespace MiniBer.Schema
         /// </summary>
         public IReadOnlyList<Asn1Value> Elements { get; internal set; } = [];
 
+        // name{...}: a parameterized value. Where the "{" is among the tokens of the module, and what
+        // was given for the parameters of the type the value is written in.
+        internal int argumentsStart = -1;
+        internal Dictionary<string, Asn1Argument>? environment;
+
         public int Line { get; }
         public int Column { get; }
 
@@ -371,7 +376,10 @@ namespace MiniBer.Schema
     internal sealed class Asn1PendingSet(string name, string governor, string? governorModule, int bodyStart, int line, int column)
     {
         // Where the governor is among the tokens: one name, or Module.Name, then "::=" and the "{".
-        public int GovernorStart => BodyStart - (GovernorModule != null ? 4 : 2);
+        public int GovernorStart => GovernorArguments >= 0 ? GovernorArguments - 1 : BodyStart - (GovernorModule != null ? 4 : 2);
+
+        // Name CLASS{...} ::= { ... }: where the "{" of what is given for the parameters of the class is.
+        public int GovernorArguments { get; set; } = -1;
 
         public string Name { get; } = name;
         public string Governor { get; } = governor;
@@ -457,6 +465,8 @@ namespace MiniBer.Schema
         internal readonly List<Asn1PendingSet> pendingSets = [];
         internal readonly Dictionary<string, Asn1ParameterizedType> parameterized = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Asn1ParameterizedType> parameterizedObjects = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1ParameterizedType> parameterizedValues = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1ParameterizedType> parameterizedClasses = new(StringComparer.Ordinal);
         internal List<Asn1Token>? tokens;
 
         /// <summary>

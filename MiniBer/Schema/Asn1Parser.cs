@@ -290,10 +290,28 @@ namespace MiniBer.Schema
                         {
                             return;
                         }
-                        if (parameters == null || !Accept("::=") || Peek().Is("CLASS"))
+                        if (parameters == null || !Accept("::="))
                         {
                             pos = start;
                             throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
+                        }
+                        if (Peek().Is("CLASS"))
+                        {
+                            // NAME { parameters } ::= CLASS { ... }: kept, and read for the objects and
+                            // the object sets that are of it.
+                            if (module!.classes.ContainsKey(first.Text) || module.types.ContainsKey(first.Text) ||
+                                module.parameterizedClasses.ContainsKey(first.Text) || module.parameterized.ContainsKey(first.Text))
+                            {
+                                throw Error($"{first.Text} is defined twice.", first);
+                            }
+                            module.parameterizedClasses[first.Text] = new Asn1ParameterizedType(first.Text, module, parameters, pos)
+                            {
+                                Line = first.Line,
+                                Column = first.Column,
+                            };
+                            module.unsupportedNames.Add(first.Text); // not a type
+                            SkipDefinition(start, () => ParseClass(first));
+                            return;
                         }
                         if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
                             module.parameterized.ContainsKey(first.Text) || module.pendingSets.Any(p => p.Name == first.Text))
@@ -343,6 +361,29 @@ namespace MiniBer.Schema
                         SkipBalanced("{", "}");
                         return;
                     }
+                    if (Peek(1).IsTypeReference && Peek(2).Is("{"))
+                    {
+                        // Name CLASS{...} ::= { ... }: an object set of a parameterized class, if CLASS is one.
+                        int close = pos + 2;
+                        for (int depth = 0; close < tokens.Count; close++)
+                        {
+                            if (tokens[close].Is("{")) depth++;
+                            else if (tokens[close].Is("}") && --depth == 0) break;
+                        }
+                        if (close + 2 < tokens.Count && tokens[close + 1].Is("::=") && tokens[close + 2].Is("{") &&
+                            !module!.types.ContainsKey(first.Text) && !module.classes.ContainsKey(first.Text) &&
+                            module.pendingSets.All(p => p.Name != first.Text))
+                        {
+                            module.pendingSets.Add(new Asn1PendingSet(first.Text, Peek(1).Text, null, close + 2, first.Line, first.Column)
+                            {
+                                GovernorArguments = pos + 2,
+                            });
+                            module.unsupportedNames.Add(first.Text);
+                            pos = close + 2;
+                            SkipBalanced("{", "}");
+                            return;
+                        }
+                    }
                     if (IsValueSetOfType())
                     {
                         // Name OBJECT IDENTIFIER ::= { a | b, ... }: a set of values of a type (X.680 16.6).
@@ -366,6 +407,10 @@ namespace MiniBer.Schema
                         {
                             return;
                         }
+                        if (parameters != null && TryParameterizedValue(first, parameters, start))
+                        {
+                            return;
+                        }
                         pos = start;
                         throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
                     }
@@ -373,7 +418,7 @@ namespace MiniBer.Schema
                     var type = ParseType();
                     Expect("::=");
                     int bodyStart = type.Kind == Asn1TypeKind.Reference && type.Tag == null && Peek().Is("{") ? pos : -1;
-                    var value = ParseValue();
+                    var value = ParseValueOrUse();
                     if (module!.values.ContainsKey(first.Text))
                     {
                         throw Error($"Value {first.Text} is defined twice.", first);
@@ -390,6 +435,121 @@ namespace MiniBer.Schema
                 module!.unsupportedNames.Add(first.Text);
                 SkipToNextAssignment(start);
             }
+        }
+
+        /// <summary>
+        /// Reads a definition that is kept as it is, only to find where it ends: nothing is reported.
+        /// If it is not understood (that is reported where it is used), the next assignment is looked for.
+        /// </summary>
+        private void SkipDefinition(int start, Action read)
+        {
+            bool wasMuted = muted;
+            muted = true;
+            try
+            {
+                read();
+            }
+            catch (Asn1SchemaException)
+            {
+                nesting = 0;
+                syntaxHalf = 0;
+                SkipToNextAssignment(start);
+            }
+            catch (UnsupportedAssignment)
+            {
+                nesting = 0;
+                SkipToNextAssignment(start);
+            }
+            finally
+            {
+                muted = wasMuted;
+            }
+        }
+
+        /// <summary>
+        /// After the parameters: Type "::=" value, a parameterized value. Kept as it is, and read
+        /// where it is used. False (and nothing kept) if what follows is something else.
+        /// </summary>
+        private bool TryParameterizedValue(Asn1Token name, List<Asn1Parameter> parameters, int start)
+        {
+            int typeStart = pos;
+            int depth = nesting;
+            bool wasMuted = muted;
+            muted = true;
+            try
+            {
+                ParseType();
+                Expect("::=");
+                ParseValueOrUse();
+            }
+            catch (Asn1SchemaException)
+            {
+                nesting = depth;
+                return false;
+            }
+            catch (UnsupportedAssignment)
+            {
+                nesting = depth;
+                return false;
+            }
+            finally
+            {
+                muted = wasMuted;
+            }
+            if (module!.parameterizedValues.ContainsKey(name.Text) || module.values.ContainsKey(name.Text))
+            {
+                throw Error($"{name.Text} is defined twice.", name);
+            }
+            module.parameterizedValues[name.Text] = new Asn1ParameterizedType(name.Text, module, parameters, typeStart)
+            {
+                Line = name.Line,
+                Column = name.Column,
+            };
+            return true;
+        }
+
+        /// <summary>
+        /// A value, or name{...}: a parameterized value with what is given for its parameters, read
+        /// when the modules are resolved. Where a value stands alone: after "::=" and after DEFAULT.
+        /// </summary>
+        private Asn1Value ParseValueOrUse()
+        {
+            var t = Peek();
+            if (!t.IsValueReference || !Peek(1).Is("{"))
+            {
+                return ParseValue();
+            }
+            pos++;
+            var use = new Asn1Value(Asn1ValueKind.Identifier, t.Text, t.Line, t.Column)
+            {
+                argumentsStart = pos,
+                environment = environment,
+            };
+            SkipBalanced("{", "}");
+            return use;
+        }
+
+        internal static Asn1Class ParseClassAt(Asn1Module module, int start, string name, Dictionary<string, Asn1Argument> environment, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            parser.environment = environment;
+            var at = module.tokens![start];
+            return parser.ParseClass(new Asn1Token(Asn1TokenKind.Identifier, name, at.Line, at.Column, false));
+        }
+
+        /// <summary>Type "::=" value, of a parameterized value read for one of its uses.</summary>
+        internal static KeyValuePair<Asn1Type, Asn1Value> ParseValueDefinitionAt(
+            Asn1Module module, int start, Dictionary<string, Asn1Argument> environment, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            parser.environment = environment;
+            var type = parser.ParseType();
+            parser.Expect("::=");
+            return new KeyValuePair<Asn1Type, Asn1Value>(type, parser.ParseValueOrUse());
         }
 
         /// <summary>
@@ -1149,7 +1309,7 @@ namespace MiniBer.Schema
                         argument.Type = ParseType();
                         break;
                     case Asn1ParameterKind.Value:
-                        argument.Value = ParseValue();
+                        argument.Value = ParseValueOrUse();
                         break;
                     case Asn1ParameterKind.Object:
                         if (t.Is("{"))
@@ -1723,7 +1883,7 @@ namespace MiniBer.Schema
             if (!choice)
             {
                 if (Accept("OPTIONAL")) optional = true;
-                else if (Accept("DEFAULT")) defaultValue = ParseValue();
+                else if (Accept("DEFAULT")) defaultValue = ParseValueOrUse();
             }
             return new Asn1Component(name, type, optional, defaultValue, isExtension, t.Line, t.Column);
         }

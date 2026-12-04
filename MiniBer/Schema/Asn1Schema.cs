@@ -337,13 +337,8 @@ namespace MiniBer.Schema
                     ExpandParameterized();
                     ResolveClassFields();
                 }
-                foreach (var module in schema.modules)
-                {
-                    module.tokens = null;
-                }
-
                 // 1. References.
-                foreach (var type in instances.Values) Walk(type, LinkReference);
+                foreach (var type in InstanceTypes()) Walk(type, LinkReference);
                 foreach (var type in ObjectTypes()) Walk(type, LinkReference);
                 foreach (var module in schema.modules)
                 {
@@ -367,7 +362,7 @@ namespace MiniBer.Schema
                 }
 
                 // 2. COMPONENTS OF and automatic tagging (needs the referenced SEQUENCEs).
-                foreach (var type in instances.Values) Walk(type, Expand);
+                foreach (var type in InstanceTypes()) Walk(type, Expand);
                 foreach (var type in ObjectTypes()) Walk(type, Expand);
                 foreach (var module in schema.modules)
                 {
@@ -377,7 +372,7 @@ namespace MiniBer.Schema
                 }
 
                 // 3. Tag modes, named numbers.
-                foreach (var type in instances.Values) Walk(type, Finish);
+                foreach (var type in InstanceTypes()) Walk(type, Finish);
                 foreach (var type in ObjectTypes()) Walk(type, Finish);
                 foreach (var module in schema.modules)
                 {
@@ -393,7 +388,7 @@ namespace MiniBer.Schema
                     foreach (var type in module.types.Values) Walk(type, CheckChoiceNesting);
                     foreach (var value in module.values.Values) Walk(value.Type, CheckChoiceNesting);
                 }
-                foreach (var type in instances.Values) Walk(type, CheckChoiceNesting);
+                foreach (var type in InstanceTypes()) Walk(type, CheckChoiceNesting);
 
                 // 4. Values.
                 foreach (var module in schema.modules)
@@ -411,7 +406,7 @@ namespace MiniBer.Schema
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveDefaults);
                 }
-                foreach (var type in instances.Values) Walk(type, ResolveDefaults);
+                foreach (var type in InstanceTypes()) Walk(type, ResolveDefaults);
                 LinkObjects();
 
                 // 5. Value ranges of INTEGER types (needs the values).
@@ -419,12 +414,33 @@ namespace MiniBer.Schema
                 {
                     foreach (var type in module.types.Values) Walk(type, ResolveValueRange);
                 }
-                foreach (var type in instances.Values) Walk(type, ResolveValueRange);
+                foreach (var type in InstanceTypes()) Walk(type, ResolveValueRange);
+
+                // The text of the modules is no longer needed.
+                foreach (var module in schema.modules)
+                {
+                    module.tokens = null;
+                }
+            }
+
+            /// <summary>
+            /// The types that are in no module: parameterized types read for their uses, and the types
+            /// in the fields of parameterized classes read for theirs.
+            /// </summary>
+            private IEnumerable<Asn1Type> InstanceTypes()
+            {
+                foreach (var type in instances.Values.ToList()) yield return type;
+                foreach (var field in classInstances.Values.ToList().SelectMany(c => c.fields))
+                {
+                    if (field.Type != null) yield return field.Type;
+                    if (field.DefaultType != null) yield return field.DefaultType;
+                }
             }
 
             private static bool Defines(Asn1Module module, string name) =>
                 module.types.ContainsKey(name) || module.values.ContainsKey(name) || module.classes.ContainsKey(name) ||
-                module.parameterized.ContainsKey(name) || module.parameterizedObjects.ContainsKey(name) || module.unsupportedNames.Contains(name) ||
+                module.parameterized.ContainsKey(name) || module.parameterizedObjects.ContainsKey(name) ||
+                module.parameterizedValues.ContainsKey(name) || module.parameterizedClasses.ContainsKey(name) || module.unsupportedNames.Contains(name) ||
                 module.pendingSets.Any(p => p.Name == name);
 
             private static readonly string[] RangeSeparator = [".."];
@@ -522,6 +538,17 @@ namespace MiniBer.Schema
                             (definition.GovernorModule != null || definition.Parameters.All(p => p.Name != definition.Governor)))
                         {
                             module.parameterizedObjects.Remove(definition.Name);
+                            if (!definition.IsSet && !module.parameterizedValues.ContainsKey(definition.Name))
+                            {
+                                // name{...} Type ::= { ... }: a parameterized value of a type, in braces.
+                                int typeStart = definition.BodyStart - (definition.GovernorModule != null ? 4 : 2);
+                                module.parameterizedValues[definition.Name] = new Asn1ParameterizedType(definition.Name, module, definition.Parameters, typeStart)
+                                {
+                                    Line = definition.Line,
+                                    Column = definition.Column,
+                                };
+                                continue;
+                            }
                             schema.diagnostics.Add(new Asn1Diagnostic(
                                 $"Parameterized assignment {definition.Name} is not supported: skipped.", module.Name, definition.Line, definition.Column));
                         }
@@ -534,6 +561,23 @@ namespace MiniBer.Schema
                     foreach (var value in module.values.Values.Where(v => v.bodyStart >= 0).ToList())
                     {
                         var objectClass = FindClass(value.Type.ReferenceName!, value.Type.ReferenceModule, module);
+                        if (objectClass == null && value.Type.argumentsStart >= 0)
+                        {
+                            // name CLASS{...} ::= { ... }: an object of a parameterized class.
+                            try
+                            {
+                                objectClass = ClassInstance(value.Type.ReferenceName!, value.Type.ReferenceModule, module, value.Type.argumentsStart, value.Type.environment);
+                            }
+                            catch (Asn1SchemaException ex)
+                            {
+                                module.values.Remove(value.Name);
+                                module.unsupportedNames.Add(value.Name);
+                                schema.diagnostics.Add(new Asn1Diagnostic(
+                                    $"Information object {value.Name} is not supported ({ex.Message.TrimEnd('.')}): skipped.",
+                                    module.Name, value.Value.Line, value.Value.Column));
+                                continue;
+                            }
+                        }
                         if (objectClass == null)
                         {
                             continue;
@@ -555,6 +599,21 @@ namespace MiniBer.Schema
                     foreach (var pending in module.pendingSets)
                     {
                         var objectClass = FindClass(pending.Governor, pending.GovernorModule, module);
+                        if (objectClass == null && pending.GovernorArguments >= 0)
+                        {
+                            // Name CLASS{...} ::= { ... }: an object set of a parameterized class.
+                            try
+                            {
+                                objectClass = ClassInstance(pending.Governor, null, module, pending.GovernorArguments, null);
+                            }
+                            catch (Asn1SchemaException ex)
+                            {
+                                schema.diagnostics.Add(new Asn1Diagnostic(
+                                    $"Information object set {pending.Name} is not supported ({ex.Message.TrimEnd('.')}): skipped.",
+                                    module.Name, pending.Line, pending.Column));
+                                continue;
+                            }
+                        }
                         if (objectClass == null)
                         {
                             // A set of values of a type (X.680 16.6): the type with the set as a constraint.
@@ -679,7 +738,7 @@ namespace MiniBer.Schema
                     foreach (var value in module.values.Values) Find(value.Type);
                 }
                 foreach (var type in ObjectTypes().ToList()) Find(type);
-                foreach (var type in instances.Values) Find(type);
+                foreach (var type in InstanceTypes()) Find(type);
 
                 foreach (var type in found.Distinct())
                 {
@@ -895,6 +954,91 @@ namespace MiniBer.Schema
                 }
                 return arguments;
             }
+
+            // ---------------------------------------------------------------
+            // Parameterized classes and values (X.683).
+            // ---------------------------------------------------------------
+
+            // A parameterized class, or value, with what is given for its parameters: read once.
+            private readonly Dictionary<string, Asn1Class> classInstances = new(StringComparer.Ordinal);
+            private readonly Dictionary<string, Asn1ValueAssignment> valueInstances = new(StringComparer.Ordinal);
+
+            /// <summary>
+            /// CLASS{...}: the parameterized class, read with what is given for its parameters. Null if
+            /// no parameterized class has that name.
+            /// </summary>
+            private Asn1Class? ClassInstance(string name, string? qualifier, Asn1Module module, int argumentsStart, Dictionary<string, Asn1Argument>? environment)
+            {
+                var definition = FindNamed(qualifier != null ? $"{qualifier}.{name}" : name, module, m => m.parameterizedClasses);
+                if (definition == null)
+                {
+                    return null;
+                }
+                var arguments = ReadArguments(definition, module, argumentsStart, environment);
+                string key = $"{definition.Module.Name}.{definition.Name}: {string.Join(" , ", arguments.Select(a => ArgumentKey(a, module)))}";
+                if (classInstances.TryGetValue(key, out var known))
+                {
+                    return known;
+                }
+                if (classInstances.Count >= MaxExpansions)
+                {
+                    throw new Asn1SchemaException($"Parameterized classes expanded more than {MaxExpansions} times.", module.Name, definition.Line, definition.Column);
+                }
+                var given = new Dictionary<string, Asn1Argument>(StringComparer.Ordinal);
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    given[definition.Parameters[i].Name] = arguments[i];
+                }
+                var instance = Asn1Parser.ParseClassAt(definition.Module, definition.BodyStart, definition.Name, given, schema.diagnostics);
+                foreach (var field in instance.fields)
+                {
+                    ClassifyField(field, definition.Module);
+                }
+                classInstances[key] = instance;
+                return instance;
+            }
+
+            /// <summary>
+            /// name{...}: the parameterized value, read with what is given for its parameters. Null if
+            /// no parameterized value has that name.
+            /// </summary>
+            private Asn1ValueAssignment? ValueInstance(Asn1Value use, Asn1Module module)
+            {
+                var definition = FindNamed(use.Text, module, m => m.parameterizedValues);
+                if (definition == null)
+                {
+                    return null;
+                }
+                var arguments = ReadArguments(definition, module, use.argumentsStart, use.environment);
+                string key = $"{definition.Module.Name}.{definition.Name}: {string.Join(" , ", arguments.Select(a => ArgumentKey(a, module)))}";
+                if (valueInstances.TryGetValue(key, out var known))
+                {
+                    return known;
+                }
+                if (valueInstances.Count >= MaxExpansions)
+                {
+                    throw Error($"Parameterized values expanded more than {MaxExpansions} times: {use.Text}{{...}} never ends.", use, module);
+                }
+                var given = new Dictionary<string, Asn1Argument>(StringComparer.Ordinal);
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    given[definition.Parameters[i].Name] = arguments[i];
+                }
+                var read = Asn1Parser.ParseValueDefinitionAt(definition.Module, definition.BodyStart, given, schema.diagnostics);
+                Walk(read.Key, LinkReference);
+                Walk(read.Key, Expand);
+                Walk(read.Key, Finish);
+                var instance = new Asn1ValueAssignment(definition.Name, read.Key, read.Value, definition.Module);
+                valueInstances[key] = instance;
+                return instance;
+            }
+
+            /// <summary>
+            /// The value a name in a value stands for: a value of the modules, or a parameterized value
+            /// with what is given for its parameters.
+            /// </summary>
+            private Asn1ValueAssignment? ReferencedValue(Asn1Value reference, Asn1Module module) =>
+                reference.argumentsStart >= 0 ? ValueInstance(reference, module) : FindValue(reference.Text, module);
 
             // ---------------------------------------------------------------
             // Parameterized objects and object sets (X.683).
@@ -1722,7 +1866,7 @@ namespace MiniBer.Schema
                     {
                         value.Number = IntegerValue(value, type.Module, [], t);
                     }
-                    else if (t?.Kind == Asn1TypeKind.ObjectIdentifier && value.Kind == Asn1ValueKind.Braces)
+                    else if (t?.Kind == Asn1TypeKind.ObjectIdentifier && value.Kind is Asn1ValueKind.Braces or Asn1ValueKind.Identifier)
                     {
                         value.ObjectIdentifier = TryOid(value, type.Module, allowReferences: true);
                     }
@@ -1742,7 +1886,7 @@ namespace MiniBer.Schema
                 {
                     return named.Value != null ? IntegerValue(named.Value, module, visiting) : named.Number;
                 }
-                var assignment = FindValue(value.Text, module);
+                var assignment = ReferencedValue(value, module);
                 if (assignment == null) return null;
                 ResolveValueAssignment(assignment, visiting);
                 return assignment.Value.Number;
@@ -1798,7 +1942,9 @@ namespace MiniBer.Schema
                 if (value.Kind == Asn1ValueKind.Identifier && visiting != null)
                 {
                     // oid-value ::= other-oid-value
-                    var target = FindValueOrThrow(value, value.Text, module);
+                    var target = value.argumentsStart >= 0
+                        ? ValueInstance(value, module) ?? throw Error($"Parameterized value {value.Text}{{...}} is not defined.", value, module)
+                        : FindValueOrThrow(value, value.Text, module);
                     ResolveValueAssignment(target, visiting);
                     return target.Value.ObjectIdentifier
                         ?? (FromUnresolved(target) ? throw new MissingModuleValue() : throw Error($"{value.Text} is not an OBJECT IDENTIFIER value.", value, module));

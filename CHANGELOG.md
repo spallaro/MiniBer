@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Added
+
+- Parameterized values (X.683), limit{INTEGER:n} INTEGER ::= n, read where they are used with what is given for their parameters: after "::=" and after DEFAULT (count INTEGER DEFAULT limit{7}). They were skipped and reported.
+- Parameterized classes (X.683), TYPED{T} ::= CLASS { ... }, as the class of an object or of an object set: one TYPED{BOOLEAN} ::= { ... }. They were skipped and reported.
+- A DEFAULT of an OBJECT IDENTIFIER that is the name of a value is resolved (Asn1Component.DefaultValue.ObjectIdentifier, and the value a decoded element gives for an absent component).
+
 ### Fixed
 
 - An import from a module that no given module is named as, with the identifier of one that is given (FROM PKIX-CommonTypes { ... 57 }, where the module is PKIX-CommonTypes-2009), was reported as from a module not given, and its types were not resolved. The module with that identifier is taken. Found with RFC 5911.
