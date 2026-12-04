@@ -556,6 +556,18 @@ namespace MiniBer.Schema
                                 };
                                 continue;
                             }
+                            if (definition.IsSet && !module.parameterized.ContainsKey(definition.Name) && !module.types.ContainsKey(definition.Name))
+                            {
+                                // Name{...} Type ::= { ... }: a parameterized set of values of a type.
+                                int typeStart = definition.BodyStart - (definition.GovernorModule != null ? 4 : 2);
+                                module.parameterized[definition.Name] = new Asn1ParameterizedType(definition.Name, module, definition.Parameters, typeStart)
+                                {
+                                    IsValueSet = true,
+                                    Line = definition.Line,
+                                    Column = definition.Column,
+                                };
+                                continue;
+                            }
                             schema.diagnostics.Add(new Asn1Diagnostic(
                                 $"Parameterized assignment {definition.Name} is not supported: skipped.", module.Name, definition.Line, definition.Column));
                         }
@@ -753,12 +765,28 @@ namespace MiniBer.Schema
                     {
                         continue;
                     }
-                    var objectClass = ClassIn(type.environment, type.classReference!, type.classModule, type.Module);
+                    Asn1Class? objectClass;
+                    if (type.classArgumentsStart >= 0)
+                    {
+                        // CLASS{...}.&field: the parameterized class, with what is given for its parameters.
+                        try
+                        {
+                            objectClass = ClassInstance(type.classReference!, type.classModule, type.Module, type.classArgumentsStart, type.environment);
+                        }
+                        catch (Asn1SchemaException)
+                        {
+                            objectClass = null;
+                        }
+                    }
+                    else
+                    {
+                        objectClass = ClassIn(type.environment, type.classReference!, type.classModule, type.Module);
+                    }
                     if (objectClass != null && type.environment?.ContainsKey(type.classReference!) == true)
                     {
                         type.classReference = objectClass.Name; // a parameter: the class given for it
                     }
-                    string written = $"{type.classReference}.{type.classFieldPath}";
+                    string written = $"{type.classReference}{(type.classArgumentsStart >= 0 ? "{...}" : "")}.{type.classFieldPath}";
                     var field = objectClass?.GetField(type.classFieldPath!);
                     if (field == null || field.Kind is not (Asn1FieldKind.Type or Asn1FieldKind.FixedTypeValue or Asn1FieldKind.VariableTypeValue))
                     {
@@ -933,11 +961,18 @@ namespace MiniBer.Schema
                         ? FindClass(parameter.Governor, parameter.GovernorModule, definition.Module)
                         : null;
                     bool lower = char.IsLower(parameter.Name[0]);
+
+                    // Type:Name with a capital letter is a set of values of the type; not if the governor
+                    // comes from a module that is not given, where it can be a class.
+                    bool unknown = parameter.Governor != null && parameter.GovernorModule == null
+                        ? definition.Module.imports.TryGetValue(parameter.Governor, out var from) && schema.GetModule(from) == null
+                        : parameter.GovernorModule != null && schema.GetModule(parameter.GovernorModule) == null;
                     classes.Add(objectClass);
                     kinds.Add(
                         !parameter.HasGovernor ? (lower ? Asn1ParameterKind.Unsupported : Asn1ParameterKind.Type) :
                         objectClass != null ? (lower ? Asn1ParameterKind.Object : Asn1ParameterKind.ObjectSet) :
-                        lower ? Asn1ParameterKind.Value : Asn1ParameterKind.Unsupported);
+                        lower ? Asn1ParameterKind.Value :
+                        unknown ? Asn1ParameterKind.Unsupported : Asn1ParameterKind.ValueSet);
                 }
 
                 var arguments = Asn1Parser.ParseArgumentsAt(
@@ -1143,7 +1178,9 @@ namespace MiniBer.Schema
                 {
                     environment[definition.Parameters[i].Name] = arguments[i];
                 }
-                var instance = Asn1Parser.ParseTypeAt(definition.Module, definition.BodyStart, environment, schema.diagnostics);
+                var instance = definition.IsValueSet
+                    ? Asn1Parser.ParseValueSetTypeAt(definition.Module, definition.BodyStart, schema.diagnostics, environment)
+                    : Asn1Parser.ParseTypeAt(definition.Module, definition.BodyStart, environment, schema.diagnostics);
                 instance.Name = definition.Name;
                 instance.argumentNames = ArgumentNames(arguments);
                 instances[key] = instance;
@@ -1977,6 +2014,39 @@ namespace MiniBer.Schema
                     if (e.WrittenNumber is BigInteger written)
                     {
                         arcs.Add(written);
+                        continue;
+                    }
+                    // name{...}: a parameterized value with what is given for its parameters, written here
+                    // (the braces are the next element) or given for a parameter. First, it can be an
+                    // OBJECT IDENTIFIER the others follow; anywhere, an INTEGER.
+                    var use = e.argumentsStart >= 0 ? e : null;
+                    if (use == null && i + 1 < value.Elements.Count && value.Elements[i + 1] is { Kind: Asn1ValueKind.Braces, bracesStart: >= 0 } given &&
+                        FindNamed(e.Text, module, m => m.parameterizedValues) != null)
+                    {
+                        use = new Asn1Value(Asn1ValueKind.Identifier, e.Text, e.Line, e.Column)
+                        {
+                            argumentsStart = given.bracesStart,
+                            environment = given.environment,
+                        };
+                        i++;
+                    }
+                    if (use != null && visiting != null)
+                    {
+                        var instance = ValueInstance(use, module)
+                            ?? throw Error($"Parameterized value {e.Text}{{...}} is not defined.", e, module);
+                        ResolveValueAssignment(instance, visiting);
+                        if (arcs.Count == 0 && instance.Value.ObjectIdentifier is string start)
+                        {
+                            arcs.AddRange(start.Split('.').Select(BigInteger.Parse));
+                        }
+                        else if (instance.Value.Number is BigInteger one && one >= 0)
+                        {
+                            arcs.Add(one);
+                        }
+                        else
+                        {
+                            throw Error($"{e.Text}{{...}} is not an INTEGER value.", e, module);
+                        }
                         continue;
                     }
                     if (e.Elements.Count == 1)

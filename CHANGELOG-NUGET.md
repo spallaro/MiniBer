@@ -3,6 +3,20 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Added
+
+- A parameterized value inside the braces of an OBJECT IDENTIFIER value: { 1 2 num{7} 8 }, and first, { arc{3} 4 }, where it can be an OBJECT IDENTIFIER the other components follow. The value was refused as an unknown component.
+- A field of a parameterized class as a type: TYPED{BOOLEAN}.&id, TYPED{BOOLEAN}.&value. It was kept as a plain node and reported.
+- Parameters that are sets of values of a type (X.683), OneOf{INTEGER:Values} ::= INTEGER (Values), used as OneOf{{1 | 2 | 3}}. The use was kept as a plain node and reported.
+- Parameterized sets of values (X.683), UpTo{INTEGER:max} INTEGER ::= { 1..max }: UpTo{10} is INTEGER (1..10). They were skipped and reported.
+
+### Changed
+
+- ToXml writes a named number of an INTEGER as an empty element with its name, <high/>, as it does for the items of an ENUMERATED; the other values are still written as numbers. FromXml reads both forms, as before.
+- Asn1Type.ToString() gives OID-IRI and RELATIVE-OID-IRI for those types (it gave OidIri and RelativeOidIri).
+
 ## 4.1.0
 
 ### Added

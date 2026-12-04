@@ -181,7 +181,7 @@ namespace MiniBer.UnitTests
         [DataRow("X ::= Pair{INTEGER}", "Expected \",\"")]
         [DataRow("X ::= Pair{INTEGER, BOOLEAN, NULL}", "found more")]
         [DataRow("X ::= Pair{INTEGER, 5}", "Expected a type")]
-        [DataRow("X ::= WithSet{{1 | 2}}", "kind of the parameter Values is not supported")]
+        [DataRow("X ::= WithSet{5}", "Expected a set of values in braces for Values")]
         [DataRow("X ::= WithLower{INTEGER}", "kind of the parameter lower is not supported")]
         [DataRow("X ::= WithObject{missing}", "missing is not available")]
         [DataRow("X ::= WithObjects{Things}", "object set in braces")]
@@ -218,7 +218,6 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        [DataRow("Values{INTEGER:n} INTEGER ::= { n | 5 }", "Parameterized assignment Values")]
         [DataRow("value{INTEGER:n} ::= n", "Parameterized assignment value")]
         [DataRow("Odd{T, T} ::= SEQUENCE { a T }", "Parameterized assignment Odd")]
         [DataRow("Odd{} ::= INTEGER", "Parameterized assignment Odd")]
@@ -310,6 +309,136 @@ namespace MiniBer.UnitTests
                     Wrong OTHER ::= { AllOf{OTHER, {Set}} }
                 END"));
             StringAssert.Contains(ex.Message, "is of class THING, not OTHER");
+        }
+
+        [TestMethod]
+        public void ParameterizedValues_InsideBraces()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    arc{INTEGER:last} OBJECT IDENTIFIER ::= { 1 2 last }
+                    num{INTEGER:n} INTEGER ::= n
+                    under OBJECT IDENTIFIER ::= { arc{3} 4 }
+                    inside OBJECT IDENTIFIER ::= { 1 2 num{7} 8 }
+                    both OBJECT IDENTIFIER ::= { arc{num{5}} num{6} }
+                    Deep{INTEGER:k} ::= SEQUENCE { id OBJECT IDENTIFIER DEFAULT { 1 2 num{k} } }
+                    UseDeep ::= Deep{9}
+
+                    -- Braces after a name that is not a parameterized value: as before.
+                    Point ::= SEQUENCE { x INTEGER, id OBJECT IDENTIFIER }
+                    p Point ::= { x 1, id { 1 2 3 } }
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            Assert.AreEqual("1.2.3.4", schema.GetValue("under").Value.ObjectIdentifier);
+            Assert.AreEqual("1.2.7.8", schema.GetValue("inside").Value.ObjectIdentifier);
+            Assert.AreEqual("1.2.5.6", schema.GetValue("both").Value.ObjectIdentifier);
+            Assert.AreEqual("1.2.9", schema.GetType("UseDeep").Resolve()!.Components[0].DefaultValue!.ObjectIdentifier);
+            Assert.AreEqual(2, schema.GetValue("p").Value.Elements.Count(e => e.Kind == Asn1ValueKind.Braces) + 1);
+
+            // Not an INTEGER where one arc is expected.
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    arc{INTEGER:last} OBJECT IDENTIFIER ::= { 1 2 last }
+                    bad OBJECT IDENTIFIER ::= { 1 2 arc{3} }
+                END"));
+            StringAssert.Contains(ex.Message, "arc{...} is not an INTEGER value");
+        }
+
+        [TestMethod]
+        public void ParameterizedClass_FieldAsAType()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    TYPED{T} ::= CLASS { &id INTEGER UNIQUE, &value T, &Type }
+                    Uses ::= SEQUENCE {
+                        id    TYPED{BOOLEAN}.&id,
+                        flag  TYPED{BOOLEAN}.&value,
+                        text  TYPED{UTF8String}.&value,
+                        open  TYPED{BOOLEAN}.&Type
+                    }
+                    Holder{T} ::= SEQUENCE { value TYPED{T}.&value }
+                    Held ::= Holder{INTEGER}
+                    Wrong ::= SEQUENCE { a TYPED{BOOLEAN}.&missing, b NOCLASS{BOOLEAN}.&id }
+                END");
+
+            var uses = schema.GetType("Uses");
+            Assert.AreEqual(Asn1TypeKind.Integer, uses.Components[0].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.Boolean, uses.Components[1].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.CharacterString, uses.Components[2].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.OpenType, uses.Components[3].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Held").Resolve()!.Components[0].Type.Resolve()!.Kind);
+
+            var decoded = schema.Decode(schema.Encode("Uses", new Dictionary<string, object?>
+            {
+                ["id"] = 7, ["flag"] = true, ["text"] = "t", ["open"] = Node.Integer(1),
+            }), "Uses");
+            Assert.AreEqual(7, decoded["id"]!.Int32);
+            Assert.IsTrue(decoded["flag"]!.Boolean);
+
+            // A field, or a class, that is not there: an open type, and reported.
+            var messages = schema.Diagnostics.Select(d => d.Message).ToList();
+            Assert.AreEqual(2, messages.Count, string.Join("\n", messages));
+            Assert.IsTrue(messages.Any(m => m.Contains("TYPED{...}.&missing is not supported")));
+            Assert.IsTrue(messages.Any(m => m.Contains("NOCLASS{...}.&id is not supported")));
+            Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("Wrong").Components[0].Type.Resolve()!.Kind);
+        }
+
+        [TestMethod]
+        public void ValueSets_AsParameters_AndParameterized()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    WithSet{INTEGER:Values} ::= INTEGER (Values)
+                    Small ::= WithSet{{1 | 2}}
+                    Ranged ::= WithSet{{1..5 | 9}}
+                    Without{INTEGER:Values} ::= INTEGER (0..10 EXCEPT Values)
+                    Odd ::= Without{{2 | 4 | 6 | 8 | 10}}
+                    Passed{INTEGER:Values} ::= SEQUENCE { n WithSet{{Values}} }
+                    Through ::= Passed{{3 | 4}}
+
+                    UpTo{INTEGER:max} INTEGER ::= { 1..max }
+                    Ten ::= UpTo{10}
+                    Sized{INTEGER:max} INTEGER (0..100) ::= { 5..max }
+                    Fifty ::= Sized{50}
+                    Both{INTEGER:Values, INTEGER:top} INTEGER ::= { Values | top }
+                    Mixed ::= Both{{1 | 2}, 7}
+                    Record ::= SEQUENCE { n UpTo{3}, m UpTo{3} }
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            Assert.IsFalse(schema.TryGetType("UpTo", out _)); // without parameters, it is not a type
+
+            void Check(string type, int[] accepted, int[] rejected)
+            {
+                foreach (int value in accepted)
+                {
+                    Assert.AreEqual(value, schema.Decode(schema.Encode(type, value), type, DecodeOptions.CheckConstraints).Int32, type);
+                }
+                foreach (int value in rejected)
+                {
+                    byte[] data = schema.Encode(type, value);
+                    Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, type, DecodeOptions.CheckConstraints), $"{type} {value}");
+                }
+            }
+
+            Check("Small", Arr.Of(1, 2), Arr.Of(0, 3));
+            Check("Ranged", Arr.Of(1, 5, 9), Arr.Of(0, 6, 10));
+            Check("Odd", Arr.Of(1, 3, 9), Arr.Of(2, 10, 11));
+            Check("Ten", Arr.Of(1, 10), Arr.Of(0, 11));
+            Check("Fifty", Arr.Of(5, 50), Arr.Of(4, 51));
+            Check("Mixed", Arr.Of(1, 2, 7), Arr.Of(3, 6));
+
+            byte[] through = schema.Encode("Through", new Dictionary<string, object?> { ["n"] = 4 });
+            Assert.AreEqual(4, schema.Decode(through, "Through", DecodeOptions.CheckConstraints)["n"]!.Int32);
+            byte[] outside = schema.Encode("Through", new Dictionary<string, object?> { ["n"] = 5 });
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(outside, "Through", DecodeOptions.CheckConstraints));
+
+            // Used twice with the same parameters: one type.
+            var record = schema.GetType("Record");
+            Assert.AreSame(record.Components[0].Type.Target, record.Components[1].Type.Target);
+            Assert.AreEqual(1, schema.GetType("Ten").Resolve()!.RangeMinimum);
+            Assert.AreEqual(10, schema.GetType("Ten").Resolve()!.RangeMaximum);
         }
 
         [TestMethod]
@@ -581,6 +710,24 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(2, read);
             capped.Value = 1001;
             Assert.ThrowsException<Asn1ParseException>(() => Capped.Decode(capped.Encode(), DecodeOptions.CheckConstraints));
+        }
+
+        [TestMethod]
+        public void GeneratedClasses_ValueSetsAndFieldsOfParameterizedClasses()
+        {
+            // A set of values given for a parameter, a parameterized set of values, a field of a
+            // parameterized class: plain properties, with their constraints.
+            var picked = new Picked { One = 2, Few = 5, Flag = true };
+            var read = Picked.Decode(picked.Encode(), DecodeOptions.CheckConstraints);
+            Assert.AreEqual(2, (int)read.One);
+            Assert.AreEqual(5, (int)read.Few);
+            Assert.IsTrue(read.Flag);
+
+            picked.One = 4;
+            Assert.ThrowsException<Asn1ParseException>(() => Picked.Decode(picked.Encode(), DecodeOptions.CheckConstraints));
+            picked.One = 1;
+            picked.Few = 6;
+            Assert.ThrowsException<Asn1ParseException>(() => Picked.Decode(picked.Encode(), DecodeOptions.CheckConstraints));
         }
     }
 }

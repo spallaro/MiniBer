@@ -21,6 +21,10 @@ MiniBerChecks DEFINITIONS AUTOMATIC TAGS ::= BEGIN
     Numbers ::= Chain{INTEGER (0..100)}
     Limited{INTEGER:max} ::= INTEGER (0..max)
     Capped ::= SEQUENCE { value Limited{1000}, values SEQUENCE OF Limited{1000} }
+    OneOf{INTEGER:Values} ::= INTEGER (Values)
+    UpTo{INTEGER:max} INTEGER ::= { 1..max }
+    TYPED{T} ::= CLASS { &id INTEGER UNIQUE, &value T }
+    Picked ::= SEQUENCE { one OneOf{{1 | 2 | 3}}, few UpTo{5}, flag TYPED{BOOLEAN}.&value }
     -- Fields of a class as types: the type of the field (a long), and an open type (a Node).
     Choice ::= SEQUENCE { id OPTION.&id({Options}), value OPTION.&Type({Options}{@id}) OPTIONAL }
     Boxed ::= SEQUENCE { level OCTET STRING (CONTAINING Level) }

@@ -252,6 +252,10 @@ namespace MiniBer.Schema
         internal int argumentsStart = -1;
         internal Dictionary<string, Asn1Argument>? environment;
 
+        // { ... }: where the "{" is among the tokens of the module. After a name inside other braces,
+        // it is what is given for the parameters of a parameterized value: { 1 2 arc{3} }.
+        internal int bracesStart = -1;
+
         public int Line { get; }
         public int Column { get; }
 
@@ -313,6 +317,7 @@ namespace MiniBer.Schema
         Object,
         ObjectSet,
         Class,
+        ValueSet,
         Unsupported,
     }
 
@@ -345,6 +350,10 @@ namespace MiniBer.Schema
         public string? Governor { get; set; }
         public string? GovernorModule { get; set; }
         public bool IsSet { get; set; }
+
+        // Name { parameters } Type ::= { values }: a parameterized set of values of a type. The body
+        // starts at the type.
+        public bool IsValueSet { get; set; }
         public int Line { get; set; }
         public int Column { get; set; }
     }
@@ -583,6 +592,9 @@ namespace MiniBer.Schema
         // Name{...}: where the "{" is among the tokens of the module; -1 for a plain reference.
         internal int argumentsStart = -1;
 
+        // CLASS{...}.&field: where the "{" is, for a field of a parameterized class.
+        internal int classArgumentsStart = -1;
+
         /// <summary>
         /// For a type written as a field of an information object class: the field. EXTENSION.&amp;id
         /// is a reference to the type of the field; EXTENSION.&amp;ExtnType is an open type.
@@ -760,6 +772,8 @@ namespace MiniBer.Schema
                 UniversalTypes.Time => "TIME",
                 UniversalTypes.T61String => "TeletexString",
                 UniversalTypes.ObjectDescriptor => "ObjectDescriptor",
+                UniversalTypes.OidIri => "OID-IRI",
+                UniversalTypes.RelativeOidIri => "RELATIVE-OID-IRI",
                 null => kind.ToString(),
                 _ => type.ToString()!,
             },

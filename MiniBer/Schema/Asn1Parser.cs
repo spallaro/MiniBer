@@ -290,6 +290,25 @@ namespace MiniBer.Schema
                         {
                             return;
                         }
+                        if (parameters != null && !Peek().Is("::=") && IsValueSetOfType(skip: 0))
+                        {
+                            // Name { parameters } Type ::= { values }: a parameterized set of values of a
+                            // type (X.683), kept and read where it is used.
+                            if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
+                                module.parameterized.ContainsKey(first.Text) || module.pendingSets.Any(p => p.Name == first.Text))
+                            {
+                                throw Error($"{first.Text} is defined twice.", first);
+                            }
+                            module.parameterized[first.Text] = new Asn1ParameterizedType(first.Text, module, parameters, pos)
+                            {
+                                IsValueSet = true,
+                                Line = first.Line,
+                                Column = first.Column,
+                            };
+                            module.unsupportedNames.Add(first.Text); // without parameters, it is not a type
+                            SkipDefinition(start, () => ParseValueSetType());
+                            return;
+                        }
                         if (parameters == null || !Accept("::="))
                         {
                             pos = start;
@@ -591,7 +610,7 @@ namespace MiniBer.Schema
         /// <summary>
         /// True if after the name comes a type, then "::=" and "{": a value set of a built-in type.
         /// </summary>
-        private bool IsValueSetOfType()
+        private bool IsValueSetOfType(int skip = 1)
         {
             int saved = pos;
             int depth = nesting;
@@ -599,7 +618,7 @@ namespace MiniBer.Schema
             muted = true;
             try
             {
-                pos++;
+                pos += skip;
                 ParseType();
                 return Peek().Is("::=") && Peek(1).Is("{");
             }
@@ -1274,6 +1293,7 @@ namespace MiniBer.Schema
                 int from = pos;
                 var t = Peek();
                 var argument = new Asn1Argument();
+                string? valueSet = null;
                 var kind = kinds[i];
                 var objectClass = classes[i];
 
@@ -1333,6 +1353,13 @@ namespace MiniBer.Schema
                         }
                         argument.ObjectSet = ParseObjectSetDefinition(null, objectClass!);
                         break;
+                    case Asn1ParameterKind.ValueSet:
+                        if (!t.Is("{"))
+                        {
+                            throw Error($"Expected a set of values in braces for {parameters[i].Name}, found {t}.", t);
+                        }
+                        valueSet = ParseConstraintText("{", "}");
+                        break;
                     default:
                         throw Error($"The kind of the parameter {parameters[i].Name} is not supported.", open);
                 }
@@ -1340,6 +1367,12 @@ namespace MiniBer.Schema
                 // An object set, without its braces: where the parameter is written, it is in braces.
                 int inner = kind == Asn1ParameterKind.ObjectSet ? 1 : 0;
                 argument.Text = string.Join(" ", Enumerable.Range(from + inner, pos - from - 2 * inner).Select(k => TokenText(tokens[k])));
+                if (valueSet != null)
+                {
+                    // A set of values: where the parameter is written, in a constraint, it is the set
+                    // in parentheses.
+                    argument.Text = "(" + valueSet.Substring(1, valueSet.Length - 2).Trim() + ")";
+                }
                 list.Add(argument);
             }
             if (!Peek().Is("}"))
@@ -1814,6 +1847,23 @@ namespace MiniBer.Schema
                 // Name{...}: read when the modules are resolved, and the parameterized type is known.
                 reference.argumentsStart = pos;
                 SkipBalanced("{", "}");
+                if (Peek().Is(".") && Peek(1).Is("&"))
+                {
+                    // CLASS{...}.&field: a field of a parameterized class, with what is given for its
+                    // parameters.
+                    var path = new System.Text.StringBuilder();
+                    while (Peek().Is(".") && Peek(1).Is("&"))
+                    {
+                        pos += 2;
+                        path.Append(path.Length > 0 ? ".&" : "&").Append(ExpectIdentifier("a field name").Text);
+                    }
+                    var ofInstance = NewType(Asn1TypeKind.OpenType, t);
+                    ofInstance.classReference = reference.ReferenceName;
+                    ofInstance.classModule = reference.ReferenceModule;
+                    ofInstance.classFieldPath = path.ToString();
+                    ofInstance.classArgumentsStart = reference.argumentsStart;
+                    return ofInstance;
+                }
             }
             return reference;
         }
@@ -1977,11 +2027,13 @@ namespace MiniBer.Schema
             return type;
         }
 
-        internal static Asn1Type ParseValueSetTypeAt(Asn1Module module, int start, List<Asn1Diagnostic> diagnostics)
+        internal static Asn1Type ParseValueSetTypeAt(
+            Asn1Module module, int start, List<Asn1Diagnostic> diagnostics, Dictionary<string, Asn1Argument>? environment = null)
         {
             var parser = new Asn1Parser(module.tokens!, diagnostics);
             parser.module = module;
             parser.pos = start;
+            parser.environment = environment;
             return parser.ParseValueSetType();
         }
 
@@ -2136,6 +2188,7 @@ namespace MiniBer.Schema
         /// </summary>
         private Asn1Value ParseBraces()
         {
+            int at = pos;
             var open = Expect("{");
             var elements = new List<Asn1Value>();
             while (!Accept("}"))
@@ -2177,7 +2230,12 @@ namespace MiniBer.Schema
                 }
                 elements.Add(ParseValue());
             }
-            return new Asn1Value(Asn1ValueKind.Braces, "", open.Line, open.Column) { Elements = elements };
+            return new Asn1Value(Asn1ValueKind.Braces, "", open.Line, open.Column)
+            {
+                Elements = elements,
+                bracesStart = at,
+                environment = environment,
+            };
         }
     }
 }

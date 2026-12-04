@@ -297,7 +297,9 @@ namespace MiniBer.Schema
                     sb.Append(e.Boolean ? "<true/>" : "<false/>");
                     return false;
                 case Asn1TypeKind.Integer:
-                    sb.Append(e.Integer.ToString(CultureInfo.InvariantCulture));
+                    // A named number, as an empty element (X.680 19.9); any other value as a number.
+                    if (e.NamedValue != null) sb.Append('<').Append(e.NamedValue).Append("/>");
+                    else sb.Append(e.Integer.ToString(CultureInfo.InvariantCulture));
                     return false;
                 case Asn1TypeKind.Enumerated:
                     // The item, as an empty element; an item of a later version has no name: its number.

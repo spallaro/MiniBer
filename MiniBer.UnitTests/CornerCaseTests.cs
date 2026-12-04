@@ -92,7 +92,7 @@ namespace MiniBer.UnitTests
 
             var all = schema.GetType("All");
             Assert.AreEqual(
-                "EXTERNAL|EMBEDDED PDV|CHARACTER STRING|OidIri|RelativeOidIri|VideotexString|GraphicString|" +
+                "EXTERNAL|EMBEDDED PDV|CHARACTER STRING|OID-IRI|RELATIVE-OID-IRI|VideotexString|GraphicString|" +
                 "ObjectDescriptor|DURATION|TIME|RELATIVE-OID|IA5String|BMPString|UTCTime|TeletexString",
                 string.Join("|", all.Components.Select(c => c.Type.Resolve()!.ToString())));
             Assert.AreEqual(UniversalTypes.External, all.Components[0].Type.UniversalType);
@@ -375,7 +375,11 @@ namespace MiniBer.UnitTests
                 var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(wrong.Xml, wrong.Type), wrong.Xml);
                 StringAssert.Contains(ex.Message, wrong.Expected);
             }
-            Assert.AreEqual("<I>5</I>", schema.ToXml(schema.Decode(Hex("02 01 05"), "I")));
+            Assert.AreEqual("<I>5</I>", schema.ToXml(schema.Decode(Hex("02 01 05"), "I"))); // not a named number: the number
+            Assert.AreEqual("<I><one/></I>", schema.ToXml(schema.Decode(Hex("02 01 01"), "I")));
+            Assert.AreEqual("<I><one/></I>", schema.ToXml("I", "one"));
+            Assert.AreEqual("one", schema.FromXml("<I><one/></I>", "I").NamedValue);
+            Assert.AreEqual("one", schema.FromXml("<I>1</I>", "I").NamedValue);
         }
 
         [TestMethod]
