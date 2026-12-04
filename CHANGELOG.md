@@ -1,6 +1,6 @@
 # Changelog for MiniBer
 
-## Unreleased
+## 4.0.0
 
 ### Breaking changes (see "Upgrading from 3.x" in the README)
 
