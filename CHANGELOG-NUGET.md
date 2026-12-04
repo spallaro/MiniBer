@@ -3,7 +3,7 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
-## Unreleased
+## 4.3.0
 
 ### Added
 
