@@ -9,6 +9,7 @@ https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
 - Parameterized values (X.683), limit{INTEGER:n} INTEGER ::= n, read where they are used with what is given for their parameters: after "::=" and after DEFAULT (count INTEGER DEFAULT limit{7}). They were skipped and reported.
 - Parameterized classes (X.683), TYPED{T} ::= CLASS { ... }, as the class of an object or of an object set: one TYPED{BOOLEAN} ::= { ... }. They were skipped and reported.
+- Constraints: the named numbers of an INTEGER and the items of an ENUMERATED are interpreted, as single values and as bounds: Level (low | high), Level (low..mid), Color (ALL EXCEPT red). They never rejected. A range with named numbers is also what strict decoding checks (RangeMinimum, RangeMaximum).
 - A DEFAULT of an OBJECT IDENTIFIER that is the name of a value is resolved (Asn1Component.DefaultValue.ObjectIdentifier, and the value a decoded element gives for an absent component).
 
 ### Fixed

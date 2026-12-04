@@ -304,7 +304,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("1.9", schema.Decode(Hex("06 01 31"), "More", DecodeOptions.CheckConstraints).ObjectIdentifier); // extensible
             Assert.AreEqual(2, schema.Decode(Hex("02 01 02"), "Small", DecodeOptions.CheckConstraints).Int32);
             Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 04"), "Small", DecodeOptions.CheckConstraints));
-            schema.Decode(Hex("02 01 01"), "Named", DecodeOptions.CheckConstraints); // named numbers in a constraint are not interpreted
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 01"), "Named", DecodeOptions.CheckConstraints)); // mid is not in { low | high }
             Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 06"), "Other", DecodeOptions.CheckConstraints));
 
             // Used as a contained subtype, as in SCVP: OBJECT IDENTIFIER (CertCheckSet | ACertCheckSet, ...).

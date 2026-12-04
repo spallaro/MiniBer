@@ -203,7 +203,13 @@ namespace MiniBer.Schema
             {
                 return cached;
             }
-            var parsed = Asn1Constraint.Parse(type.Constraint ?? "", type.Module, ConstantOf);
+            // A name in the constraint is a named number of the type (INTEGER { low(0) } (low..5)) or an
+            // item of the ENUMERATED, before being a value of the module.
+            var named = type.Resolve()?.NamedNumbers ?? [];
+            var parsed = Asn1Constraint.Parse(
+                type.Constraint ?? "",
+                type.Module,
+                (name, module) => named.FirstOrDefault(n => n.Name == name) is Asn1NamedNumber number ? number.Number : ConstantOf(name, module));
             Volatile.Write(ref type.ConstraintCache, parsed);
             return parsed;
         }

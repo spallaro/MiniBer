@@ -455,8 +455,8 @@ namespace MiniBer.Schema
                 if (text == null || text.Length < 2 || text[0] != '(' || text[text.Length - 1] != ')') return;
                 var parts = text.Substring(1, text.Length - 2).Split(RangeSeparator, StringSplitOptions.None);
                 if (parts.Length != 2) return;
-                if (!TryBound(parts[0].Trim(), "MIN", type.Module, out var minimum) ||
-                    !TryBound(parts[1].Trim(), "MAX", type.Module, out var maximum))
+                if (!TryBound(parts[0].Trim(), "MIN", type, out var minimum) ||
+                    !TryBound(parts[1].Trim(), "MAX", type, out var maximum))
                 {
                     return;
                 }
@@ -465,10 +465,17 @@ namespace MiniBer.Schema
                 type.HasValueRange = true;
             }
 
-            private bool TryBound(string text, string unbounded, Asn1Module module, out BigInteger? bound)
+            private bool TryBound(string text, string unbounded, Asn1Type type, out BigInteger? bound)
             {
+                var module = type.Module;
                 bound = null;
                 if (text == unbounded) return true;
+                // A named number of the type: INTEGER { low(0), high(9) } (low..high).
+                if (type.Resolve()?.NamedNumbers.FirstOrDefault(n => n.Name == text) is Asn1NamedNumber named)
+                {
+                    bound = named.Number;
+                    return true;
+                }
                 if (BigInteger.TryParse(text, System.Globalization.NumberStyles.AllowLeadingSign, System.Globalization.CultureInfo.InvariantCulture, out var number))
                 {
                     bound = number;

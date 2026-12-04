@@ -186,6 +186,70 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void NamedNumbers_InConstraints()
+        {
+            var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+                Level ::= INTEGER { low(0), mid(5), high(9) }
+                Edges ::= Level (low | high)
+                Middle ::= INTEGER { low(0), mid(5), high(9) } (low<..<high)
+                Within ::= Level (low..mid)
+                Above ::= Level (mid..MAX)
+                Color ::= ENUMERATED { red(0), green(1), blue(2) }
+                Warm ::= Color (red | green)
+                NotRed ::= Color (ALL EXCEPT red)
+                Sets Level ::= { low | mid }
+                mid INTEGER ::= 7
+                Shadow ::= Level (mid)
+                Plain ::= INTEGER (mid)
+                Person ::= SEQUENCE { level Level (low..mid), color Color (blue) OPTIONAL }
+            END");
+
+            void Accepted(string type, byte[] data) => schema.Decode(data, type, DecodeOptions.CheckConstraints);
+            void Rejected(string type, byte[] data)
+            {
+                schema.Decode(data, type); // only with the option
+                Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, type, DecodeOptions.CheckConstraints), type);
+            }
+
+            Accepted("Edges", Hex("02 01 00"));
+            Accepted("Edges", Hex("02 01 09"));
+            Rejected("Edges", Hex("02 01 05"));
+            Accepted("Middle", Hex("02 01 05"));
+            Rejected("Middle", Hex("02 01 00")); // the bounds are left out
+            Rejected("Middle", Hex("02 01 09"));
+            Accepted("Within", Hex("02 01 05"));
+            Rejected("Within", Hex("02 01 06"));
+            Accepted("Above", Hex("02 01 63"));
+            Rejected("Above", Hex("02 01 04"));
+
+            // The items of an ENUMERATED.
+            Accepted("Warm", Hex("0A 01 01"));
+            Rejected("Warm", Hex("0A 01 02"));
+            Accepted("NotRed", Hex("0A 01 02"));
+            Rejected("NotRed", Hex("0A 01 00"));
+
+            // A set of values of a type with named numbers.
+            Accepted("Sets", Hex("02 01 05"));
+            Rejected("Sets", Hex("02 01 09"));
+
+            // The named number of the type comes before a value of the module with the same name.
+            Accepted("Shadow", Hex("02 01 05"));
+            Rejected("Shadow", Hex("02 01 07"));
+            Accepted("Plain", Hex("02 01 07"));
+            Rejected("Plain", Hex("02 01 05"));
+
+            // On the components of a SEQUENCE.
+            Accepted("Person", Hex("30 06 02 01 05 0A 01 02"));
+            Rejected("Person", Hex("30 03 02 01 09"));
+            Rejected("Person", Hex("30 06 02 01 00 0A 01 00"));
+
+            // The range is also what strict decoding checks (X.680 51.4).
+            Assert.AreEqual(0, schema.GetType("Within").RangeMinimum);
+            Assert.AreEqual(5, schema.GetType("Within").RangeMaximum);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 06"), "Within", DecodeOptions.RequireDer));
+        }
+
+        [TestMethod]
         public void MalformedOrUnknownConstraintText_IsNotInterpreted()
         {
             // Value references that are not INTEGERs, types that don't exist: accepted, not an error.

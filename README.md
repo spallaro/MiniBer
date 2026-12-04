@@ -648,7 +648,7 @@ schema.Decode(data, "Key", DecodeOptions.CheckConstraints);
 | Contained subtype | `(Small)`, `(INCLUDES Small \| 100..MAX)` | The constraints of the other type |
 | Set arithmetic | `(1 \| 3 \| 5..7)`, `(SIZE (2..4) ^ FROM ("A".."Z"))`, `(10..19 EXCEPT 13)`, `(ALL EXCEPT 0)` | Unions, intersections, exclusions |
 
-* Bounds can be numbers, strings of one character, `MIN`, `MAX` or INTEGER value references. Constraints written at the position and at the types it refers to are all checked.
+* Bounds and single values can be numbers, strings of one character, `MIN`, `MAX`, the named numbers of the type or the items of the ENUMERATED (`Level (low..mid)`, `Color (red | green)`), and the names of INTEGER or OBJECT IDENTIFIER values; a named number comes before a value with the same name. Constraints written at the position and at the types it refers to are all checked.
 * The message says what was not allowed: `Plate: the character '1' is not allowed by the constraint (SIZE (2..4) ^ FROM ("A".."Z"))`.
 * Only a definite violation rejects a value. What can't be decided is accepted: values outside the root of an extensible constraint (`(1..10, ...)`: they may come from a later version), `PATTERN`, user-defined (`CONSTRAINED BY`), contents (`CONTAINING`) and table constraints, and any text the parser doesn't understand.
 * Generated classes take the option too: `Order.Decode(data, DecodeOptions.CheckConstraints)`. Without a schema (`Decoder.Decode`) it has no effect.
