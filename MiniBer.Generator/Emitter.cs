@@ -64,6 +64,13 @@ namespace MiniBer.Generator
         public CsType Type = null!;
         public bool Optional;
         public string? DefaultLiteral;
+
+        // A value whose type is found when decoding (in an object set, or in a contents constraint):
+        // the property that gives it decoded, its type (null: object, the type depends on the data),
+        // and whether it is a list of such values.
+        public string? DecodedName;
+        public CsType? DecodedType;
+        public bool DecodedList;
     }
 
     /// <summary>
@@ -209,14 +216,19 @@ namespace MiniBer.Generator
                         }
                         var csName = Names.Unique(Names.Pascal(baseName), decl.UsedNames);
                         var type = Map(c.Type, decl, Names.Pascal(baseName));
-                        decl.Members.Add(new Member
+                        var member = new Member
                         {
                             Asn1Name = c.Name,
                             CsName = csName,
                             Type = type,
                             Optional = c.IsOptional || c.IsExtensionAddition || (c.DefaultValue != null && DefaultLiteral(type, c) == null),
                             DefaultLiteral = c.DefaultValue != null ? DefaultLiteral(type, c) : null,
-                        });
+                        };
+                        decl.Members.Add(member);
+                        if (c.Name.Length > 0)
+                        {
+                            FindDecoded(member, c.Type, decl);
+                        }
                     }
                     break;
 
@@ -245,6 +257,64 @@ namespace MiniBer.Generator
                     break;
                 }
             }
+        }
+
+        /// <summary>
+        /// The open type of a position whose type is found in an object set: CLASS.&amp;Type({Set}{@id}).
+        /// </summary>
+        private static Asn1Type? TableOf(Asn1Type? type)
+        {
+            for (int guard = 0; type != null && guard < 1000; guard++)
+            {
+                if (type.Kind == Asn1TypeKind.OpenType)
+                {
+                    return type.ObjectSet != null && type.atComponents != null && type.atComponents.Count > 0 && type.ClassField != null ? type : null;
+                }
+                type = type.Kind == Asn1TypeKind.Reference ? type.Target : null;
+            }
+            return null;
+        }
+
+        private static Asn1Type? ContainedOf(Asn1Type? type)
+        {
+            for (int guard = 0; type != null && guard < 1000; guard++)
+            {
+                if (type.Contained != null) return type.Contained;
+                type = type.Kind == Asn1TypeKind.Reference ? type.Target : null;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// A component whose value has a type found when decoding gets one more property, with the
+        /// value decoded: of that type when the schema says it (OCTET STRING (CONTAINING Type)), an
+        /// object when it depends on the data (a type found in an object set).
+        /// </summary>
+        private void FindDecoded(Member member, Asn1Type position, Decl decl)
+        {
+            var definition = position.Resolve();
+            var contained = definition?.Kind is Asn1TypeKind.OctetString or Asn1TypeKind.BitString ? ContainedOf(position) : null;
+            if (definition?.Kind == Asn1TypeKind.OpenType && TableOf(position) != null)
+            {
+                // The type is found in an object set.
+            }
+            else if (definition?.Kind is Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf && TableOf(definition.ElementType) != null)
+            {
+                member.DecodedList = true;
+            }
+            else if (contained != null && TableOf(contained) != null)
+            {
+                // The type of the contents is found in an object set.
+            }
+            else if (contained != null && contained.Resolve()?.Kind is not (null or Asn1TypeKind.OpenType or Asn1TypeKind.Any))
+            {
+                member.DecodedType = Map(contained, decl, member.CsName + "Decoded");
+            }
+            else
+            {
+                return;
+            }
+            member.DecodedName = Names.Unique(member.CsName + "Decoded", decl.UsedNames);
         }
 
         /// <summary>
@@ -533,9 +603,32 @@ namespace MiniBer.Generator
             w.Line();
             w.Line("internal static byte[] OctetsFromText(string text, int universalType) =>");
             w.Line("    global::MiniBer.Node.String((global::MiniBer.UniversalTypes)universalType, text).Contents!;");
+            w.Line();
+            w.Line("private static global::System.Collections.Generic.Dictionary<global::MiniBer.Schema.Asn1Type, global::System.Func<global::MiniBer.Schema.Asn1Element, object?>>? converters;");
+            w.Line();
+            w.Line("/// <summary>A decoded value as the generated code gives it: the class, enum or value of its type if it is a type of the modules; otherwise a plain value, or the element.</summary>");
+            w.Open("internal static object? ValueOf(global::MiniBer.Schema.Asn1Element? e)");
+            w.Line("if (e == null) return null;");
+            w.Line("var map = converters ??= Converters();");
+            w.Open("for (var t = e.Type; t != null; t = t.Kind == global::MiniBer.Schema.Asn1TypeKind.Reference ? t.Target : null)");
+            w.Line("if (map.TryGetValue(t, out var convert)) return convert(e);");
+            w.Close();
+            w.Line("if (e.Kind == global::MiniBer.Schema.Asn1TypeKind.Null) return global::MiniBer.Schema.Asn1Null.Value;");
+            w.Line("return e.Kind is global::MiniBer.Schema.Asn1TypeKind.Sequence or global::MiniBer.Schema.Asn1TypeKind.Set or global::MiniBer.Schema.Asn1TypeKind.SequenceOf or global::MiniBer.Schema.Asn1TypeKind.SetOf or global::MiniBer.Schema.Asn1TypeKind.Choice ? e : e.Value;");
+            w.Close();
+            w.Line();
+            w.Open("private static global::System.Collections.Generic.Dictionary<global::MiniBer.Schema.Asn1Type, global::System.Func<global::MiniBer.Schema.Asn1Element, object?>> Converters()");
+            w.Line("var map = new global::System.Collections.Generic.Dictionary<global::MiniBer.Schema.Asn1Type, global::System.Func<global::MiniBer.Schema.Asn1Element, object?>>();");
+            foreach (var pair in moduleTypes.OrderBy(p => p.Key.Item1.Name, StringComparer.Ordinal).ThenBy(p => p.Key.Item2, StringComparer.Ordinal))
+            {
+                if (pair.Value.Kind == ValueKind.Node) continue;
+                w.Line($"map[Schema.GetType({Names.Literal(pair.Key.Item1.Name + "." + pair.Key.Item2)})] = e => (object?){FromElement("e", pair.Value)};");
+            }
+            w.Line("return map;");
             w.Close();
             w.Close();
-            return w.ToString();
+            w.Close();
+            return Fix(w.ToString());
         }
 
         private string EmitModule(Asn1Module module)
@@ -687,6 +780,18 @@ namespace MiniBer.Generator
                 w.Line($"/// <summary>{Summary(m.Asn1Name)}{(m.Optional ? " (optional)" : "")}{(m.DefaultLiteral != null ? " (has a DEFAULT)" : "")}</summary>");
                 w.Line($"public {type} {m.CsName} {{ get; set; }}{init}");
                 w.Line();
+                if (m.DecodedName != null)
+                {
+                    string decoded = m.DecodedList ? "global::System.Collections.Generic.List<object?>?"
+                        : m.DecodedType != null ? m.DecodedType.Nullable
+                        : "object?";
+                    string what = m.DecodedType != null
+                        ? "with the type the schema says it contains"
+                        : "with the type the object set of the schema gives for it: a generated class, enum or plain value, to cast";
+                    w.Line($"/// <summary>The value in {Summary(m.Asn1Name)} as it was when this object was decoded, {what}. Null if there is none, or if the object was not decoded. It is not used to encode.</summary>");
+                    w.Line($"public {decoded} {m.DecodedName} {{ get; private set; }}");
+                    w.Line();
+                }
             }
             if (decl.Extensible)
             {
@@ -701,6 +806,22 @@ namespace MiniBer.Generator
             foreach (var m in decl.Members)
             {
                 w.Line($"if (e[{Names.Literal(m.Asn1Name)}] is {{ }} f{i}) r.{m.CsName} = {FromElement($"f{i}", m.Type)};");
+                if (m.DecodedName != null)
+                {
+                    string holder = $"global::{rootNamespace}.{Holder}";
+                    if (m.DecodedList)
+                    {
+                        w.Line($"if (e[{Names.Literal(m.Asn1Name)}] is {{ }} g{i}) r.{m.DecodedName} = global::System.Linq.Enumerable.ToList(global::System.Linq.Enumerable.Select(g{i}.Items, x => {holder}.ValueOf(x.DefinedValue)));");
+                    }
+                    else if (m.DecodedType != null)
+                    {
+                        w.Line($"if (e[{Names.Literal(m.Asn1Name)}]?.DefinedValue is {{ }} g{i}) r.{m.DecodedName} = {FromElement($"g{i}", m.DecodedType)};");
+                    }
+                    else
+                    {
+                        w.Line($"if (e[{Names.Literal(m.Asn1Name)}]?.DefinedValue is {{ }} g{i}) r.{m.DecodedName} = {holder}.ValueOf(g{i});");
+                    }
+                }
                 i++;
             }
             if (decl.Extensible) w.Line("r.UnknownExtensions.AddRange(e.UnknownExtensions);");

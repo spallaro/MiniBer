@@ -12,6 +12,7 @@
 - Constraints: a single value that is the name of an OBJECT IDENTIFIER value is interpreted (it never rejected).
 - Object sets: INTERSECTION (or "^"), EXCEPT and parentheses, beside UNION; the set was skipped and reported. Two objects are the same if they have the same value in the UNIQUE field of their class. ALL EXCEPT is still reported.
 - Parameterized objects and object sets (X.683), read where they are used with what is given for their parameters: Pick{THING:one, THING:Others} THING ::= { one | Others }. They were skipped and reported. Parameterized classes and values still are.
+- Generated classes: a component whose type is found when decoding (in an object set, or in a contents constraint) has one more read-only property with the value as it was decoded, named after the component with Decoded: ExtnValueDecoded, ParametersDecoded, ContentDecoded. It is the generated class, enum or value of the type found, as an object to cast; for OCTET STRING (CONTAINING Type) with a plain type, it is of that type. The component itself is still a Node or a byte[].
 - Table constraints with more than one identifying component ({@code, @version}), and with components of an outer type ({@..header.kind}, {@header.kind}): the value was kept as a node. Also in Encode, FromJson and FromXml.
 
 ### Changed

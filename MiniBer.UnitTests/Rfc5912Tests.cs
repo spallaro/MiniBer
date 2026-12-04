@@ -122,6 +122,14 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(2, certificate.ToBeSigned.Extensions!.Count);
             Assert.AreEqual("2.5.29.19", certificate.ToBeSigned.Extensions[0].ExtnID);
             CollectionAssert.AreEqual(der, Generated.PKIX1Explicit2009.PKIX1Explicit2009Module.EncodeCertificate(certificate));
+
+            // The values found with the object sets, as the classes of their types.
+            var basicConstraints = (Generated.PKIX1Implicit2009.BasicConstraints)certificate.ToBeSigned.Extensions[0].ExtnValueDecoded!;
+            Assert.IsTrue(basicConstraints.CA);
+            var keyUsage = (Generated.PKIX1Implicit2009.KeyUsage)certificate.ToBeSigned.Extensions[1].ExtnValueDecoded!;
+            Assert.AreEqual(Generated.PKIX1Implicit2009.KeyUsage.DigitalSignature | Generated.PKIX1Implicit2009.KeyUsage.KeyCertSign, keyUsage);
+            Assert.IsInstanceOfType<Schema.Asn1Null>(certificate.ToBeSigned.SubjectPublicKeyInfo.Algorithm.ParametersDecoded);
+            Assert.IsNull(certificate.AlgorithmIdentifier.ParametersDecoded); // not in the object set: see above
         }
     }
 }

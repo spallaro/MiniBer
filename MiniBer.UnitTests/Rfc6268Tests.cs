@@ -90,10 +90,18 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("1.2.840.113549.1.7.2", message.ContentType);
             CollectionAssert.AreEqual(der, message.Encode());
 
-            // The content is a node: the class of its type reads it.
-            var signed = Generated.CryptographicMessageSyntax2010.SignedData.Decode(Encoder.Encode(message.Content, EncodingRules.Der));
+            // The content is a node, and one more property has it decoded: found to be a SignedData.
+            var signed = (Generated.CryptographicMessageSyntax2010.SignedData)message.ContentDecoded!;
             Assert.AreEqual(1, signed.SignerInfos.Count);
             Assert.AreEqual("Hello, CMS", Encoding.ASCII.GetString(signed.EncapContentInfo.EContent!));
+
+            // The values of the signed attributes: the content type is an OBJECT IDENTIFIER.
+            var contentType = signed.SignerInfos[0].SignedAttrs!.Single(a => a.AttrType == "1.2.840.113549.1.9.3");
+            Assert.AreEqual("1.2.840.113549.1.7.1", contentType.AttrValuesDecoded![0]);
+
+            // The class of the type reads the node too, as before.
+            var again = Generated.CryptographicMessageSyntax2010.SignedData.Decode(Encoder.Encode(message.Content, EncodingRules.Der));
+            Assert.AreEqual(1, again.SignerInfos.Count);
         }
     }
 }

@@ -586,6 +586,20 @@ namespace MiniBer.UnitTests
 
             var boxed = new Generated.MiniBerChecks.Boxed { Level = [0x0A, 0x01, 0x01] };
             CollectionAssert.AreEqual(boxed.Level, Generated.MiniBerChecks.Boxed.Decode(boxed.Encode(), DecodeOptions.CheckConstraints).Level);
+
+            // One more property has the value decoded, when the object comes from decoding: of the
+            // type the schema says for a contents constraint, an object for a type found in an object set.
+            Assert.IsNull(boxed.LevelDecoded);
+            Generated.MiniBerChecks.Level? level = Generated.MiniBerChecks.Boxed.Decode(boxed.Encode()).LevelDecoded;
+            Assert.AreEqual(Generated.MiniBerChecks.Level.High, level);
+            choice.Value = Node.Create(Tag.Enumerated, [0]);
+            Assert.IsNull(choice.ValueDecoded);
+            object? found = Generated.MiniBerChecks.Choice.Decode(choice.Encode()).ValueDecoded;
+            Assert.AreEqual(Generated.MiniBerChecks.Level.Low, found); // option-level: its type is Level
+            choice.Id = 2;
+            choice.Value = null;
+            Assert.IsNull(Generated.MiniBerChecks.Choice.Decode(choice.Encode()).ValueDecoded);
+            Assert.AreEqual(found, Generated.MiniBerChecks.Choice.FromJson(new Generated.MiniBerChecks.Choice { Id = 1, Value = Node.Create(Tag.Enumerated, [0]) }.ToJson()).ValueDecoded);
             boxed.Level = [0x02, 0x01, 0x05];
             Assert.ThrowsException<Asn1ParseException>(() =>
                 Generated.MiniBerChecks.Boxed.Decode(boxed.Encode(), DecodeOptions.CheckConstraints));
