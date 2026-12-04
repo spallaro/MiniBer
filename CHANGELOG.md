@@ -13,6 +13,7 @@
 
 - ToXml writes a named number of an INTEGER as an empty element with its name, <high/>, as it does for the items of an ENUMERATED; the other values are still written as numbers. FromXml reads both forms, as before.
 - Asn1Type.ToString() gives OID-IRI and RELATIVE-OID-IRI for those types (it gave OidIri and RelativeOidIri).
+- New icon of the package: the tree of three nodes of the old logo, white on black.
 
 ## 4.1.0
 
