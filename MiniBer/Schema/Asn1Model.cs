@@ -293,6 +293,7 @@ namespace MiniBer.Schema
         Value,
         Object,
         ObjectSet,
+        Class,
         Unsupported,
     }
 
@@ -330,6 +331,9 @@ namespace MiniBer.Schema
         public Asn1Value? Value;
         public Asn1Object? Object;
         public Asn1ObjectSet? ObjectSet;
+
+        // For a parameter that stands for a class: AlgorithmIdentifier{SIGNATURE-ALGORITHM, {...}}.
+        public Asn1Class? Class;
 
         // An object given by name, until it is found.
         public string? Reference;

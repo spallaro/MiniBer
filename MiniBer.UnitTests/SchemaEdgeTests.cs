@@ -170,6 +170,79 @@ namespace MiniBer.UnitTests
         // ---------------------------------------------------------------
 
         [TestMethod]
+        public void Imports_ThroughAModuleThatImportsInTurn()
+        {
+            // X.680 13.13: a module exports what it imports too. In RFC 5912 PKIX1Implicit-2009 takes
+            // ORAddress from PKIX1Explicit-2009, which imports it from PKIX-X400Address-2009.
+            var schema = Asn1Schema.Parse(
+                @"A DEFINITIONS ::= BEGIN
+                    Address ::= SEQUENCE { street UTF8String }
+                    limit INTEGER ::= 7
+                    root OBJECT IDENTIFIER ::= { 1 2 }
+                    KIND ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL }
+                    kind-a KIND ::= { &id 1, &Type BOOLEAN }
+                    Kinds KIND ::= { kind-a }
+                    Wrapped{T} ::= SEQUENCE { value T }
+                END",
+                "B DEFINITIONS ::= BEGIN IMPORTS Address, limit, root, KIND, kind-a, Kinds, Wrapped FROM A; Own ::= INTEGER END",
+                "C DEFINITIONS ::= BEGIN IMPORTS Address, limit, root, KIND, kind-a, Kinds, Wrapped FROM B; END",
+                @"D DEFINITIONS ::= BEGIN
+                    IMPORTS Address, limit, root, KIND, kind-a, Kinds, Wrapped FROM C;
+                    Person ::= SEQUENCE {
+                        home   Address,
+                        count  INTEGER (0..limit),
+                        kind   KIND.&id({Kinds}),
+                        value  KIND.&Type({Kinds}{@kind}),
+                        box    Wrapped{Address}
+                    }
+                    mine OBJECT IDENTIFIER ::= { root 3 }
+                    More KIND ::= { kind-a | { &id 2 } }
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            var person = schema.GetType("Person");
+            Assert.AreSame(schema.GetType("A.Address"), person.Components[0].Type.Resolve());
+            Assert.AreEqual(7, person.Components[1].Type.RangeMaximum);
+            Assert.AreSame(schema.GetObjectSet("Kinds"), person.Components[3].Type.ObjectSet);
+            Assert.AreEqual(Asn1TypeKind.Sequence, person.Components[4].Type.Resolve()!.Kind);
+            Assert.AreEqual("1.2.3", schema.GetValue("mine").Value.ObjectIdentifier);
+            Assert.AreSame(schema.GetObject("kind-a"), schema.GetObjectSet("More").Objects[0]);
+            Assert.AreEqual("A", schema.GetModule("D")!.Imports["Address"]); // the module that defines it
+
+            // A name that no module of the chain defines is still an error, also when the chain is a ring.
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(
+                "B DEFINITIONS ::= BEGIN IMPORTS Missing FROM C; END",
+                "C DEFINITIONS ::= BEGIN IMPORTS Missing FROM B; END",
+                "D DEFINITIONS ::= BEGIN IMPORTS Missing FROM C; X ::= Missing END"));
+            StringAssert.Contains(ex.Message, "doesn't define it");
+        }
+
+        [TestMethod]
+        public void ValueSet_OfABuiltinType_SkippedWithDiagnostic()
+        {
+            // SCVP-2009 of RFC 5912: CertCheckSet OBJECT IDENTIFIER ::= { ... }
+            var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+                    a OBJECT IDENTIFIER ::= { 1 2 }
+                    Ids OBJECT IDENTIFIER ::= {
+                        a | { 1 3 }, ... }
+                    Blobs OCTET STRING (SIZE (1..4)) ::= { '00'H }
+                    Lists SEQUENCE OF INTEGER ::= { { 1, 2 } }
+                    Tagged [0] IMPLICIT BIT STRING ::= { '1'B }
+                    After ::= BOOLEAN
+                END");
+
+            Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
+            Assert.AreEqual("1.2", schema.GetValue("a").Value.ObjectIdentifier);
+            CollectionAssert.AreEqual(
+                Arr.Of("Ids", "Blobs", "Lists", "Tagged").Select(n => $"Information object (set) {n} is not supported: skipped.").ToArray(),
+                schema.Diagnostics.Select(d => d.Message).ToArray());
+            Assert.IsFalse(schema.TryGetType("Ids", out _));
+
+            // What is not a value set is still an error.
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse("M DEFINITIONS ::= BEGIN Ids OBJECT IDENTIFIER { 1 2 } END"));
+        }
+
+        [TestMethod]
         public void Diagnostics_NameTheWholeClassField()
         {
             var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN

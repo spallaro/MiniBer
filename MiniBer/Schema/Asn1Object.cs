@@ -157,6 +157,9 @@ namespace MiniBer.Schema
             public Asn1Object? Object;
             public Asn1ObjectSet? Set;
             public string? Reference;
+
+            // object.&field: the object, or the objects of the set, the object gives for the field.
+            public string? Field;
             public int Line;
             public int Column;
         }

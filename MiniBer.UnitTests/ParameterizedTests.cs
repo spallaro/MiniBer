@@ -282,6 +282,67 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void ClassParameter_AsInTheAlgorithmIdentifierOfRfc5912()
+        {
+            // The first parameter stands for a class, and governs the second: the form of
+            // AlgorithmIdentifier in RFC 5912, written here by hand.
+            var schema = Asn1Schema.Parse(@"
+                Common DEFINITIONS ::= BEGIN
+                    AlgorithmIdentifier{ALGORITHM-TYPE, ALGORITHM-TYPE:AlgorithmSet} ::= SEQUENCE {
+                        algorithm   ALGORITHM-TYPE.&id({AlgorithmSet}),
+                        parameters  ALGORITHM-TYPE.
+                                       &Params({AlgorithmSet}{@algorithm}) OPTIONAL
+                    }
+                    One{KIND, KIND:item} ::= SEQUENCE { id KIND.&id, inner AlgorithmIdentifier{KIND, {item}} }
+                END
+                M DEFINITIONS ::= BEGIN
+                    IMPORTS AlgorithmIdentifier, One FROM Common;
+                    SIGNATURE-ALGORITHM ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Params OPTIONAL }
+                        WITH SYNTAX { IDENTIFIER &id [PARAMS TYPE &Params] }
+                    DIGEST-ALGORITHM ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Params OPTIONAL }
+                        WITH SYNTAX { IDENTIFIER &id [PARAMS TYPE &Params] }
+                    sa-rsa SIGNATURE-ALGORITHM ::= { IDENTIFIER { 1 2 840 113549 1 1 11 } PARAMS TYPE NULL }
+                    sa-pss SIGNATURE-ALGORITHM ::= { IDENTIFIER { 1 2 840 113549 1 1 10 } PARAMS TYPE INTEGER }
+                    mda-sha256 DIGEST-ALGORITHM ::= { IDENTIFIER { 2 16 840 1 101 3 4 2 1 } }
+                    SignatureAlgorithms SIGNATURE-ALGORITHM ::= { sa-rsa | sa-pss, ... }
+                    Signed ::= SEQUENCE {
+                        signature  AlgorithmIdentifier{SIGNATURE-ALGORITHM, {SignatureAlgorithms}},
+                        again      AlgorithmIdentifier{M.SIGNATURE-ALGORITHM, {SignatureAlgorithms}},
+                        digest     AlgorithmIdentifier{DIGEST-ALGORITHM, {mda-sha256}},
+                        one        One{SIGNATURE-ALGORITHM, sa-pss} OPTIONAL
+                    }
+                END");
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+
+            var signed = schema.GetType("Signed");
+            var signature = signed.Components[0].Type.Resolve()!;
+            Assert.AreSame(signature, signed.Components[1].Type.Resolve()); // the same class and set: the same type
+            Assert.AreNotSame(signature, signed.Components[2].Type.Resolve());
+            Assert.AreEqual("SIGNATURE-ALGORITHM.&id", signature.Components[0].Type.ToString());
+            Assert.AreSame(schema.GetClass("SIGNATURE-ALGORITHM").GetField("Params"), signature.Components[1].Type.ClassField);
+            Assert.AreSame(schema.GetObjectSet("SignatureAlgorithms"), signature.Components[1].Type.ObjectSet);
+            Assert.AreSame(schema.GetClass("DIGEST-ALGORITHM").GetField("id"), signed.Components[2].Type.Resolve()!.Components[0].Type.ClassField);
+
+            byte[] der = schema.Encode("Signed", new Dictionary<string, object?>
+            {
+                ["signature"] = new Dictionary<string, object?> { ["algorithm"] = "1.2.840.113549.1.1.11", ["parameters"] = Node.Null() },
+                ["again"] = new Dictionary<string, object?> { ["algorithm"] = "1.2.840.113549.1.1.10", ["parameters"] = 20 },
+                ["digest"] = new Dictionary<string, object?> { ["algorithm"] = "2.16.840.1.101.3.4.2.1" },
+                ["one"] = new Dictionary<string, object?>
+                {
+                    ["id"] = "1.2.3",
+                    ["inner"] = new Dictionary<string, object?> { ["algorithm"] = "1.2.840.113549.1.1.10", ["parameters"] = 32 },
+                },
+            });
+            var decoded = schema.Decode(der, "Signed", DecodeOptions.RequireDer | DecodeOptions.CheckConstraints);
+            Assert.AreEqual(Asn1TypeKind.Null, decoded["signature"]!["parameters"]!.DefinedValue!.Kind);
+            Assert.AreEqual(20, decoded["again"]!["parameters"]!.DefinedValue!.Int32);
+            Assert.IsNull(decoded["digest"]!["parameters"]);
+            Assert.AreEqual(32, decoded["one"]!["inner"]!["parameters"]!.DefinedValue!.Int32); // the object given for a parameter, as a set
+            CollectionAssert.AreEqual(der, schema.Encode(decoded));
+        }
+
+        [TestMethod]
         public void GeneratedClasses_OneClassForEachWayATypeIsUsed()
         {
             // Pair{BOOLEAN} twice is one class, Pair{UTF8String} another, beside the types of the module.

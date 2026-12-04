@@ -232,6 +232,25 @@ namespace MiniBer.Schema
                     }
                 }
 
+                // A name imported from a module that imports it in turn (X.680 13.13: a module exports
+                // what it imports too): the import is taken from the module that defines the name.
+                foreach (var module in schema.modules)
+                {
+                    foreach (var name in module.imports.Keys.ToList())
+                    {
+                        var source = schema.GetModule(module.imports[name]);
+                        for (int guard = 0; source != null && guard < 100 && !Defines(source, name) &&
+                             source.imports.TryGetValue(name, out var next) && schema.GetModule(next) is Asn1Module further; guard++)
+                        {
+                            source = further;
+                        }
+                        if (source != null && Defines(source, name))
+                        {
+                            module.imports[name] = source.Name;
+                        }
+                    }
+                }
+
                 // The classes every module has: their fields have types of their own.
                 foreach (var type in ClassTypes(schema.builtin))
                 {
@@ -366,6 +385,11 @@ namespace MiniBer.Schema
                 foreach (var type in instances.Values) Walk(type, ResolveValueRange);
             }
 
+            private static bool Defines(Asn1Module module, string name) =>
+                module.types.ContainsKey(name) || module.values.ContainsKey(name) || module.classes.ContainsKey(name) ||
+                module.parameterized.ContainsKey(name) || module.unsupportedNames.Contains(name) ||
+                module.pendingSets.Any(p => p.Name == name);
+
             private static readonly string[] RangeSeparator = [".."];
 
             /// <summary>
@@ -439,6 +463,15 @@ namespace MiniBer.Schema
                 // The classes every module has (X.681 annex A and B).
                 return IsBuiltinClass(name) && schema.builtin.classes.TryGetValue(name, out found) ? found : null;
             }
+
+            /// <summary>
+            /// A class by the name written in a type that is part of a parameterized type: the class
+            /// given for a parameter, or a class of the modules.
+            /// </summary>
+            private Asn1Class? ClassIn(Dictionary<string, Asn1Argument>? environment, string name, string? qualifier, Asn1Module module) =>
+                qualifier == null && environment != null && environment.TryGetValue(name, out var given) && given.Class != null
+                    ? given.Class
+                    : FindClass(name, qualifier, module);
 
             private void ReadObjects()
             {
@@ -587,8 +620,12 @@ namespace MiniBer.Schema
 
                 foreach (var type in found.Distinct())
                 {
+                    var objectClass = ClassIn(type.environment, type.classReference!, type.classModule, type.Module);
+                    if (objectClass != null && type.environment?.ContainsKey(type.classReference!) == true)
+                    {
+                        type.classReference = objectClass.Name; // a parameter: the class given for it
+                    }
                     string written = $"{type.classReference}.{type.classFieldPath}";
-                    var objectClass = FindClass(type.classReference!, type.classModule, type.Module);
                     var field = objectClass?.GetField(type.classFieldPath!);
                     if (field == null || field.Kind is not (Asn1FieldKind.Type or Asn1FieldKind.FixedTypeValue or Asn1FieldKind.VariableTypeValue))
                     {
@@ -671,7 +708,7 @@ namespace MiniBer.Schema
             /// </summary>
             private string ArgumentKey(Asn1Argument argument, Asn1Type use)
             {
-                object? thing = argument.Object;
+                object? thing = (object?)argument.Object ?? argument.Class;
                 if (argument.Type != null)
                 {
                     // Through the parameters of the types it is written in, to the type first given.
@@ -728,7 +765,8 @@ namespace MiniBer.Schema
                 }
 
                 var arguments = Asn1Parser.ParseArgumentsAt(
-                    use.Module, use.argumentsStart, definition.Parameters, kinds, classes, use.environment, schema.diagnostics);
+                    use.Module, use.argumentsStart, definition.Parameters, kinds, classes, use.environment,
+                    (name, qualifier) => ClassIn(use.environment, name, qualifier, use.Module), schema.diagnostics);
                 foreach (var argument in arguments.Where(a => a.ObjectSet != null))
                 {
                     argument.ObjectSet = TheSetItIs(argument.ObjectSet!);
@@ -905,7 +943,25 @@ namespace MiniBer.Schema
                     }
                     else if (FindNamed(element.Reference!, set.Module, m => m.objects) is Asn1Object named)
                     {
-                        Add(named, element);
+                        if (element.Field == null)
+                        {
+                            Add(named, element);
+                        }
+                        else if (named.Class.GetField(element.Field)?.Kind is not (Asn1FieldKind.Object or Asn1FieldKind.ObjectSet))
+                        {
+                            schema.diagnostics.Add(new Asn1Diagnostic(
+                                $"{element.Reference}.&{element.Field} is not an object or an object set: left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
+                                set.Module.Name, element.Line, element.Column));
+                        }
+                        else if (named[element.Field] is Asn1FieldSetting given)
+                        {
+                            // object.&field: the object, or the objects of the set, given for the field.
+                            if (given.Object != null) Add(given.Object, element);
+                            if (given.ObjectSet != null)
+                            {
+                                foreach (var item in Flatten(given.ObjectSet, done, visiting)) Add(item, element);
+                            }
+                        }
                     }
                     else if (FindNamed(element.Reference!, set.Module, m => m.objectSets) is Asn1ObjectSet inner)
                     {

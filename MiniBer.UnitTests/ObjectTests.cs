@@ -279,7 +279,6 @@ namespace MiniBer.UnitTests
         [DataRow("{ ALL EXCEPT b }", "ALL")]
         [DataRow("{ (a | b) }", "\"(\"")]
         [DataRow("{ Other{a} }", "Parameterized")]
-        [DataRow("{ a.&Sub }", "A field of a")]
         [DataRow("{ { &other 1 } }", "no field &other")]
         public void ObjectSet_NotUnderstood_SkippedWithDiagnostic(string body, string reason)
         {
@@ -374,6 +373,50 @@ namespace MiniBer.UnitTests
 
             // A value set of a type: not read.
             Assert.AreEqual("Information object (set) Small is not supported: skipped.", schema.Diagnostics.Single().Message);
+        }
+
+        [TestMethod]
+        public void ObjectSet_FromTheFieldsOfObjects()
+        {
+            // SMimeCaps of RFC 5912: the objects that other objects give for a field.
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    CAPS ::= CLASS { &id INTEGER UNIQUE }
+                    ALGORITHM ::= CLASS { &id INTEGER UNIQUE, &caps CAPS OPTIONAL, &More CAPS OPTIONAL }
+                    cap-a CAPS ::= { &id 1 }
+                    cap-b CAPS ::= { &id 2 }
+                    cap-c CAPS ::= { &id 3 }
+                    alg-one ALGORITHM ::= { &id 10, &caps cap-a }
+                    alg-two ALGORITHM ::= { &id 20, &caps { &id 9 }, &More { cap-b | cap-c } }
+                    alg-none ALGORITHM ::= { &id 30 }
+                    Caps CAPS ::= { alg-one.&caps | alg-two.&caps | alg-two.&More | alg-none.&caps | alg-none.&More | cap-b, ... }
+                    Deep CAPS ::= { alg-one.&caps.&id }
+                    Odd CAPS ::= { cap-a | alg-one.&id | alg-one.&missing }
+                END");
+
+            var caps = schema.GetObjectSet("Caps");
+            CollectionAssert.AreEqual(new[] { 1, 9, 2, 3 }, caps.Objects.Select(o => (int)o["id"]!.Value!.Number!.Value).ToArray());
+            Assert.AreSame(schema.GetObject("cap-a"), caps.Objects[0]);
+            Assert.IsTrue(caps.IsExtensible);
+
+            // A field of a field, a field that holds no objects, a field the class doesn't have.
+            Assert.IsFalse(schema.TryGetObjectSet("Deep", out _));
+            Assert.AreSame(schema.GetObject("cap-a"), schema.GetObjectSet("Odd").Objects.Single());
+            var messages = schema.Diagnostics.Select(d => d.Message).ToList();
+            Assert.AreEqual(3, messages.Count, string.Join("\n", messages));
+            StringAssert.Contains(messages[0], "A field of a field (alg-one.&caps.&...)");
+            CollectionAssert.Contains(messages, "alg-one.&id is not an object or an object set: left out of the object set Odd.");
+            CollectionAssert.Contains(messages, "alg-one.&missing is not an object or an object set: left out of the object set Odd.");
+
+            // An object of another class, through a field too.
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    CAPS ::= CLASS { &id INTEGER UNIQUE }
+                    ALGORITHM ::= CLASS { &id INTEGER UNIQUE, &caps CAPS OPTIONAL }
+                    alg-one ALGORITHM ::= { &id 10, &caps { &id 1 } }
+                    Wrong ALGORITHM ::= { alg-one.&caps }
+                END"));
+            StringAssert.Contains(ex.Message, "is of class CAPS, not ALGORITHM");
         }
 
         [TestMethod]

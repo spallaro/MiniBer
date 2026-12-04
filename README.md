@@ -482,13 +482,13 @@ Supported:
 * Types: BOOLEAN, INTEGER (named numbers), ENUMERATED, REAL, NULL, BIT STRING (named bits), OCTET STRING, OBJECT IDENTIFIER, RELATIVE-OID, character strings, time types, SEQUENCE, SET, SEQUENCE OF, SET OF, CHOICE, ANY and ANY DEFINED BY (1988), EXTERNAL, EMBEDDED PDV.
 * OPTIONAL, DEFAULT, extension markers `...` and `[[ ]]` groups, `COMPONENTS OF`, `EXTENSIBILITY IMPLIED`.
 * Tags: `[n]`, `[APPLICATION n]`, `[UNIVERSAL n]`, `[PRIVATE n]` with `EXPLICIT`/`IMPLICIT`, module default `EXPLICIT`/`IMPLICIT`/`AUTOMATIC TAGS` (tags on untagged CHOICE and ANY stay explicit, X.680 31.2.7).
-* `IMPORTS` between the given modules, `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
+* `IMPORTS` between the given modules, also of a name the other module imports in turn (`Asn1Module.Imports` names the module that defines it), `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
 * Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
 * Constraints are kept as text (`Asn1Type.Constraint`), not checked.
 * Information object classes, objects and object sets (X.681): they are read and kept in the schema, and decoding finds in them the type of a value from its identifier (chapter 12, "Types found in the object sets").
 * A field of a class as a type: `EXTENSION.&id` is a value of the type of the field, `EXTENSION.&ExtnType` an open type. Table constraints (X.682), `({ObjectSet}{@component})`, and contents constraints, `OCTET STRING (CONTAINING Type)`.
 * The classes every module has, `TYPE-IDENTIFIER` and `ABSTRACT-SYNTAX` (X.681 annexes A and B), other names for a class (`OTHER-NAME ::= TYPE-IDENTIFIER`), and `INSTANCE OF CLASS`: a SEQUENCE with the tag of EXTERNAL, of `type-id` and `value`, the value of the type an object set gives for `type-id` (`INSTANCE OF OTHER-NAME({KnownNames})`).
-* Parameterized types (X.683): `SIGNED{ToBeSigned} ::= SEQUENCE { ... }` is read where it is used (`Certificate ::= SIGNED{TBSCertificate}`), with what is given for its parameters: a type, a value, an object or an object set.
+* Parameterized types (X.683): `SIGNED{ToBeSigned} ::= SEQUENCE { ... }` is read where it is used (`Certificate ::= SIGNED{TBSCertificate}`), with what is given for its parameters: a type, a value, an object, an object set or a class (`AlgorithmIdentifier{SIGNATURE-ALGORITHM, {SignatureAlgorithms}}`, where the first parameter stands for a class and governs the second).
 
 An information object class describes the rows of a table, an information object is a row, and an object set is the table: in the modules of RFC 5912, the extensions a certificate can have, each with its identifier and the type of its value.
 
@@ -533,7 +533,7 @@ Asn1Object? found = extensions.Find("id", "2.5.29.19");      // ext-BasicConstra
 Asn1Type? valueType = found?["ExtnType"]?.Type;              // BasicConstraints: the type of the value of that extension
 ```
 
-`Objects` of a set has each object once, those of the sets it names included (`{ OtherSet | ext-a }`); `IsExtensible` says whether the set ends with `...`. Objects and sets can be written in place, inside a set or in a field of another object: their `Name` is null. OBJECT IDENTIFIER and INTEGER values are resolved (`ObjectIdentifier`, `Number`); a value set (`&Critical`) is kept as written.
+`Objects` of a set has each object once, those of the sets it names included (`{ OtherSet | ext-a }`) and those other objects give for a field (`{ sa-rsa.&smimeCaps | ... }`); `IsExtensible` says whether the set ends with `...`. Objects and sets can be written in place, inside a set or in a field of another object: their `Name` is null. OBJECT IDENTIFIER and INTEGER values are resolved (`ObjectIdentifier`, `Number`); a value set (`&Critical`) is kept as written.
 
 A parameterized type is not a type by itself (`GetType("SIGNED")` doesn't find it): each use is a reference to the type read with those parameters, named after the parameterized type.
 

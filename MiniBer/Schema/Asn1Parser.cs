@@ -338,6 +338,11 @@ namespace MiniBer.Schema
                         SkipBalanced("{", "}");
                         return;
                     }
+                    if (IsValueSetOfType())
+                    {
+                        // Name OBJECT IDENTIFIER ::= { a | b, ... }: a set of values of a type (X.680 16.6).
+                        throw new UnsupportedAssignment($"Information object (set) {first.Text} is not supported: skipped.");
+                    }
                     throw Error($"Expected \"::=\" after {first}, found {Peek(1)}.", Peek(1));
                 }
 
@@ -367,6 +372,37 @@ namespace MiniBer.Schema
                 Warn(unsupported.Message, first);
                 module!.unsupportedNames.Add(first.Text);
                 SkipToNextAssignment(start);
+            }
+        }
+
+        /// <summary>
+        /// True if after the name comes a type, then "::=" and "{": a value set of a built-in type.
+        /// </summary>
+        private bool IsValueSetOfType()
+        {
+            int saved = pos;
+            int depth = nesting;
+            bool wasMuted = muted;
+            muted = true;
+            try
+            {
+                pos++;
+                ParseType();
+                return Peek().Is("::=") && Peek(1).Is("{");
+            }
+            catch (Asn1SchemaException)
+            {
+                return false;
+            }
+            catch (UnsupportedAssignment)
+            {
+                return false;
+            }
+            finally
+            {
+                pos = saved;
+                nesting = depth;
+                muted = wasMuted;
             }
         }
 
@@ -750,7 +786,7 @@ namespace MiniBer.Schema
         /// <summary>
         /// name, Module.name (an object), Name, Module.Name (an object set); with lower null, either.
         /// </summary>
-        private string ParseObjectReference(bool? lower)
+        private string ParseObjectReference(bool? lower, bool fieldAllowed = false)
         {
             var t = ExpectIdentifier(lower == false ? "an object set" : "an object");
             string text = t.Text;
@@ -765,7 +801,7 @@ namespace MiniBer.Schema
             {
                 throw Error(lower == true ? $"Expected an object, found {t}." : $"Expected an object set, found {t}.", t);
             }
-            if (Peek().Is("."))
+            if (Peek().Is(".") && !fieldAllowed)
             {
                 throw Error($"A field of {text} ({text}.&...) as an object or object set is not supported.", t);
             }
@@ -813,7 +849,17 @@ namespace MiniBer.Schema
                     }
                     else if (t.Kind == Asn1TokenKind.Identifier && !t.Is("EXCEPT") && !t.Is("INTERSECTION") && !t.Is("ALL"))
                     {
-                        element.Reference = ParseObjectReference(lower: null);
+                        element.Reference = ParseObjectReference(lower: null, fieldAllowed: true);
+                        if (Peek().Is(".") && Peek(1).Is("&"))
+                        {
+                            // object.&field: what the object gives for a field that holds objects.
+                            pos += 2;
+                            element.Field = ExpectIdentifier("a field name").Text;
+                            if (Peek().Is("."))
+                            {
+                                throw Error($"A field of a field ({element.Reference}.&{element.Field}.&...) in an object set is not supported.", t);
+                            }
+                        }
                         if (Peek().Is("{"))
                         {
                             throw Error($"Parameterized {element.Reference}{{...}} in an object set is not supported.", t);
@@ -914,13 +960,13 @@ namespace MiniBer.Schema
         /// </summary>
         internal static List<Asn1Argument> ParseArgumentsAt(
             Asn1Module module, int start, List<Asn1Parameter> parameters, List<Asn1ParameterKind> kinds, List<Asn1Class?> classes,
-            Dictionary<string, Asn1Argument>? environment, List<Asn1Diagnostic> diagnostics)
+            Dictionary<string, Asn1Argument>? environment, Func<string, string?, Asn1Class?> classOf, List<Asn1Diagnostic> diagnostics)
         {
             var parser = new Asn1Parser(module.tokens!, diagnostics);
             parser.module = module;
             parser.pos = start;
             parser.environment = environment;
-            return parser.ParseArguments(parameters, kinds, classes);
+            return parser.ParseArguments(parameters, kinds, classes, classOf);
         }
 
         internal static Asn1Type ParseTypeAt(Asn1Module module, int start, Dictionary<string, Asn1Argument> environment, List<Asn1Diagnostic> diagnostics)
@@ -932,7 +978,8 @@ namespace MiniBer.Schema
             return parser.ParseType();
         }
 
-        private List<Asn1Argument> ParseArguments(List<Asn1Parameter> parameters, List<Asn1ParameterKind> kinds, List<Asn1Class?> classes)
+        private List<Asn1Argument> ParseArguments(
+            List<Asn1Parameter> parameters, List<Asn1ParameterKind> kinds, List<Asn1Class?> classes, Func<string, string?, Asn1Class?> classOf)
         {
             var open = Expect("{");
             var list = new List<Asn1Argument>();
@@ -945,8 +992,37 @@ namespace MiniBer.Schema
                 int from = pos;
                 var t = Peek();
                 var argument = new Asn1Argument();
-                switch (kinds[i])
+                var kind = kinds[i];
+                var objectClass = classes[i];
+
+                // Name{CLASS, CLASS:Set}: the parameter is governed by an earlier one, which stands
+                // for a class. The class is the one given for it.
+                int governor = parameters[i].Governor != null && parameters[i].GovernorModule == null
+                    ? parameters.FindIndex(p => p.Name == parameters[i].Governor)
+                    : -1;
+                if (governor >= 0 && governor < i && list[governor].Class != null)
                 {
+                    objectClass = list[governor].Class;
+                    kind = char.IsLower(parameters[i].Name[0]) ? Asn1ParameterKind.Object : Asn1ParameterKind.ObjectSet;
+                }
+                else if (kind == Asn1ParameterKind.Type && t.IsTypeReference)
+                {
+                    // A name in capital letters alone stands for a type or for a class: here a class is given.
+                    bool qualified = Peek(1).Is(".") && Peek(2).IsTypeReference;
+                    var after = Peek(qualified ? 3 : 1);
+                    if ((after.Is(",") || after.Is("}")) &&
+                        classOf(qualified ? Peek(2).Text : t.Text, qualified ? t.Text : null) is Asn1Class given)
+                    {
+                        pos += qualified ? 3 : 1;
+                        argument.Class = given;
+                        kind = Asn1ParameterKind.Class;
+                    }
+                }
+
+                switch (kind)
+                {
+                    case Asn1ParameterKind.Class:
+                        break;
                     case Asn1ParameterKind.Type:
                         argument.Type = ParseType();
                         break;
@@ -956,12 +1032,12 @@ namespace MiniBer.Schema
                     case Asn1ParameterKind.Object:
                         if (t.Is("{"))
                         {
-                            argument.Object = ParseObjectDefinition(null, classes[i]!);
+                            argument.Object = ParseObjectDefinition(null, objectClass!);
                         }
-                        else if (environment != null && environment.TryGetValue(t.Text, out var given) && given.Object != null)
+                        else if (environment != null && environment.TryGetValue(t.Text, out var known) && known.Object != null)
                         {
                             pos++;
-                            argument.Object = given.Object;
+                            argument.Object = known.Object;
                         }
                         else
                         {
@@ -973,14 +1049,14 @@ namespace MiniBer.Schema
                         {
                             throw Error($"Expected an object set in braces for {parameters[i].Name}, found {t}.", t);
                         }
-                        argument.ObjectSet = ParseObjectSetDefinition(null, classes[i]!);
+                        argument.ObjectSet = ParseObjectSetDefinition(null, objectClass!);
                         break;
                     default:
                         throw Error($"The kind of the parameter {parameters[i].Name} is not supported.", open);
                 }
 
                 // An object set, without its braces: where the parameter is written, it is in braces.
-                int inner = kinds[i] == Asn1ParameterKind.ObjectSet ? 1 : 0;
+                int inner = kind == Asn1ParameterKind.ObjectSet ? 1 : 0;
                 argument.Text = string.Join(" ", Enumerable.Range(from + inner, pos - from - 2 * inner).Select(k => TokenText(tokens[k])));
                 list.Add(argument);
             }

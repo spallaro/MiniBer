@@ -1,5 +1,19 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+Found by reading the ASN.1 modules of RFC 5912 as they are published: the fifteen modules are now read together, and a certificate is decoded with them.
+
+### Added
+
+- A class given for a parameter of a parameterized type, which can govern the parameters after it: `AlgorithmIdentifier{ALGORITHM-TYPE, ALGORITHM-TYPE:AlgorithmSet}`, used as `AlgorithmIdentifier{SIGNATURE-ALGORITHM, {SignatureAlgorithms}}`. It was reported, and the values kept as nodes.
+- In an object set, the objects another object gives for a field: `{ sa-rsaWithSHA1.&smimeCaps | ... }`. The set was skipped and reported.
+
+### Fixed
+
+- A name imported from a module that imports it in turn (X.680 13.13) was an error ("... is imported from B, but B doesn't define it"). It is taken from the module that defines it, which is the one Asn1Module.Imports now names.
+- A set of values of a type written with more than one word (CertCheckSet OBJECT IDENTIFIER ::= { ... }) was an error. It is skipped and reported, like the other value sets.
+
 ## 3.0.0
 
 ### Breaking changes (see "Upgrading from 2.x" in the README)
