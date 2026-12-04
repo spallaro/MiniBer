@@ -147,6 +147,10 @@ Order back = Order.Decode(der, MiniBer.DecodeOptions.RequireDer);
 
 The classes go in the namespace `<RootNamespace>.Asn1.<Module>` (or the MSBuild property `MiniBerNamespace`). ASN.1 errors are reported as compiler errors at the line of the `.asn` file. The generator needs the .NET 8 SDK or Visual Studio 17.8, or later.
 
+## Upgrading from 3.x
+
+Version 4 renames the classes generated for parameterized types: `Certificate ::= SIGNED{TBSCertificate}` gives a class `Certificate` (it was `SIGNED`), and a use inside another type is named after the type and its parameters, `PairBoolean` (it was `Pair`, `Pair2`). Nothing else needs changes. The [upgrade table](https://github.com/spallaro/MiniBer#upgrading-from-3x) is on GitHub.
+
 ## Upgrading from 2.x
 
 Version 3 makes nodes read-only: `node.WithContents(...)` and `node.WithNodes(...)` give changed copies, and `node.TryParseSubNodes(out Nodes? inner)` gives the parsed nodes instead of changing the node. A REAL is a `double` in generated classes and dynamic values. The [upgrade table](https://github.com/spallaro/MiniBer#upgrading-from-2x) on GitHub lists every change.

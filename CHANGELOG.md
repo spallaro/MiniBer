@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Breaking changes
+### Breaking changes (see "Upgrading from 3.x" in the README)
 
 - Generated classes of parameterized types have other names (since 3.0.0 they were the name of the type, with a number after the first: `SIGNED`, `SIGNED2`). A type that is a parameterized type with its parameters gives the class its name, and the class has Decode and Encode: Certificate ::= SIGNED{TBSCertificate} is `Certificate`. The others are named after the type and what is given for its parameters (`PairBoolean`, `AlgorithmIdentifierSignatureAlgorithms`), and are beside the types of the module that uses them, no longer of the module of the parameterized type. Code that names these classes has to be updated.
 

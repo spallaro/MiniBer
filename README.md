@@ -1261,6 +1261,21 @@ All the properties are read-only: nodes are made by the decoder and by the facto
 
 Values for `Encode`: `Asn1Choice(string alternative, object? value)` for a CHOICE, `Asn1Null.Value` for NULL, `Asn1Fields` (a `Dictionary<string, object?>` with `UnknownExtensions`) for a SEQUENCE or SET with components of later versions.
 
+## Upgrading from 3.x
+
+Version 4 changes the names of the classes generated for parameterized types (`SIGNED{TBSCertificate}`, chapter 14). Nothing else needs changes: the library itself, and the classes generated for the other types, are used as before. The compiler points at every name that changed.
+
+| 3.x | 4.0 |
+|-----|-----|
+| The class of a type that is a parameterized type with its parameters, `Certificate ::= SIGNED{TBSCertificate}`: `SIGNED` (then `SIGNED2`, `SIGNED3` for the other uses), decoded with `DecodeCertificate` of the module class | `Certificate`, with `Certificate.Decode(data)` and `Encode()` like the other classes; `DecodeCertificate` of the module class is still there, and gives a `Certificate` |
+| The class of a use inside another type, `pair Pair{BOOLEAN}`: `Pair` (then `Pair2` for `Pair{UTF8String}`) | `PairBoolean`, `PairUTF8String`: the type and what is given for its parameters |
+| These classes are beside the types of the module that defines the parameterized type | They are beside the types of the module that uses it: their namespace can change |
+
+Other changes of behavior:
+
+* **Sets of values are types.** `Small INTEGER ::= { 1 | 2 | 3 }` was skipped with a diagnostic; it is now a type of the module, with `Decode...` and `Encode...` methods in generated code, and `DecodeOptions.CheckConstraints` checks its values.
+* **Object sets that were skipped are read.** Sets written with `EXCEPT`, `INTERSECTION` or parameterized objects are in the schema, and the types that depend on them are found when decoding: where `DefinedValue` was null, it can now have the value.
+
 ## Upgrading from 2.x
 
 Version 3 makes nodes read-only. Code that only decodes, reads and encodes compiles as it is; code that changed nodes in place needs the changes below. The compiler points at every one of them.
