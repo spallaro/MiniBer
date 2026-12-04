@@ -395,7 +395,7 @@ namespace MiniBer.UnitTests
                 END");
 
             var caps = schema.GetObjectSet("Caps");
-            CollectionAssert.AreEqual(new[] { 1, 9, 2, 3 }, caps.Objects.Select(o => (int)o["id"]!.Value!.Number!.Value).ToArray());
+            CollectionAssert.AreEqual(Arr.Of(1, 9, 2, 3), caps.Objects.Select(o => (int)o["id"]!.Value!.Number!.Value).ToArray());
             Assert.AreSame(schema.GetObject("cap-a"), caps.Objects[0]);
             Assert.IsTrue(caps.IsExtensible);
 
