@@ -1318,6 +1318,8 @@ Tests and the Native AOT check are run locally, before every release: there is n
 
 ## Building the package
 
+The release notes of the package are `CHANGELOG-NUGET.md`: the versions of the current major version, taken as they are from `CHANGELOG.md`, which has them all (NuGet takes 35,000 characters at most). The two are kept together: a change goes in both, and a test (`ChangelogTests`) fails if they don't say the same.
+
 The package is created by the build (`GeneratePackageOnBuild`): use `dotnet build -c Release`, not `dotnet pack`, which doesn't rebuild the library for each target framework. `AssemblyVersion` follows `Version`, so for a prerelease package set `PackageVersion` (e.g. `-p:PackageVersion=2.0.0-beta.1`).
 
 Published packages are strong-name signed (public key token `cf4485e69f785a73`): the release build passes `SignAssembly=true` and the key, which is not in the repository. `InternalsVisibleTo` for the tests applies only to unsigned builds, so the tests always run against an unsigned build.

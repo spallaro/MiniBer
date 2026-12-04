@@ -49,7 +49,9 @@
     <Authors>Sebastiano Pallaro</Authors>
     <!-- A fixed string, not the current year: the build output must not depend on the date. -->
     <Copyright>© 2025-2026 $(Authors)</Copyright>
-    <PackageReleaseNotes>$([System.IO.File]::ReadAllText($(MSBuildProjectDirectory)/../CHANGELOG.md))</PackageReleaseNotes>
+    <!-- The versions of the current major version: NuGet takes 35,000 characters at most. The full
+         changelog is CHANGELOG.md; ChangelogTests checks that the two say the same. -->
+    <PackageReleaseNotes>$([System.IO.File]::ReadAllText($(MSBuildProjectDirectory)/../CHANGELOG-NUGET.md))</PackageReleaseNotes>
 
     <!-- Assembly related properties -->
     <AssemblyTitle>$(PackageId)</AssemblyTitle>

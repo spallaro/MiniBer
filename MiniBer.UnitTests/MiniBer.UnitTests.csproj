@@ -62,6 +62,9 @@
     <None Update="Asn1Modules\Rfc5911\*.asn" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Asn1Modules\Rfc5083\*.asn" CopyToOutputDirectory="PreserveNewest" />
     <None Include="TestData\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- The two changelogs, for ChangelogTests. -->
+    <None Include="..\CHANGELOG.md" Link="Changelogs\CHANGELOG.md" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\CHANGELOG-NUGET.md" Link="Changelogs\CHANGELOG-NUGET.md" CopyToOutputDirectory="PreserveNewest" />
     <AdditionalFiles Include="Asn1Modules\*.asn" />
     <AdditionalFiles Include="Asn1Modules\Rfc5912\*.asn" />
     <AdditionalFiles Include="Asn1Modules\Rfc6268\*.asn" />

@@ -1,0 +1,34 @@
+# Changelog for MiniBer
+
+Versions 4.x. The changes of the earlier versions are in the full changelog:
+https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
+
+## Unreleased
+
+### Fixed
+
+- An import from a module that no given module is named as, with the identifier of one that is given (FROM PKIX-CommonTypes { ... 57 }, where the module is PKIX-CommonTypes-2009), was reported as from a module not given, and its types were not resolved. The module with that identifier is taken. Found with RFC 5911.
+
+### Changed
+
+- The release notes of the package are CHANGELOG-NUGET.md: the versions of the current major version, as they are in CHANGELOG.md, which stays complete on GitHub. The whole changelog was close to the 35,000 characters NuGet takes.
+- Tests: the ten ASN.1 modules of RFC 5911 (CMS and S/MIME with information objects) and the module of RFC 5083 are among the test data. With those of RFC 5912 and RFC 6268 they are 34 modules that import nothing from elsewhere: they are read together without a diagnostic, and classes are generated from them.
+
+## 4.0.0
+
+### Breaking changes (see "Upgrading from 3.x" in the README)
+
+- Generated classes of parameterized types have other names (since 3.0.0 they were the name of the type, with a number after the first: `SIGNED`, `SIGNED2`). A type that is a parameterized type with its parameters gives the class its name, and the class has Decode and Encode: Certificate ::= SIGNED{TBSCertificate} is `Certificate`. The others are named after the type and what is given for its parameters (`PairBoolean`, `AlgorithmIdentifierSignatureAlgorithms`), and are beside the types of the module that uses them, no longer of the module of the parameterized type. Code that names these classes has to be updated.
+
+### Added
+
+- A set of values of a type (X.680 16.6), `Small INTEGER ::= { 1 | 2 | 3 }`, is the type with the set as a constraint; it was skipped and reported. DecodeOptions.CheckConstraints checks its values, and a constraint can name it as a contained subtype: OBJECT IDENTIFIER (CertCheckSet | ACertCheckSet, ...).
+- Constraints: a single value that is the name of an OBJECT IDENTIFIER value is interpreted (it never rejected).
+- Object sets: INTERSECTION (or "^"), EXCEPT and parentheses, beside UNION; the set was skipped and reported. Two objects are the same if they have the same value in the UNIQUE field of their class. ALL EXCEPT is still reported.
+- Parameterized objects and object sets (X.683), read where they are used with what is given for their parameters: Pick{THING:one, THING:Others} THING ::= { one | Others }. They were skipped and reported. Parameterized classes and values still are.
+- Generated classes: a component whose type is found when decoding (in an object set, or in a contents constraint) has one more read-only property with the value as it was decoded, named after the component with Decoded: ExtnValueDecoded, ParametersDecoded, ContentDecoded. It is the generated class, enum or value of the type found, as an object to cast; for OCTET STRING (CONTAINING Type) with a plain type, it is of that type. The component itself is still a Node or a byte[].
+- Table constraints with more than one identifying component ({@code, @version}), and with components of an outer type ({@..header.kind}, {@header.kind}): the value was kept as a node. Also in Encode, FromJson and FromXml.
+
+### Changed
+
+- Tests: the nine ASN.1 modules of RFC 6268 (CMS with information objects) are among the test data, read with those of RFC 5912; a signed message made by OpenSSL is decoded with them, and classes are generated from them. No defect was found.
