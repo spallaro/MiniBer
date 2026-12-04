@@ -345,13 +345,14 @@ namespace MiniBer.UnitTests
         [TestMethod]
         public void GeneratedClasses_OneClassForEachWayATypeIsUsed()
         {
-            // Pair{BOOLEAN} twice is one class, Pair{UTF8String} another, beside the types of the module.
+            // Pair{BOOLEAN} twice is one class, Pair{UTF8String} another, beside the types of the module
+            // and named after the type and what is given for its parameter.
             var holder = new Holder
             {
                 Id = 5,
-                Pair = new Pair { First = true, Second = false },
-                Same = new Pair { First = false, Second = true },
-                Other = new Pair2 { First = "a", Second = "b" }, // named after the type, with a number to tell them apart
+                Pair = new PairBoolean { First = true, Second = false },
+                Same = new PairBoolean { First = false, Second = true },
+                Other = new PairUTF8String { First = "a", Second = "b" },
             };
             byte[] der = holder.Encode();
             var back = Holder.Decode(der, DecodeOptions.RequireDer | DecodeOptions.CheckConstraints);
@@ -363,10 +364,12 @@ namespace MiniBer.UnitTests
             CollectionAssert.AreEqual(der, Holder.FromJson(holder.ToJson()).Encode());
             CollectionAssert.AreEqual(der, Holder.FromXml(holder.ToXml()).Encode());
 
-            // A parameterized type that uses itself: the class has a property of its own type.
-            var numbers = new Chain { Head = 1, Tail = new Chain { Head = 2, Tail = new Chain { Head = 3 } } };
-            var chain = MiniBerChecksModule.DecodeNumbers(MiniBerChecksModule.EncodeNumbers(numbers));
+            // A type that is a parameterized type with its parameters gives the class its name, with
+            // Decode and Encode. This one uses itself: the class has a property of its own type.
+            var numbers = new Numbers { Head = 1, Tail = new Numbers { Head = 2, Tail = new Numbers { Head = 3 } } };
+            var chain = Numbers.Decode(numbers.Encode(), DecodeOptions.CheckConstraints);
             Assert.AreEqual(3, chain.Tail!.Tail!.Head);
+            CollectionAssert.AreEqual(numbers.Encode(), MiniBerChecksModule.EncodeNumbers(MiniBerChecksModule.DecodeNumbers(numbers.Encode())));
             Assert.IsNull(chain.Tail.Tail.Tail);
 
             // A value given for a parameter is in the constraint: the property is an int.

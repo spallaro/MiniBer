@@ -975,7 +975,7 @@ A required SEQUENCE OF or SET OF (`Items`) starts as an empty list, so `Items = 
 | UTCTime, GeneralizedTime | `DateTimeOffset` |
 | REAL | `double` |
 | ANY, open types, types of modules not given, EXTERNAL | `Node` |
-| Parameterized types (`Pair{BOOLEAN}`) | A class for each way the type is used, beside the types of the module and named after the parameterized type: `Pair`, then `Pair2` for `Pair{UTF8String}`. The same parameters give the same class |
+| Parameterized types (`Pair{BOOLEAN}`) | A class for each way the type is used; the same parameters give the same class. A type that is such a use gives the class its name, with `Decode` and `Encode`: `Certificate ::= SIGNED{TBSCertificate}` is `Certificate`. Otherwise the class is beside the types of the module that uses it, named after the parameterized type and what is given for its parameters: `PairBoolean`, `PairUTF8String`, `AlgorithmIdentifierSignatureAlgorithms`, `DirectoryStringUbName`; a set written in place has no name, and the class takes that of the ASN.1 class (`AlgorithmIdentifierDigestAlgorithm`) or a number (`Extension2`) |
 | Open types whose type an object set gives, OCTET STRING with `CONTAINING` | `Node` and `byte[]`: the type depends on the data. Decode them with the class of the type: `BasicConstraints.Decode(extension.ExtnValue)` |
 
 Names follow C#: `tbsCertificate` becomes `TbsCertificate`, `KDC-REQ` becomes `KDCREQ`, `id-shop` becomes `IdShop`; a name already taken gets a number (`Name2`): a CHOICE alternative called `none` becomes `None2`, because `Alternatives.None` means that nothing is chosen.

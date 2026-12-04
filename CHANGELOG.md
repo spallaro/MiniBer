@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Generated classes of parameterized types have other names (since 3.0.0 they were the name of the type, with a number after the first: `SIGNED`, `SIGNED2`). A type that is a parameterized type with its parameters gives the class its name, and the class has Decode and Encode: Certificate ::= SIGNED{TBSCertificate} is `Certificate`. The others are named after the type and what is given for its parameters (`PairBoolean`, `AlgorithmIdentifierSignatureAlgorithms`), and are beside the types of the module that uses them, no longer of the module of the parameterized type. Code that names these classes has to be updated.
+
 ### Changed
 
 - Tests: the nine ASN.1 modules of RFC 6268 (CMS with information objects) are among the test data, read with those of RFC 5912; a signed message made by OpenSSL is decoded with them, and classes are generated from them. No defect was found.

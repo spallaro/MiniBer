@@ -576,6 +576,11 @@ namespace MiniBer.Schema
         // For a type read as part of a parameterized type: what was given for the parameters.
         internal Dictionary<string, Asn1Argument>? environment;
 
+        // For a parameterized type read for one of its uses: the names of what was given for its
+        // parameters, when each has one (a type, a value, an object or an object set by name). The
+        // generator names the class after them.
+        internal List<string>? argumentNames;
+
         /// <summary>
         /// For references written as Module.Type: the module name.
         /// </summary>

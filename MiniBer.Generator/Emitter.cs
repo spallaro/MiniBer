@@ -116,6 +116,32 @@ namespace MiniBer.Generator
                 }
             }
 
+            // A type that is a parameterized type with its parameters (Certificate ::= SIGNED{TBSCertificate})
+            // gives its name to the class of that use, which is beside it.
+            foreach (var module in schema.Modules)
+            {
+                foreach (var pair in module.Types)
+                {
+                    var use = pair.Value.Kind == Asn1TypeKind.Reference ? pair.Value.Target : null;
+                    if (use?.Name == null || use.Kind == Asn1TypeKind.Reference || named.ContainsKey(use) || DeclKindOf(use) is not DeclKind kind)
+                    {
+                        continue;
+                    }
+                    var used = moduleNames[module];
+                    var name = Names.Unique(Names.Pascal(pair.Key), used);
+                    if (kind == DeclKind.Flags) used.Add(name + "Bits");
+                    named[use] = new Decl
+                    {
+                        Kind = kind,
+                        Name = name,
+                        FullName = $"global::{Namespace(module)}.{name}",
+                        Type = use,
+                        Module = module,
+                        SchemaName = $"{module.Name}.{pair.Key}",
+                    };
+                }
+            }
+
             // 2. Members (creates the inline declarations too), and the C# type of every named type.
             foreach (var decl in named.Values.ToList())
             {
@@ -244,12 +270,12 @@ namespace MiniBer.Generator
 
             // A type with a name that is not a type of a module (those were found above): a
             // parameterized type, read for the parameters given here. One class for every use with
-            // the same parameters, beside the types of the module, named after the parameterized type.
+            // the same parameters, beside the types of the module that uses it first, named after the
+            // parameterized type and what is given for its parameters: Pair{BOOLEAN} is PairBoolean.
             if (t.Name != null && DeclKindOf(t) != null)
             {
-                owner = null;
-                baseName = Names.Pascal(t.Name);
-                return DeclType(Inline(t, owner, baseName, DeclKindOf(t)!.Value));
+                baseName = Names.Pascal(t.Name) + string.Concat((t.argumentNames ?? []).Select(ArgumentName));
+                return DeclType(Inline(t, null, baseName, DeclKindOf(t)!.Value, position.Module));
             }
 
             switch (t.Kind)
@@ -308,16 +334,26 @@ namespace MiniBer.Generator
             }
         }
 
-        private Decl Inline(Asn1Type t, Decl? owner, string name, DeclKind kind)
+        /// <summary>
+        /// A part of a class name from the name of what is given for a parameter: BOOLEAN is Boolean,
+        /// OCTET STRING is OctetString, ub-name is UbName, UTF8String and CertExtensions as they are.
+        /// </summary>
+        private static string ArgumentName(string name) =>
+            name.Any(char.IsLower)
+                ? Names.Pascal(name)
+                : string.Concat(name.Split(' ', '-').Where(w => w.Length > 0).Select(w => char.ToUpperInvariant(w[0]) + w.Substring(1).ToLowerInvariant()));
+
+        private Decl Inline(Asn1Type t, Decl? owner, string name, DeclKind kind, Asn1Module? beside = null)
         {
             if (inline.TryGetValue(t, out var existing)) return existing;
             Decl decl;
             if (owner == null)
             {
-                var used = moduleNames[t.Module];
+                var module = beside ?? t.Module;
+                var used = moduleNames[module];
                 var unique = Names.Unique(name, used);
                 if (kind == DeclKind.Flags) used.Add(unique + "Bits");
-                decl = new Decl { Kind = kind, Name = unique, FullName = $"global::{Namespace(t.Module)}.{unique}", Type = t, Module = t.Module };
+                decl = new Decl { Kind = kind, Name = unique, FullName = $"global::{Namespace(module)}.{unique}", Type = t, Module = module };
                 topLevelInline.Add(decl);
             }
             else

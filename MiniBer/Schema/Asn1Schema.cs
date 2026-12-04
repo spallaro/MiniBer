@@ -701,6 +701,48 @@ namespace MiniBer.Schema
                 return set;
             }
 
+            /// <summary>
+            /// The names of what is given for the parameters. A class is left out when other parameters
+            /// follow (the set it governs says more), and is the only name when one of them has none (a
+            /// set written in place). Null if something has no name, and no class is given.
+            /// </summary>
+            private static List<string>? ArgumentNames(List<Asn1Argument> arguments)
+            {
+                var names = new List<string>();
+                string? className = arguments.FirstOrDefault(a => a.Class != null)?.Class!.Name;
+                foreach (var argument in arguments)
+                {
+                    string? name;
+                    if (argument.Class != null)
+                    {
+                        if (arguments.Count > 1) continue;
+                        name = argument.Class.Name;
+                    }
+                    else if (argument.Type is Asn1Type type)
+                    {
+                        name = type.Kind == Asn1TypeKind.Reference
+                            ? (type.argumentsStart < 0 && type.Tag == null ? type.ReferenceName : null)
+                            : type.Tag == null && type.ParsedComponents.Count == 0 && type.ElementType == null && type.NamedNumbers.Count == 0
+                                ? type.ToString()
+                                : null;
+                    }
+                    else if (argument.Value != null)
+                    {
+                        name = argument.Value.Kind is Asn1ValueKind.Identifier or Asn1ValueKind.Integer ? argument.Text : null;
+                    }
+                    else
+                    {
+                        name = argument.Object?.Name ?? argument.ObjectSet?.Name;
+                    }
+                    if (name == null || name.Length == 0 || name.Any(c => !(char.IsLetterOrDigit(c) || c == '-' || c == ' ')))
+                    {
+                        return className != null ? [className] : null;
+                    }
+                    names.Add(name);
+                }
+                return names;
+            }
+
             private readonly Dictionary<object, int> identities = [];
 
             /// <summary>
@@ -790,6 +832,7 @@ namespace MiniBer.Schema
                 }
                 var instance = Asn1Parser.ParseTypeAt(definition.Module, definition.BodyStart, environment, schema.diagnostics);
                 instance.Name = definition.Name;
+                instance.argumentNames = ArgumentNames(arguments);
                 instances[key] = instance;
 
                 foreach (var argument in arguments)
