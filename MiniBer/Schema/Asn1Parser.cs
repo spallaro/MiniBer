@@ -1082,6 +1082,19 @@ namespace MiniBer.Schema
 
         private Asn1ObjectSet.Element ParseSetUnion(Asn1Class objectClass)
         {
+            if (Peek().Is("ALL") && Peek(1).Is("EXCEPT"))
+            {
+                // ALL EXCEPT elements (X.680 50.3): every object of the class, without those.
+                var all = Peek();
+                pos += 2;
+                return new Asn1ObjectSet.Element
+                {
+                    AllOfClass = true,
+                    Except = ParseSetElement(objectClass),
+                    Line = all.Line,
+                    Column = all.Column,
+                };
+            }
             var first = ParseSetIntersection(objectClass);
             if (!Peek().Is("|") && !Peek().Is("UNION"))
             {
@@ -1175,7 +1188,7 @@ namespace MiniBer.Schema
             }
             else
             {
-                throw Error(t.Is("ALL") ? "ALL EXCEPT in an object set is not supported." : $"{t} in an object set is not supported.", t);
+                throw Error($"{t} in an object set is not supported.", t);
             }
             return element;
         }
@@ -1796,12 +1809,16 @@ namespace MiniBer.Schema
 
             if (t.IsValueReference && Peek(1).Is("<"))
             {
-                // Selection type: identifier < Type.
+                // Selection type: identifier < Type (X.680 30). The type of that alternative of the
+                // CHOICE, known when the modules are resolved.
                 Next();
                 Next();
-                ParseType();
-                Warn("Selection types are not supported: their values are kept as plain nodes.", t);
-                return NewType(Asn1TypeKind.OpenType, t);
+                var choice = ParseType();
+                var selected = NewType(Asn1TypeKind.Reference, t);
+                selected.ReferenceName = $"{t.Text} < {choice}";
+                selected.selection = t.Text;
+                selected.selectionOf = choice;
+                return selected;
             }
 
             if (!t.IsTypeReference)

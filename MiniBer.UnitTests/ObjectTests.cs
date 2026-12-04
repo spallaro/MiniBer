@@ -275,7 +275,51 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        [DataRow("{ ALL EXCEPT b }", "ALL EXCEPT")]
+        public void ObjectSet_AllExcept()
+        {
+            var schema = Asn1Schema.Parse(
+                @"M DEFINITIONS ::= BEGIN
+                    IMPORTS d FROM Other;
+                    THING ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL }
+                    OTHER ::= CLASS { &id INTEGER UNIQUE }
+                    a THING ::= { &id 1, &Type BOOLEAN }
+                    b THING ::= { &id 2, &Type UTF8String }
+                    c THING ::= { &id 3, &Type INTEGER }
+                    o OTHER ::= { &id 9 }
+                    Pair THING ::= { a | b }
+                    NotB THING ::= { ALL EXCEPT b }
+                    NotPair THING ::= { ALL EXCEPT Pair }
+                    NotBoth THING ::= { ALL EXCEPT (a | c) }
+                    Mixed THING ::= { (ALL EXCEPT a) ^ Pair }
+                    S ::= SEQUENCE { id THING.&id({NotB}), value THING.&Type({NotB}{@id}) }
+                END",
+                @"Other DEFINITIONS ::= BEGIN
+                    IMPORTS THING FROM M;
+                    d THING ::= { &id 4, &Type NULL }
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            string Names(string set) => string.Join(" ", schema.GetObjectSet(set).Objects.Select(o => o.Name));
+
+            // The objects of the class that have a name in the modules given, in every module.
+            Assert.AreEqual("a c d", Names("NotB"));
+            Assert.AreEqual("c d", Names("NotPair"));
+            Assert.AreEqual("b d", Names("NotBoth"));
+            Assert.AreEqual("b", Names("Mixed"));
+
+            // Objects that are not known can be met too: the set is open.
+            Assert.IsTrue(schema.GetObjectSet("NotB").IsExtensible);
+            Assert.IsFalse(schema.GetObjectSet("Pair").IsExtensible);
+
+            static byte[] Hex(string hex) => hex.Split(' ').Select(h => Convert.ToByte(h, 16)).ToArray();
+            var found = schema.Decode(Hex("30 06 02 01 03 02 01 07"), "S");
+            Assert.AreEqual(7, found["value"]!.DefinedValue!.Int32);
+            var excluded = schema.Decode(Hex("30 06 02 01 02 0C 01 74"), "S"); // b is taken away: kept as a node
+            Assert.IsNull(excluded["value"]!.DefinedValue);
+        }
+
+        [TestMethod]
+        [DataRow("{ ALL }", "ALL")]
         [DataRow("{ a EXCEPT }", "\"}\"")]
         [DataRow("{ (a | b }", "Expected \")\"")]
         [DataRow("{ a ^ 5 }", "\"5\"")]

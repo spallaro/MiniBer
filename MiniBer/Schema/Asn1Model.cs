@@ -595,6 +595,10 @@ namespace MiniBer.Schema
         // CLASS{...}.&field: where the "{" is, for a field of a parameterized class.
         internal int classArgumentsStart = -1;
 
+        // identifier < Type, a selection type (X.680 30): the alternative, and the CHOICE as written.
+        internal string? selection;
+        internal Asn1Type? selectionOf;
+
         /// <summary>
         /// For a type written as a field of an information object class: the field. EXTENSION.&amp;id
         /// is a reference to the type of the field; EXTENSION.&amp;ExtnType is an open type.

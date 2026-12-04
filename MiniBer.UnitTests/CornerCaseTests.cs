@@ -97,11 +97,10 @@ namespace MiniBer.UnitTests
                 string.Join("|", all.Components.Select(c => c.Type.Resolve()!.ToString())));
             Assert.AreEqual(UniversalTypes.External, all.Components[0].Type.UniversalType);
 
-            Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("Chosen").Kind);
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Chosen").Resolve()!.Kind);
             Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("Instance").Kind);
             Assert.IsTrue(schema.GetType("Marked").IsExtensible);
             var messages = schema.Diagnostics.Select(d => d.Message).ToList();
-            CollectionAssert.Contains(messages, "Selection types are not supported: their values are kept as plain nodes.");
             CollectionAssert.Contains(messages, "INSTANCE OF is not supported: its values are kept as plain nodes.");
 
             // Written as XML, each under the name of its type.
@@ -119,6 +118,52 @@ namespace MiniBer.UnitTests
             });
             StringAssert.Contains(xml, "<flag><true/></flag>");
             StringAssert.Contains(xml, "<any>020105</any>");
+        }
+
+        [TestMethod]
+        public void SelectionTypes()
+        {
+            var schema = Asn1Schema.Parse(
+                @"M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+                    IMPORTS Far FROM Missing;
+                    Pick ::= CHOICE { number INTEGER (0..9), flag BOOLEAN, inner CHOICE { text UTF8String, deep NULL } }
+                    Number ::= number < Pick
+                    Record ::= SEQUENCE { a flag < Pick, b text < inner < Pick OPTIONAL }
+                    Holder{T} ::= SEQUENCE { value number < T }
+                    Held ::= Holder{Pick}
+                    Unknown ::= alt < Far
+                END",
+                @"E DEFINITIONS EXPLICIT TAGS ::= BEGIN
+                    Tagged ::= CHOICE { one [5] INTEGER, two [6] BOOLEAN }
+                    One ::= one < Tagged
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count(d => !d.Message.Contains("Missing")), string.Join("\n", schema.Diagnostics));
+            Assert.AreEqual("number < Pick", schema.GetType("Number").ReferenceName);
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Number").Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("Record").Components[0].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.CharacterString, schema.GetType("Record").Components[1].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Held").Resolve()!.Components[0].Type.Resolve()!.Kind);
+            Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("Unknown").Resolve()!.Kind); // of a module that is not given
+
+            // The type of the alternative, with its tag and its constraint.
+            CollectionAssert.AreEqual(schema.Encode("Pick", new Asn1Choice("number", 7)), schema.Encode("Number", 7));
+            Assert.AreEqual(7, schema.Decode(schema.Encode("Number", 7), "Number", DecodeOptions.CheckConstraints).Int32);
+            byte[] ten = schema.Encode("Number", 10);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(ten, "Number", DecodeOptions.CheckConstraints));
+            CollectionAssert.AreEqual(Hex("A5 03 02 01 07"), schema.Encode("One", 7));
+
+            var record = new Dictionary<string, object?> { ["a"] = true, ["b"] = "t" };
+            var decoded = schema.Decode(schema.Encode("Record", record), "Record");
+            Assert.IsTrue(decoded["a"]!.Boolean);
+            Assert.AreEqual("t", decoded["b"]!.Text);
+            Assert.AreEqual("<Number>7</Number>", schema.ToXml("Number", 7));
+            Assert.AreEqual("7", schema.ToJson(schema.Decode(schema.Encode("Number", 7), "Number")));
+
+            StringAssert.Contains(
+                Fails("M DEFINITIONS ::= BEGIN Pick ::= CHOICE { a INTEGER } X ::= b < Pick END"), "b is not an alternative of Pick");
+            StringAssert.Contains(
+                Fails("M DEFINITIONS ::= BEGIN Rec ::= SEQUENCE { a INTEGER } X ::= a < Rec END"), "Rec is not a CHOICE");
         }
 
         [TestMethod]

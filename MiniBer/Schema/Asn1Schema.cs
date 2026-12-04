@@ -1388,7 +1388,17 @@ namespace MiniBer.Schema
             private List<Asn1Object> Evaluate(Asn1ObjectSet.Element element, Asn1ObjectSet set, HashSet<Asn1ObjectSet> done, HashSet<Asn1ObjectSet> visiting)
             {
                 var result = new List<Asn1Object>();
-                if (element.Union != null)
+                if (element.AllOfClass)
+                {
+                    // ALL: the objects of the class that have a name in the modules given. Others can
+                    // be met too: the set is open, like one with "...".
+                    foreach (var item in allObjects.Where(o => o.Name != null && o.Class == set.Class))
+                    {
+                        if (!result.Any(o => Same(o, item))) result.Add(item);
+                    }
+                    set.IsExtensible = true;
+                }
+                else if (element.Union != null)
                 {
                     foreach (var part in element.Union)
                     {
@@ -1525,7 +1535,37 @@ namespace MiniBer.Schema
                 {
                     return;
                 }
+                if (type.selection != null)
+                {
+                    type.Target = Selected(type);
+                    return;
+                }
                 type.Target = Lookup(type);
+            }
+
+            /// <summary>
+            /// identifier &lt; Type (X.680 30): the type of that alternative of the CHOICE, with its tag.
+            /// An open type if the CHOICE can't be resolved.
+            /// </summary>
+            private Asn1Type Selected(Asn1Type type)
+            {
+                Walk(type.selectionOf!, LinkReference);
+                var choice = type.selectionOf;
+                for (int guard = 0; choice != null && choice.Kind == Asn1TypeKind.Reference && guard < 1000; guard++)
+                {
+                    choice = choice.Target;
+                }
+                if (choice == null || choice.Kind is Asn1TypeKind.OpenType or Asn1TypeKind.Reference)
+                {
+                    return Unsupported(type.ReferenceName!, type); // of a module not given: reported there
+                }
+                if (choice.Kind != Asn1TypeKind.Choice)
+                {
+                    throw Error($"{type.selectionOf} is not a CHOICE: {type.ReferenceName} selects nothing.", type);
+                }
+                var alternative = choice.ParsedComponents.FirstOrDefault(c => c.Name == type.selection)
+                    ?? throw Error($"{type.selection} is not an alternative of {type.selectionOf}.", type);
+                return alternative.Type;
             }
 
             private Asn1Type? Lookup(Asn1Type reference)

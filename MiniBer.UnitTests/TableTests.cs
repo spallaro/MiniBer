@@ -342,7 +342,7 @@ namespace MiniBer.UnitTests
                         noAt     [1] THING.&Type({Things}) OPTIONAL,
                         twoAt    [2] THING.&Type({Things}{@id, @plain}) OPTIONAL,
                         deep     [3] THING.&Type({Things}{@id.sub}) OPTIONAL,
-                        bad      [4] THING.&Type({ALL EXCEPT a}{@id}) OPTIONAL,
+                        bad      [4] THING.&Type({a ^ 5}{@id}) OPTIONAL,
                         noField  [5] THING.&Missing OPTIONAL,
                         aSet     [6] THING.&Set OPTIONAL,
                         nested   [7] THING.&inner.&id OPTIONAL,

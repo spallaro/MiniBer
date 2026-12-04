@@ -1,5 +1,12 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Added
+
+- Object sets: ALL EXCEPT (X.680 50.3), { ALL EXCEPT b }, also in parentheses among the other operations. ALL is every object of the class that has a name in the modules given; the set is open (Asn1ObjectSet.IsExtensible), because objects that are not known can be met too. The set was skipped and reported.
+- Selection types (X.680 30), number < Pick: the type of that alternative of the CHOICE, with its tag and its constraints, also in generated classes. They were kept as plain nodes and reported.
+
 ## 4.2.0
 
 ### Added

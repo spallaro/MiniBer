@@ -728,6 +728,11 @@ namespace MiniBer.UnitTests
             picked.One = 1;
             picked.Few = 6;
             Assert.ThrowsException<Asn1ParseException>(() => Picked.Decode(picked.Encode(), DecodeOptions.CheckConstraints));
+
+            // A selection type: a property of the type of the alternative.
+            var selected = Selected.Decode(new Selected { Count = 12 }.Encode());
+            Assert.AreEqual(12, (int)selected.Count);
+            Assert.IsNull(selected.Same);
         }
     }
 }

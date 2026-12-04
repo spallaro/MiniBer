@@ -171,11 +171,14 @@ namespace MiniBer.Schema
             public List<Element>? Intersection;
             public Element? Except;
 
+            // ALL EXCEPT ...: the objects of the class that are known, without those taken away.
+            public bool AllOfClass;
+
             public int Line;
             public int Column;
 
             /// <summary>True for one object or one set alone, as written.</summary>
-            public bool IsPlain => Union == null && Intersection == null && Except == null && Field == null && ArgumentsStart < 0;
+            public bool IsPlain => Union == null && Intersection == null && Except == null && Field == null && ArgumentsStart < 0 && !AllOfClass;
 
             /// <summary>This element and those it is made of.</summary>
             public IEnumerable<Element> All()
