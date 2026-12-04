@@ -15,7 +15,7 @@ namespace MiniBer.UnitTests
 
         private static Asn1Schema Module(string body) => Asn1Schema.Parse("M DEFINITIONS ::= BEGIN\n" + body + "\nEND");
 
-        private static string Fails(string text) => Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(text)).Message;
+        private static string Fails(params string[] texts) => Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(texts)).Message;
 
         // ---------------------------------------------------------------
         // Modules.
@@ -86,7 +86,6 @@ namespace MiniBer.UnitTests
                 }
                 Chosen ::= alt < Pick
                 Pick ::= CHOICE { alt INTEGER, other BOOLEAN }
-                Instance ::= INSTANCE OF INTEGER
                 Marked ::= SEQUENCE { a INTEGER, ... ! 1, b BOOLEAN OPTIONAL }
                 Ranged ::= INTEGER (0..10, ... ! { 1 2 })");
 
@@ -98,10 +97,8 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(UniversalTypes.External, all.Components[0].Type.UniversalType);
 
             Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Chosen").Resolve()!.Kind);
-            Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("Instance").Kind);
             Assert.IsTrue(schema.GetType("Marked").IsExtensible);
             var messages = schema.Diagnostics.Select(d => d.Message).ToList();
-            CollectionAssert.Contains(messages, "INSTANCE OF is not supported: its values are kept as plain nodes.");
 
             // Written as XML, each under the name of its type.
             var names = Module(@"
@@ -118,6 +115,60 @@ namespace MiniBer.UnitTests
             });
             StringAssert.Contains(xml, "<flag><true/></flag>");
             StringAssert.Contains(xml, "<any>020105</any>");
+        }
+
+        [TestMethod]
+        [DataRow("X ::= INSTANCE OF INTEGER", "INTEGER is a type")]
+        [DataRow("X ::= INSTANCE OF SEQUENCE { a INTEGER }", "is a type")]
+        [DataRow("X ::= INSTANCE OF Point", "Point is a type")]
+        [DataRow("X ::= INSTANCE OF Other.Far", "Other.Far is a type")]
+        [DataRow("X ::= INSTANCE OF UTF8String", "UTF8String is a type")]
+        [DataRow("X ::= SEQUENCE { a INSTANCE OF Point OPTIONAL }", "Point is a type")]
+        [DataRow("X ::= INSTANCE OF THING.&id", "is a type")]
+        public void InstanceOf_AType_IsAnError(string assignment, string reason)
+        {
+            string message = Fails(
+                "Other DEFINITIONS ::= BEGIN Far ::= INTEGER END",
+                @"M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type }
+                    Point ::= SEQUENCE { x INTEGER }
+                    " + assignment + @"
+                END");
+            StringAssert.Contains(message, "INSTANCE OF needs an information object class");
+            StringAssert.Contains(message, reason);
+        }
+
+        [TestMethod]
+        public void InstanceOf_AClass_AsBefore()
+        {
+            var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+                IMPORTS FAR FROM Missing;
+                THING ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type }
+                TYPED{T} ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Type, &value T OPTIONAL }
+                Plain ::= INSTANCE OF THING
+                Builtin ::= INSTANCE OF TYPE-IDENTIFIER
+                Given{KIND} ::= INSTANCE OF KIND
+                Point ::= SEQUENCE { x INTEGER }
+                Wrong ::= Given{Point}
+                Use ::= Given{THING}
+                OfInstance ::= INSTANCE OF TYPED{BOOLEAN}
+                NotGiven ::= INSTANCE OF FAR
+            END");
+
+            foreach (string name in Arr.Of("Plain", "Builtin", "Use", "OfInstance"))
+            {
+                var type = schema.GetType(name).Resolve()!;
+                Assert.AreEqual(Asn1TypeKind.Sequence, type.Kind, name);
+                Assert.AreEqual(Asn1TypeKind.ObjectIdentifier, type.Components[0].Type.Resolve()!.Kind, name);
+            }
+            // A class of a module that is not given: reported, and kept as nodes.
+            var messages = schema.Diagnostics.Select(d => d.Message).Where(m => m.StartsWith("INSTANCE OF")).ToList();
+            CollectionAssert.AreEqual(Arr.Of("INSTANCE OF FAR is not supported: its values are kept as plain nodes."), messages);
+
+            // A type given for the parameter: as for anything wrong in a parameterized type, the use is
+            // reported and kept as a node.
+            Assert.AreEqual(Asn1TypeKind.OpenType, schema.GetType("Wrong").Kind);
+            Assert.IsTrue(schema.Diagnostics.Any(d => d.Message.StartsWith("Parameterized type Given{...} is not supported") && d.Message.Contains("is a type")));
         }
 
         [TestMethod]

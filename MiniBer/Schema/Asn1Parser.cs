@@ -1766,11 +1766,10 @@ namespace MiniBer.Schema
                     Next();
                     Expect("OF");
                     var named = ParseUntaggedType(); // the class, written as a type would be
-                    if (named.Kind != Asn1TypeKind.Reference || named.argumentsStart >= 0 || named.Target != null)
+                    if (named.Kind != Asn1TypeKind.Reference || named.Target != null || named.classReference != null)
                     {
-                        while (Peek().Is("(")) ParseConstraintText();
-                        Warn("INSTANCE OF is not supported: its values are kept as plain nodes.", t);
-                        return NewType(Asn1TypeKind.OpenType, t);
+                        // INSTANCE OF INTEGER, INSTANCE OF SEQUENCE { ... }: X.681 annex C wants a class.
+                        throw Error($"INSTANCE OF needs an information object class: {named} is a type.", t);
                     }
 
                     // X.681 annex C: INSTANCE OF CLASS is
@@ -1782,6 +1781,7 @@ namespace MiniBer.Schema
                         type.classReference = named.ReferenceName;
                         type.classModule = named.ReferenceModule;
                         type.classFieldPath = field;
+                        type.classArgumentsStart = named.argumentsStart; // INSTANCE OF CLASS{...}
                         type.instanceOf = named.ToString();
                         return type;
                     }

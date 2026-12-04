@@ -795,8 +795,16 @@ namespace MiniBer.Schema
                         {
                             Warn($"Information object class field {written} is not supported: its values are kept as plain nodes.", type);
                         }
+                        else if (objectClass == null && type.classArgumentsStart < 0 &&
+                                 (FindNamed(type.classModule != null ? $"{type.classModule}.{type.classReference}" : type.classReference!, type.Module, m => m.types) != null ||
+                                  (type.classModule == null && Builtin(type.classReference!, type) != null)))
+                        {
+                            // The name of a type: X.681 annex C wants a class.
+                            throw Error($"INSTANCE OF needs an information object class: {type.instanceOf} is a type.", type);
+                        }
                         else if (type.classFieldPath == "&id")
                         {
+                            // A class that is not there (of a module not given), or without &id and &Type.
                             Warn($"INSTANCE OF {type.instanceOf} is not supported: its values are kept as plain nodes.", type);
                         }
                         type.DefinedBy = null;
