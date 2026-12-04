@@ -341,7 +341,11 @@ namespace MiniBer.Schema
                     if (IsValueSetOfType())
                     {
                         // Name OBJECT IDENTIFIER ::= { a | b, ... }: a set of values of a type (X.680 16.6).
-                        throw new UnsupportedAssignment($"Information object (set) {first.Text} is not supported: skipped.");
+                        pos++;
+                        var subtype = ParseValueSetType();
+                        subtype.Name = first.Text;
+                        AddType(first, subtype);
+                        return;
                     }
                     throw Error($"Expected \"::=\" after {first}, found {Peek(1)}.", Peek(1));
                 }
@@ -1669,10 +1673,42 @@ namespace MiniBer.Schema
         /// <summary>
         /// "(" ... ")" with nested parentheses, returned as text (tokens separated by spaces).
         /// </summary>
-        private string ParseConstraintText()
+        /// <summary>
+        /// Type "::=" "{" values "}" (X.680 16.6): the type whose values are those of the set, which
+        /// is the type with the set as a constraint.
+        /// </summary>
+        private Asn1Type ParseValueSetType()
         {
-            var open = Expect("(");
-            var sb = new StringBuilder("(");
+            var type = ParseType();
+            Expect("::=");
+            string set = ParseConstraintText("{", "}");
+            string constraint = "(" + set.Substring(1, set.Length - 2).Trim() + ")";
+            if (type.Name != null || type.Constraint != null || type.Kind == Asn1TypeKind.Reference && type.Target != null)
+            {
+                // Already a type with a name, or with a constraint of its own: the set is on a reference to it.
+                var wrapper = NewType(Asn1TypeKind.Reference, Peek());
+                wrapper.ReferenceName = type.ToString();
+                wrapper.Target = type;
+                type = wrapper;
+            }
+            type.Constraint = constraint;
+            return type;
+        }
+
+        internal static Asn1Type ParseValueSetTypeAt(Asn1Module module, int start, List<Asn1Diagnostic> diagnostics)
+        {
+            var parser = new Asn1Parser(module.tokens!, diagnostics);
+            parser.module = module;
+            parser.pos = start;
+            return parser.ParseValueSetType();
+        }
+
+        private string ParseConstraintText() => ParseConstraintText("(", ")");
+
+        private string ParseConstraintText(string opening, string closing)
+        {
+            var open = Expect(opening);
+            var sb = new StringBuilder(opening);
             int depth = 1;
             var previous = open;
             while (depth > 0)
@@ -1682,8 +1718,8 @@ namespace MiniBer.Schema
                 {
                     throw Error("Constraint not closed.", open);
                 }
-                if (t.Is("(")) depth++;
-                else if (t.Is(")")) depth--;
+                if (t.Is(opening)) depth++;
+                else if (t.Is(closing)) depth--;
 
                 // Spaces between tokens, except: after "(", before ")" and ",", around "..",
                 // after a unary minus.

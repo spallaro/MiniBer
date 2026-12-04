@@ -218,28 +218,66 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void ValueSet_OfABuiltinType_SkippedWithDiagnostic()
+        public void ValueSet_IsTheTypeWithTheSetAsAConstraint()
         {
-            // SCVP-2009 of RFC 5912: CertCheckSet OBJECT IDENTIFIER ::= { ... }
-            var schema = Asn1Schema.Parse(@"M DEFINITIONS ::= BEGIN
+            // X.680 16.6. SCVP-2009 of RFC 5912 has CertCheckSet OBJECT IDENTIFIER ::= { ... }
+            var schema = Asn1Schema.Parse(
+                @"M DEFINITIONS ::= BEGIN
+                    IMPORTS far, FAR-CLASS FROM Missing;
                     a OBJECT IDENTIFIER ::= { 1 2 }
+                    b OBJECT IDENTIFIER ::= { 1 3 }
                     Ids OBJECT IDENTIFIER ::= {
-                        a | { 1 3 }, ... }
+                        a | b }
+                    More OBJECT IDENTIFIER ::= { a, ... }
+                    Small INTEGER ::= { 1 | 2 | 3 }
+                    Named Level ::= { low | high }
+                    Level ::= INTEGER { low(0), mid(1), high(2) }
                     Blobs OCTET STRING (SIZE (1..4)) ::= { '00'H }
                     Lists SEQUENCE OF INTEGER ::= { { 1, 2 } }
                     Tagged [0] IMPLICIT BIT STRING ::= { '1'B }
+                    Other O.Wide ::= { 5 }
+                    Use ::= SEQUENCE { id OBJECT IDENTIFIER (Ids | More), size Small }
+                    Objects FAR-CLASS ::= { far }
+                    Unknown NotDefined ::= { 1 }
                     After ::= BOOLEAN
-                END");
+                END",
+                "O DEFINITIONS ::= BEGIN Wide ::= INTEGER (0..100) END");
 
             Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
-            Assert.AreEqual("1.2", schema.GetValue("a").Value.ObjectIdentifier);
-            CollectionAssert.AreEqual(
-                Arr.Of("Ids", "Blobs", "Lists", "Tagged").Select(n => $"Information object (set) {n} is not supported: skipped.").ToArray(),
+            var ids = schema.GetType("Ids");
+            Assert.AreEqual(Asn1TypeKind.ObjectIdentifier, ids.Kind);
+            Assert.AreEqual("(a | b)", ids.Constraint);
+            Assert.AreEqual("(1 | 2 | 3)", schema.GetType("Small").Constraint);
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Named").Resolve()!.Kind);
+            Assert.AreEqual(new Tag(Classes.ContextSpecific, 0), schema.GetType("Tagged").Tag);
+            Assert.AreEqual("(5)", schema.GetType("Other").Constraint);
+
+            // The values of the set are the values of the type, when constraints are checked.
+            Assert.AreEqual("1.3", schema.Decode(Hex("06 01 2B"), "Ids", DecodeOptions.CheckConstraints).ObjectIdentifier);
+            Assert.AreEqual("1.9", schema.Decode(Hex("06 01 31"), "Ids").ObjectIdentifier);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("06 01 31"), "Ids", DecodeOptions.CheckConstraints));
+            Assert.AreEqual("1.9", schema.Decode(Hex("06 01 31"), "More", DecodeOptions.CheckConstraints).ObjectIdentifier); // extensible
+            Assert.AreEqual(2, schema.Decode(Hex("02 01 02"), "Small", DecodeOptions.CheckConstraints).Int32);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 04"), "Small", DecodeOptions.CheckConstraints));
+            schema.Decode(Hex("02 01 01"), "Named", DecodeOptions.CheckConstraints); // named numbers in a constraint are not interpreted
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 06"), "Other", DecodeOptions.CheckConstraints));
+
+            // Used as a contained subtype, as in SCVP: OBJECT IDENTIFIER (CertCheckSet | ACertCheckSet, ...).
+            schema.Decode(Hex("30 06 06 01 2B 02 01 03"), "Use", DecodeOptions.CheckConstraints);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("30 06 06 01 2B 02 01 09"), "Use", DecodeOptions.CheckConstraints));
+
+            // What governs the set is not a type that is there: skipped and reported, as before.
+            CollectionAssert.AreEquivalent(
+                Arr.Of(
+                    "Module Missing is not given: types imported from it can't be resolved.",
+                    "Information object (set) Objects is not supported: skipped.",
+                    "Information object (set) Unknown is not supported: skipped."),
                 schema.Diagnostics.Select(d => d.Message).ToArray());
-            Assert.IsFalse(schema.TryGetType("Ids", out _));
+            Assert.IsFalse(schema.TryGetType("Objects", out _));
 
             // What is not a value set is still an error.
             Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse("M DEFINITIONS ::= BEGIN Ids OBJECT IDENTIFIER { 1 2 } END"));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse("M DEFINITIONS ::= BEGIN Ids ::= INTEGER Ids INTEGER ::= { 1 } END"));
         }
 
         [TestMethod]

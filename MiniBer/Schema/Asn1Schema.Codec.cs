@@ -203,20 +203,22 @@ namespace MiniBer.Schema
             {
                 return cached;
             }
-            var parsed = Asn1Constraint.Parse(type.Constraint ?? "", type.Module, IntegerValueOf);
+            var parsed = Asn1Constraint.Parse(type.Constraint ?? "", type.Module, ConstantOf);
             Volatile.Write(ref type.ConstraintCache, parsed);
             return parsed;
         }
 
-        private BigInteger? IntegerValueOf(string name, Asn1Module module)
+        /// <summary>
+        /// The value a name stands for in a constraint: an INTEGER, or an OBJECT IDENTIFIER (dotted).
+        /// </summary>
+        private object? ConstantOf(string name, Asn1Module module)
         {
-            if (module.Values.TryGetValue(name, out var local))
+            if (!module.Values.TryGetValue(name, out var found) &&
+                !(module.Imports.TryGetValue(name, out var from) && TryGetValue($"{from}.{name}", out found)))
             {
-                return local.Value.Number;
+                return null;
             }
-            return module.Imports.TryGetValue(name, out var from) && TryGetValue($"{from}.{name}", out var imported)
-                ? imported!.Value.Number
-                : null;
+            return found!.Value.Number is BigInteger number ? number : found.Value.ObjectIdentifier;
         }
 
         private Asn1Constraint.Context NewConstraintContext() => new(FindTypeFrom, TestConstraintsOf);

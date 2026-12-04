@@ -504,7 +504,15 @@ namespace MiniBer.Schema
                         var objectClass = FindClass(pending.Governor, pending.GovernorModule, module);
                         if (objectClass == null)
                         {
-                            // A set of values of a type, or of objects of a class that is not there.
+                            // A set of values of a type (X.680 16.6): the type with the set as a constraint.
+                            if (ValueSetType(module, pending) is Asn1Type subtype)
+                            {
+                                subtype.Name = pending.Name;
+                                module.types[pending.Name] = subtype;
+                                module.unsupportedNames.Remove(pending.Name);
+                                continue;
+                            }
+                            // Or a set of objects of a class that is not there.
                             schema.diagnostics.Add(new Asn1Diagnostic(
                                 $"Information object (set) {pending.Name} is not supported: skipped.",
                                 module.Name, pending.Line, pending.Column));
@@ -841,6 +849,37 @@ namespace MiniBer.Schema
                     if (argument.Object != null && argument.Reference == null && !allObjects.Contains(argument.Object)) Collect(argument.Object);
                 }
                 return instance;
+            }
+
+            /// <summary>
+            /// "Name Governor ::= { ... }" where the governor is a type that is there: the value set
+            /// as a type. Null if the governor is not a type (a class of a module not given, a name
+            /// that is not defined).
+            /// </summary>
+            private Asn1Type? ValueSetType(Asn1Module module, Asn1PendingSet pending)
+            {
+                try
+                {
+                    var type = Asn1Parser.ParseValueSetTypeAt(module, pending.GovernorStart, schema.diagnostics);
+                    var governor = type;
+                    while (governor.Kind == Asn1TypeKind.Reference && governor.Target != null)
+                    {
+                        governor = governor.Target;
+                    }
+                    if (governor.Kind == Asn1TypeKind.Reference)
+                    {
+                        var found = Lookup(governor);
+                        if (found == null || found.Kind == Asn1TypeKind.OpenType)
+                        {
+                            return null;
+                        }
+                    }
+                    return type;
+                }
+                catch (Asn1SchemaException)
+                {
+                    return null;
+                }
             }
 
             private void Collect(Asn1Object item)

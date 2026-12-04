@@ -348,6 +348,9 @@ namespace MiniBer.Schema
     /// </summary>
     internal sealed class Asn1PendingSet(string name, string governor, string? governorModule, int bodyStart, int line, int column)
     {
+        // Where the governor is among the tokens: one name, or Module.Name, then "::=" and the "{".
+        public int GovernorStart => BodyStart - (GovernorModule != null ? 4 : 2);
+
         public string Name { get; } = name;
         public string Governor { get; } = governor;
         public string? GovernorModule { get; } = governorModule;

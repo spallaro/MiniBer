@@ -6,6 +6,11 @@
 
 - Generated classes of parameterized types have other names (since 3.0.0 they were the name of the type, with a number after the first: `SIGNED`, `SIGNED2`). A type that is a parameterized type with its parameters gives the class its name, and the class has Decode and Encode: Certificate ::= SIGNED{TBSCertificate} is `Certificate`. The others are named after the type and what is given for its parameters (`PairBoolean`, `AlgorithmIdentifierSignatureAlgorithms`), and are beside the types of the module that uses them, no longer of the module of the parameterized type. Code that names these classes has to be updated.
 
+### Added
+
+- A set of values of a type (X.680 16.6), `Small INTEGER ::= { 1 | 2 | 3 }`, is the type with the set as a constraint; it was skipped and reported. DecodeOptions.CheckConstraints checks its values, and a constraint can name it as a contained subtype: OBJECT IDENTIFIER (CertCheckSet | ACertCheckSet, ...).
+- Constraints: a single value that is the name of an OBJECT IDENTIFIER value is interpreted (it never rejected).
+
 ### Changed
 
 - Tests: the nine ASN.1 modules of RFC 6268 (CMS with information objects) are among the test data, read with those of RFC 5912; a signed message made by OpenSSL is decoded with them, and classes are generated from them. No defect was found.

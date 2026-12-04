@@ -23,18 +23,23 @@ namespace MiniBer.UnitTests
         {
             var schema = Schema.Value;
             Assert.AreEqual(15, schema.Modules.Count);
-            Assert.AreEqual(293, schema.Modules.Sum(m => m.Types.Count));
+            Assert.AreEqual(299, schema.Modules.Sum(m => m.Types.Count));
             Assert.AreEqual(28, schema.Modules.Sum(m => m.Classes.Count));
             Assert.AreEqual(175, schema.Modules.Sum(m => m.Objects.Count));
             Assert.AreEqual(61, schema.Modules.Sum(m => m.ObjectSets.Count));
 
-            // What is reported: the modules of RFC 5911 that are not given, the objects that come from
-            // them, and the sets of values of a type. Nothing else.
+            // What is reported: the modules of RFC 5911 that are not given, and the objects and the
+            // object sets of their classes. Nothing else.
             var messages = schema.Diagnostics.Select(d => d.Message).ToList();
             Assert.AreEqual(6, messages.Count(m => m.StartsWith("Module CryptographicMessageSyntax", StringComparison.Ordinal)), string.Join("\n", messages));
             Assert.AreEqual(3, messages.Count(m => m.Contains(" is not available: left out of the object set ")), string.Join("\n", messages));
-            Assert.AreEqual(8, messages.Count(m => m.StartsWith("Information object (set) ", StringComparison.Ordinal)), string.Join("\n", messages));
-            Assert.AreEqual(17, messages.Count, string.Join("\n", messages));
+            Assert.AreEqual(2, messages.Count(m => m.StartsWith("Information object (set) ", StringComparison.Ordinal)), string.Join("\n", messages));
+            Assert.AreEqual(11, messages.Count, string.Join("\n", messages));
+
+            // The sets of values of SCVP are types: OBJECT IDENTIFIER with the set as a constraint.
+            var checks = schema.GetType("SCVP-2009.CertCheckSet");
+            Assert.AreEqual(Asn1TypeKind.ObjectIdentifier, checks.Kind);
+            StringAssert.StartsWith(checks.Constraint, "(id-stc-build-pkc-path |");
 
             foreach (var file in Files())
             {

@@ -353,11 +353,11 @@ namespace MiniBer.Schema
         /// Parses the text of Asn1Type.Constraint: a series of "(...)" constraints, all of which
         /// apply, or "SIZE (...)" written before OF. Text that is not understood is not interpreted.
         /// </summary>
-        internal static Asn1Constraint Parse(string text, Asn1Module module, Func<string, Asn1Module, BigInteger?> integerValue)
+        internal static Asn1Constraint Parse(string text, Asn1Module module, Func<string, Asn1Module, object?> constantValue)
         {
             try
             {
-                var parser = new Parser(Asn1Lexer.Tokenize(text), module, integerValue);
+                var parser = new Parser(Asn1Lexer.Tokenize(text), module, constantValue);
                 return parser.ParseAll();
             }
             catch (NotUnderstood)
@@ -370,7 +370,7 @@ namespace MiniBer.Schema
             }
         }
 
-        private sealed class Parser(List<Asn1Token> tokens, Asn1Module module, Func<string, Asn1Module, BigInteger?> integerValue)
+        private sealed class Parser(List<Asn1Token> tokens, Asn1Module module, Func<string, Asn1Module, object?> constantValue)
         {
             private const int MaxNesting = 50;
             private int pos;
@@ -586,7 +586,8 @@ namespace MiniBer.Schema
                 if (!negative && t.IsValueReference)
                 {
                     string name = t.Text;
-                    if (integerValue(name, module) is BigInteger value) return value;
+                    // An INTEGER value, or an OBJECT IDENTIFIER value (dotted, as the decoder gives it).
+                    if (constantValue(name, module) is object value) return value;
                 }
                 throw new NotUnderstood();
             }

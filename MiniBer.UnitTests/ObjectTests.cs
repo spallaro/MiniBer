@@ -352,7 +352,7 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void ValuesInBraces_AndSetsOfValues_AreNotObjects()
+        public void ValuesInBraces_AreNotObjects()
         {
             var schema = Asn1Schema.Parse(@"
                 M DEFINITIONS ::= BEGIN
@@ -371,8 +371,9 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("1.2.3", schema.GetObject("instance")["id"]!.Value!.ObjectIdentifier);
             Assert.AreSame(schema.GetObject("instance"), schema.GetObjectSet("Instances").Objects.Single());
 
-            // A value set of a type: not read.
-            Assert.AreEqual("Information object (set) Small is not supported: skipped.", schema.Diagnostics.Single().Message);
+            // A set of values of a type is a type: see SchemaEdgeTests.
+            Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Small").Kind);
+            Assert.AreEqual(0, schema.Diagnostics.Count);
         }
 
         [TestMethod]
