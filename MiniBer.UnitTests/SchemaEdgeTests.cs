@@ -218,6 +218,51 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void Imports_ByTheIdentifierOfTheModule()
+        {
+            // A module is known by its name and by its identifier. RFC 5911 imports from
+            // "PKIX-CommonTypes" with the identifier of PKIX-CommonTypes-2009.
+            var schema = Asn1Schema.Parse(
+                "Common-2009 { iso(1) member-body(2) 99 1 } DEFINITIONS ::= BEGIN Wide ::= INTEGER limit INTEGER ::= 7 END",
+                "Other-2009 { 1 2 99 2 } DEFINITIONS ::= BEGIN Text ::= UTF8String END",
+                @"M DEFINITIONS ::= BEGIN
+                    IMPORTS Wide, limit FROM Common { iso(1) member-body(2) 99 1 }
+                            Text FROM Other { 1 2 99 2 }
+                            Far FROM Elsewhere { 1 2 99 3 }
+                            Lost FROM Nameless;
+                    S ::= SEQUENCE { a Wide (0..limit), b Text, c Far OPTIONAL, d Lost OPTIONAL }
+                END");
+
+            var module = schema.GetModule("M")!;
+            Assert.AreEqual("Common-2009", module.Imports["Wide"]);
+            Assert.AreEqual("Other-2009", module.Imports["Text"]);
+            Assert.AreEqual("Elsewhere", module.Imports["Far"]); // no module has that name or that identifier
+            var s = schema.GetType("S");
+            Assert.AreSame(schema.GetType("Common-2009.Wide"), s.Components[0].Type.Resolve());
+            Assert.AreEqual(7, s.Components[0].Type.RangeMaximum);
+            Assert.AreEqual(UniversalTypes.Utf8String, s.Components[1].Type.Resolve()!.UniversalType);
+            CollectionAssert.AreEquivalent(
+                Arr.Of(
+                    "Module Elsewhere is not given: types imported from it can't be resolved.",
+                    "Module Nameless is not given: types imported from it can't be resolved."),
+                schema.Diagnostics.Select(d => d.Message).ToArray());
+
+            // The name comes first: a module with that name is the one, whatever its identifier.
+            var named = Asn1Schema.Parse(
+                "Common { 1 2 3 } DEFINITIONS ::= BEGIN Wide ::= INTEGER END",
+                "Common-2009 { 1 2 99 1 } DEFINITIONS ::= BEGIN Wide ::= BOOLEAN END",
+                "M DEFINITIONS ::= BEGIN IMPORTS Wide FROM Common { 1 2 99 1 }; S ::= Wide END");
+            Assert.AreEqual(Asn1TypeKind.Integer, named.GetType("M.S").Resolve()!.Kind);
+
+            // Two modules with the same identifier: none is chosen.
+            var twice = Asn1Schema.Parse(
+                "A-1 { 1 2 9 } DEFINITIONS ::= BEGIN Wide ::= INTEGER END",
+                "A-2 { 1 2 9 } DEFINITIONS ::= BEGIN Wide ::= BOOLEAN END",
+                "M DEFINITIONS ::= BEGIN IMPORTS Wide FROM A { 1 2 9 }; S ::= SEQUENCE { w Wide } END");
+            Assert.AreEqual("Module A is not given: types imported from it can't be resolved.", twice.Diagnostics.Single().Message);
+        }
+
+        [TestMethod]
         public void ValueSet_IsTheTypeWithTheSetAsAConstraint()
         {
             // X.680 16.6. SCVP-2009 of RFC 5912 has CertCheckSet OBJECT IDENTIFIER ::= { ... }

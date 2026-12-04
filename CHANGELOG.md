@@ -1,5 +1,15 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Fixed
+
+- An import from a module that no given module is named as, with the identifier of one that is given (FROM PKIX-CommonTypes { ... 57 }, where the module is PKIX-CommonTypes-2009), was reported as from a module not given, and its types were not resolved. The module with that identifier is taken. Found with RFC 5911.
+
+### Changed
+
+- Tests: the ten ASN.1 modules of RFC 5911 (CMS and S/MIME with information objects) and the module of RFC 5083 are among the test data. With those of RFC 5912 and RFC 6268 they are 34 modules that import nothing from elsewhere: they are read together without a diagnostic, and classes are generated from them.
+
 ## 4.0.0
 
 ### Breaking changes (see "Upgrading from 3.x" in the README)

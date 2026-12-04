@@ -207,9 +207,10 @@ namespace MiniBer.Schema
                 var from = ExpectIdentifier("a module name");
 
                 // AssignedIdentifier: an OID, or a value reference not followed by "," or FROM (X.680 13.13).
+                Asn1Value? identifier = null;
                 if (Peek().Is("{"))
                 {
-                    ParseBraces();
+                    identifier = ParseBraces();
                 }
                 else if (Peek().IsValueReference && !Peek(1).Is(",") && !Peek(1).Is("FROM"))
                 {
@@ -220,7 +221,7 @@ namespace MiniBer.Schema
                     pos += 2;
                 }
 
-                module!.importedModules.Add(new ImportedModule(from.Text, from.Line, from.Column));
+                module!.importedModules.Add(new ImportedModule(from.Text, from.Line, from.Column) { Identifier = identifier });
                 foreach (var symbol in symbols)
                 {
                     module.imports[symbol.Text] = from.Text;

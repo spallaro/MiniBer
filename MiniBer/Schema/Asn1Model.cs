@@ -475,9 +475,13 @@ namespace MiniBer.Schema
     /// <remarks>A class, not a tuple: .NET Framework 4.6.2 has no System.ValueTuple.</remarks>
     internal sealed class ImportedModule(string module, int line, int column)
     {
-        public string Module { get; } = module;
+        // The name as written; the name of the module with the same identifier, if no module has that name.
+        public string Module { get; set; } = module;
         public int Line { get; } = line;
         public int Column { get; } = column;
+
+        // The identifier written after the name: FROM Name { iso(1) ... }.
+        public Asn1Value? Identifier { get; set; }
     }
 
     /// <summary>

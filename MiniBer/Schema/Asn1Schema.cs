@@ -219,6 +219,38 @@ namespace MiniBer.Schema
 
             public void Run()
             {
+                // A module is known by its name and by its identifier: an import that names a module
+                // no one has, with the identifier of one that is there, is from that one. (RFC 5911
+                // imports from "PKIX-CommonTypes" with the identifier of PKIX-CommonTypes-2009.)
+                foreach (var module in schema.modules)
+                {
+                    if (module.HeaderOid != null)
+                    {
+                        module.ObjectIdentifier = TryOid(module.HeaderOid, module, allowReferences: false);
+                    }
+                }
+                foreach (var module in schema.modules)
+                {
+                    foreach (var imported in module.importedModules)
+                    {
+                        if (imported.Identifier == null || schema.GetModule(imported.Module) != null ||
+                            TryOid(imported.Identifier, module, allowReferences: false) is not string identifier)
+                        {
+                            continue;
+                        }
+                        var same = schema.modules.Where(m => m.ObjectIdentifier == identifier).ToList();
+                        if (same.Count != 1)
+                        {
+                            continue;
+                        }
+                        foreach (var symbol in module.imports.Where(p => p.Value == imported.Module).Select(p => p.Key).ToList())
+                        {
+                            module.imports[symbol] = same[0].Name;
+                        }
+                        imported.Module = same[0].Name;
+                    }
+                }
+
                 foreach (var module in schema.modules)
                 {
                     foreach (var imported in module.importedModules)
