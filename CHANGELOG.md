@@ -1,5 +1,11 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Changed
+
+- Tests: the nine ASN.1 modules of RFC 6268 (CMS with information objects) are among the test data, read with those of RFC 5912; a signed message made by OpenSSL is decoded with them, and classes are generated from them. No defect was found.
+
 ## 3.1.0
 
 Found by reading the ASN.1 modules of RFC 5912 as they are published: the fifteen modules are now read together, and a certificate is decoded with them. The modules are among the test data, and classes are generated from them.

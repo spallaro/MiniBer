@@ -570,7 +570,7 @@ Asn1Schema.Parse("M DEFINITIONS ::= BEGIN\n  T ::= SEQUENCE { a Unknown }\nEND")
 // Asn1SchemaException: Type Unknown is not defined. (module M, line 2, column 22)
 ```
 
-The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP), and on the fifteen modules of RFC 5912 (PKIX written with information objects, parameterized types and table constraints), which are also given to the generator. These modules are test data only, not part of the package: copy them from [MiniBer.UnitTests/Asn1Modules](MiniBer.UnitTests/Asn1Modules) or from the RFCs, keeping the notices of their RFCs (see [MiniBer.UnitTests/Asn1Modules/README.md](MiniBer.UnitTests/Asn1Modules/README.md)).
+The parser is tested on the modules of RFC 5280 (X.509), RFC 5652 (CMS), RFC 4511 (LDAP), RFC 4120 (Kerberos) and RFC 3416 (SNMP), and on the modules of RFC 5912 and RFC 6268 (PKIX and CMS written with information objects, parameterized types and table constraints), which are also given to the generator; with these a certificate and a signed message made by OpenSSL are decoded. These modules are test data only, not part of the package: copy them from [MiniBer.UnitTests/Asn1Modules](MiniBer.UnitTests/Asn1Modules) or from the RFCs, keeping the notices of their RFCs (see [MiniBer.UnitTests/Asn1Modules/README.md](MiniBer.UnitTests/Asn1Modules/README.md)).
 
 ### 12. Decoding with a schema
 

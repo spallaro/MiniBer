@@ -3,4 +3,5 @@
 * text=auto eol=crlf
 *.png binary
 *.cer binary
+*.der binary
 *.snk binary
