@@ -1,6 +1,6 @@
 # Changelog for MiniBer
 
-## Unreleased
+## 3.1.0
 
 Found by reading the ASN.1 modules of RFC 5912 as they are published: the fifteen modules are now read together, and a certificate is decoded with them. The modules are among the test data, and classes are generated from them.
 
