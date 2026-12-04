@@ -285,6 +285,10 @@ namespace MiniBer.Schema
                         // Name { parameters } ::= Type: kept, and read where it is used.
                         pos++;
                         var parameters = ParseParameters();
+                        if (parameters != null && TryParameterizedObjects(first, parameters, isSet: true))
+                        {
+                            return;
+                        }
                         if (parameters == null || !Accept("::=") || Peek().Is("CLASS"))
                         {
                             pos = start;
@@ -354,6 +358,14 @@ namespace MiniBer.Schema
                 {
                     if (Peek(1).Is("{"))
                     {
+                        // name { parameters } CLASS ::= { ... }: a parameterized object, kept and read where it is used.
+                        pos++;
+                        var parameters = ParseParameters();
+                        if (parameters != null && TryParameterizedObjects(first, parameters, isSet: false))
+                        {
+                            return;
+                        }
+                        pos = start;
                         throw new UnsupportedAssignment($"Parameterized assignment {first.Text} is not supported: skipped.");
                     }
                     Next();
@@ -377,6 +389,42 @@ namespace MiniBer.Schema
                 module!.unsupportedNames.Add(first.Text);
                 SkipToNextAssignment(start);
             }
+        }
+
+        /// <summary>
+        /// After the parameters: CLASS "::=" "{" ... "}", a parameterized object or object set. Kept as
+        /// it is, and read where it is used. False (and nothing read) if what follows is something else.
+        /// </summary>
+        private bool TryParameterizedObjects(Asn1Token name, List<Asn1Parameter> parameters, bool isSet)
+        {
+            bool qualified = Peek().IsTypeReference && Peek(1).Is(".") && Peek(2).IsTypeReference;
+            int after = qualified ? 3 : 1;
+            if (!Peek().IsTypeReference || !Peek(after).Is("::=") || !Peek(after + 1).Is("{"))
+            {
+                return false;
+            }
+            if (module!.parameterizedObjects.ContainsKey(name.Text) || module.types.ContainsKey(name.Text) ||
+                module.values.ContainsKey(name.Text) || module.classes.ContainsKey(name.Text))
+            {
+                throw Error($"{name.Text} is defined twice.", name);
+            }
+            string governor = Peek(after - 1).Text;
+            string? governorModule = qualified ? Peek().Text : null;
+            pos += after + 1;
+            module.parameterizedObjects[name.Text] = new Asn1ParameterizedType(name.Text, module, parameters, pos)
+            {
+                Governor = governor,
+                GovernorModule = governorModule,
+                IsSet = isSet,
+                Line = name.Line,
+                Column = name.Column,
+            };
+            if (isSet)
+            {
+                module.unsupportedNames.Add(name.Text); // not a type
+            }
+            SkipBalanced("{", "}");
+            return true;
         }
 
         /// <summary>
@@ -622,11 +670,14 @@ namespace MiniBer.Schema
         // resolved, from the tokens of the module: the class says how an object is written.
         // ---------------------------------------------------------------
 
-        internal static Asn1Object ParseObjectAt(Asn1Module module, int start, string name, Asn1Class objectClass, List<Asn1Diagnostic> diagnostics)
+        internal static Asn1Object ParseObjectAt(
+            Asn1Module module, int start, string? name, Asn1Class objectClass, List<Asn1Diagnostic> diagnostics,
+            Dictionary<string, Asn1Argument>? environment = null)
         {
             var parser = new Asn1Parser(module.tokens!, diagnostics);
             parser.module = module;
             parser.pos = start;
+            parser.environment = environment;
             return parser.ParseObjectDefinition(name, objectClass);
         }
 
@@ -813,7 +864,8 @@ namespace MiniBer.Schema
         }
 
         /// <summary>
-        /// "{" objects and object sets, separated by "|" or UNION, with "..." "}"
+        /// "{" objects and object sets "}" (X.681 12): joined with "|" or UNION, "^" or INTERSECTION,
+        /// EXCEPT and parentheses, with "..." for an extensible set.
         /// </summary>
         private Asn1ObjectSet ParseObjectSetDefinition(string? name, Asn1Class objectClass)
         {
@@ -829,7 +881,7 @@ namespace MiniBer.Schema
                     {
                         throw Error("\"{\" not closed.", open);
                     }
-                    if (Accept(",") || Accept("|") || Accept("UNION"))
+                    if (Accept(","))
                     {
                         continue;
                     }
@@ -838,42 +890,7 @@ namespace MiniBer.Schema
                         result.IsExtensible = true;
                         continue;
                     }
-                    var element = new Asn1ObjectSet.Element { Line = t.Line, Column = t.Column };
-                    if (t.Is("{"))
-                    {
-                        element.Object = ParseObjectDefinition(null, objectClass);
-                    }
-                    else if (environment != null && environment.TryGetValue(t.Text, out var given) &&
-                             (given.ObjectSet != null || given.Object != null) && !Peek(1).Is("."))
-                    {
-                        // A parameter: the object set, or the object, given for it.
-                        pos++;
-                        element.Set = given.ObjectSet;
-                        element.Object = given.Object;
-                    }
-                    else if (t.Kind == Asn1TokenKind.Identifier && !t.Is("EXCEPT") && !t.Is("INTERSECTION") && !t.Is("ALL"))
-                    {
-                        element.Reference = ParseObjectReference(lower: null, fieldAllowed: true);
-                        if (Peek().Is(".") && Peek(1).Is("&"))
-                        {
-                            // object.&field: what the object gives for a field that holds objects.
-                            pos += 2;
-                            element.Field = ExpectIdentifier("a field name").Text;
-                            if (Peek().Is("."))
-                            {
-                                throw Error($"A field of a field ({element.Reference}.&{element.Field}.&...) in an object set is not supported.", t);
-                            }
-                        }
-                        if (Peek().Is("{"))
-                        {
-                            throw Error($"Parameterized {element.Reference}{{...}} in an object set is not supported.", t);
-                        }
-                    }
-                    else
-                    {
-                        throw Error($"{t} in an object set is not supported.", t);
-                    }
-                    result.elements.Add(element);
+                    result.elements.Add(ParseSetUnion(objectClass));
                 }
                 return result;
             }
@@ -881,6 +898,106 @@ namespace MiniBer.Schema
             {
                 nesting--;
             }
+        }
+
+        private Asn1ObjectSet.Element ParseSetUnion(Asn1Class objectClass)
+        {
+            var first = ParseSetIntersection(objectClass);
+            if (!Peek().Is("|") && !Peek().Is("UNION"))
+            {
+                return first;
+            }
+            var parts = new List<Asn1ObjectSet.Element> { first };
+            while (Accept("|") || Accept("UNION"))
+            {
+                parts.Add(ParseSetIntersection(objectClass));
+            }
+            return new Asn1ObjectSet.Element { Union = parts, Line = first.Line, Column = first.Column };
+        }
+
+        private Asn1ObjectSet.Element ParseSetIntersection(Asn1Class objectClass)
+        {
+            var first = ParseSetExclusion(objectClass);
+            if (!Peek().Is("^") && !Peek().Is("INTERSECTION"))
+            {
+                return first;
+            }
+            var parts = new List<Asn1ObjectSet.Element> { first };
+            while (Accept("^") || Accept("INTERSECTION"))
+            {
+                parts.Add(ParseSetExclusion(objectClass));
+            }
+            return new Asn1ObjectSet.Element { Intersection = parts, Line = first.Line, Column = first.Column };
+        }
+
+        private Asn1ObjectSet.Element ParseSetExclusion(Asn1Class objectClass)
+        {
+            var first = ParseSetElement(objectClass);
+            if (!Accept("EXCEPT"))
+            {
+                return first;
+            }
+            return new Asn1ObjectSet.Element { Union = [first], Except = ParseSetElement(objectClass), Line = first.Line, Column = first.Column };
+        }
+
+        private Asn1ObjectSet.Element ParseSetElement(Asn1Class objectClass)
+        {
+            var t = Peek();
+            if (t.Is("("))
+            {
+                Enter(t);
+                try
+                {
+                    Next();
+                    var inner = ParseSetUnion(objectClass);
+                    Expect(")");
+                    return inner;
+                }
+                finally
+                {
+                    nesting--;
+                }
+            }
+
+            var element = new Asn1ObjectSet.Element { Line = t.Line, Column = t.Column };
+            if (t.Is("{"))
+            {
+                element.Object = ParseObjectDefinition(null, objectClass);
+            }
+            else if (environment != null && environment.TryGetValue(t.Text, out var given) &&
+                     (given.ObjectSet != null || given.Object != null) && !Peek(1).Is("."))
+            {
+                // A parameter: the object set, or the object, given for it.
+                pos++;
+                element.Set = given.ObjectSet;
+                element.Object = given.Object;
+            }
+            else if (t.Kind == Asn1TokenKind.Identifier && !t.Is("EXCEPT") && !t.Is("INTERSECTION") && !t.Is("UNION") && !t.Is("ALL"))
+            {
+                element.Reference = ParseObjectReference(lower: null, fieldAllowed: true);
+                if (Peek().Is(".") && Peek(1).Is("&"))
+                {
+                    // object.&field: what the object gives for a field that holds objects.
+                    pos += 2;
+                    element.Field = ExpectIdentifier("a field name").Text;
+                    if (Peek().Is("."))
+                    {
+                        throw Error($"A field of a field ({element.Reference}.&{element.Field}.&...) in an object set is not supported.", t);
+                    }
+                }
+                else if (Peek().Is("{"))
+                {
+                    // Name{...}: a parameterized object or object set, read when the modules are resolved.
+                    element.ArgumentsStart = pos;
+                    element.Environment = environment;
+                    SkipBalanced("{", "}");
+                }
+            }
+            else
+            {
+                throw Error(t.Is("ALL") ? "ALL EXCEPT in an object set is not supported." : $"{t} in an object set is not supported.", t);
+            }
+            return element;
         }
 
         // ---------------------------------------------------------------
@@ -1243,25 +1360,37 @@ namespace MiniBer.Schema
                     pos++;
                     int start = pos;
                     SkipBalanced("{", "}");
-                    string? component = null;
+                    List<Asn1AtReference>? components = null;
                     if (Accept("{"))
                     {
-                        // {@component}, {@.component}: a component of the same SEQUENCE or SET. Others
-                        // (more than one, or of an outer type) are not used.
-                        Expect("@");
-                        Accept(".");
-                        component = ExpectIdentifier("a component name").Text;
-                        if (!Accept("}"))
+                        // {@component, ...}: the components that identify the object (X.682 10.7).
+                        components = [];
+                        do
                         {
-                            component = null;
-                            pos--;
-                            SkipToClosingBrace();
+                            Expect("@");
+                            int levels = 0;
+                            while (Peek().Text.Length > 0 && Peek().Text.All(c => c == '.') && Peek().Kind == Asn1TokenKind.Symbol)
+                            {
+                                levels += Next().Text.Length;
+                            }
+                            var path = new List<string> { ExpectIdentifier("a component name").Text };
+                            while (Accept("."))
+                            {
+                                path.Add(ExpectIdentifier("a component name").Text);
+                            }
+                            components.Add(new Asn1AtReference(levels, path.ToArray()));
                         }
+                        while (Accept(","));
+                        Expect("}");
                     }
                     if (Peek().Is(")"))
                     {
                         type.tableStart = start;
-                        type.DefinedBy = component;
+                        type.atComponents = components;
+                        // The component, when it is one alone and of the same SEQUENCE or SET.
+                        type.DefinedBy = components is { Count: 1 } && components[0].Levels <= 1 && components[0].Path.Length == 1
+                            ? components[0].Path[0]
+                            : null;
                     }
                 }
                 else if (Peek(1).Is("CONTAINING"))
@@ -1283,15 +1412,6 @@ namespace MiniBer.Schema
             {
                 pos = saved;
             }
-        }
-
-        private void SkipToClosingBrace()
-        {
-            while (!Peek().Is("}") && Peek().Kind != Asn1TokenKind.EndOfText)
-            {
-                pos++;
-            }
-            Expect("}");
         }
 
         private Tag ParseTag()
@@ -1466,6 +1586,7 @@ namespace MiniBer.Schema
                     {
                         id.tableStart = value.tableStart = pos + 1;
                         value.DefinedBy = "type-id";
+                        value.atComponents = [new Asn1AtReference(1, ["type-id"])];
                     }
                     var instance = NewType(Asn1TypeKind.Sequence, t, UniversalTypes.Sequence);
                     instance.ParsedComponents.Add(new Asn1Component("type-id", id, false, null, false, t.Line, t.Column));

@@ -342,7 +342,7 @@ namespace MiniBer.UnitTests
                         noAt     [1] THING.&Type({Things}) OPTIONAL,
                         twoAt    [2] THING.&Type({Things}{@id, @plain}) OPTIONAL,
                         deep     [3] THING.&Type({Things}{@id.sub}) OPTIONAL,
-                        bad      [4] THING.&Type({Things EXCEPT a}{@id}) OPTIONAL,
+                        bad      [4] THING.&Type({ALL EXCEPT a}{@id}) OPTIONAL,
                         noField  [5] THING.&Missing OPTIONAL,
                         aSet     [6] THING.&Set OPTIONAL,
                         nested   [7] THING.&inner.&id OPTIONAL,
@@ -434,6 +434,74 @@ namespace MiniBer.UnitTests
             // The identifying component can come after the value it identifies.
             CollectionAssert.AreEqual(invoke, schema.Encode(schema.FromJson("""{"argument":{"a":2,"b":3},"code":1}""", "Invoke")));
             CollectionAssert.AreEqual(invoke, schema.Encode(schema.FromXml(schema.ToXml(schema.Decode(invoke, "Invoke")), "Invoke")));
+        }
+
+        [TestMethod]
+        public void MoreIdentifyingComponents_AndOfOuterTypes()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    OPERATION ::= CLASS { &code INTEGER, &version INTEGER, &Argument OPTIONAL }
+                    op-a1 OPERATION ::= { &code 1, &version 1, &Argument BOOLEAN }
+                    op-a2 OPERATION ::= { &code 1, &version 2, &Argument UTF8String }
+                    op-b1 OPERATION ::= { &code 2, &version 1 }
+                    Operations OPERATION ::= { op-a1 | op-a2 | op-b1 }
+                    Invoke ::= SEQUENCE {
+                        code      OPERATION.&code({Operations}),
+                        version   OPERATION.&version({Operations}),
+                        argument  OPERATION.&Argument({Operations}{@code, @.version}) OPTIONAL
+                    }
+
+                    KIND ::= CLASS { &id INTEGER UNIQUE, &Type }
+                    k-flag KIND ::= { &id 1, &Type BOOLEAN }
+                    k-text KIND ::= { &id 2, &Type UTF8String }
+                    Kinds KIND ::= { k-flag | k-text }
+                    Outer ::= SEQUENCE {
+                        header  SEQUENCE { kind KIND.&id({Kinds}), note UTF8String OPTIONAL },
+                        body    SEQUENCE {
+                            value  KIND.&Type({Kinds}{@header.kind}),
+                            again  [0] KIND.&Type({Kinds}{@..header.kind}) OPTIONAL,
+                            list   [1] SEQUENCE OF SEQUENCE { item KIND.&Type({Kinds}{@...header.kind}) } OPTIONAL,
+                            wrong  [2] KIND.&Type({Kinds}{@.header.kind}) OPTIONAL
+                        }
+                    }
+                END");
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            Assert.IsNull(schema.GetType("Invoke").Components[2].Type.DefinedBy); // more than one: not one component
+            Assert.AreSame(schema.GetObjectSet("Operations"), schema.GetType("Invoke").Components[2].Type.ObjectSet);
+
+            // Two components together say which object: the same code, another version, another type.
+            byte[] first = schema.Encode("Invoke", Values(("code", 1), ("version", 1), ("argument", true)));
+            byte[] second = schema.Encode("Invoke", Values(("code", 1), ("version", 2), ("argument", "x")));
+            Assert.IsTrue(schema.Decode(first, "Invoke", DecodeOptions.CheckConstraints)["argument"]!.DefinedValue!.Boolean);
+            Assert.AreEqual("x", schema.Decode(second, "Invoke", DecodeOptions.CheckConstraints)["argument"]!.DefinedValue!.Text);
+            CollectionAssert.AreEqual(second, schema.Encode(schema.FromJson(schema.ToJson(schema.Decode(second, "Invoke")), "Invoke")));
+            CollectionAssert.AreEqual(second, schema.Encode(schema.FromXml(schema.ToXml(schema.Decode(second, "Invoke")), "Invoke")));
+            // No object has this pair, and the set can't have others.
+            byte[] none = schema.Encode("Invoke", Values(("code", 2), ("version", 2), ("argument", Node.Null())));
+            Assert.IsNull(schema.Decode(none, "Invoke")["argument"]!.DefinedValue);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(none, "Invoke", DecodeOptions.CheckConstraints));
+
+            // A component of an outer type: by the path from it, or by the levels to go out.
+            byte[] outer = schema.Encode("Outer", Values(
+                ("header", Values(("kind", 2))),
+                ("body", Values(
+                    ("value", "one"),
+                    ("again", "two"),
+                    ("list", new object[] { Values(("item", "three")) })))));
+            var decoded = schema.Decode(outer, "Outer", DecodeOptions.RequireDer | DecodeOptions.CheckConstraints);
+            Assert.AreEqual("one", decoded["body"]!["value"]!.DefinedValue!.Text);
+            Assert.AreEqual("two", decoded["body"]!["again"]!.DefinedValue!.Text);
+            Assert.AreEqual("three", decoded["body"]!["list"]!.Items[0]["item"]!.DefinedValue!.Text);
+            CollectionAssert.AreEqual(outer, schema.Encode(decoded));
+            CollectionAssert.AreEqual(outer, schema.Encode(schema.FromJson(schema.ToJson(decoded), "Outer")));
+            CollectionAssert.AreEqual(outer, schema.Encode(schema.FromXml(schema.ToXml(decoded), "Outer")));
+
+            // "@.header" is of the innermost type, which has no header: nothing identifies the value.
+            byte[] wrong = schema.Encode("Outer", Values(
+                ("header", Values(("kind", 1))),
+                ("body", Values(("value", true), ("wrong", Node.Boolean(true))))));
+            Assert.IsNull(schema.Decode(wrong, "Outer", DecodeOptions.CheckConstraints)["body"]!["wrong"]!.DefinedValue);
         }
 
         [TestMethod]

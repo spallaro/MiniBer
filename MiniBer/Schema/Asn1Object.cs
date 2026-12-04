@@ -160,8 +160,32 @@ namespace MiniBer.Schema
 
             // object.&field: the object, or the objects of the set, the object gives for the field.
             public string? Field;
+
+            // Name{...}: a parameterized object or object set. Where the "{" is among the tokens of the
+            // module, and what was given for the parameters of the type the element is written in.
+            public int ArgumentsStart = -1;
+            public Dictionary<string, Asn1Argument>? Environment;
+
+            // The elements joined with "|" or UNION, or with "^" or INTERSECTION; what EXCEPT takes away.
+            public List<Element>? Union;
+            public List<Element>? Intersection;
+            public Element? Except;
+
             public int Line;
             public int Column;
+
+            /// <summary>True for one object or one set alone, as written.</summary>
+            public bool IsPlain => Union == null && Intersection == null && Except == null && Field == null && ArgumentsStart < 0;
+
+            /// <summary>This element and those it is made of.</summary>
+            public IEnumerable<Element> All()
+            {
+                yield return this;
+                foreach (var part in (Union ?? []).Concat(Intersection ?? []).Concat(Except != null ? [Except] : []))
+                {
+                    foreach (var inner in part.All()) yield return inner;
+                }
+            }
         }
 
         internal readonly List<Element> elements = [];

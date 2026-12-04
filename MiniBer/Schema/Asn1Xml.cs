@@ -102,7 +102,16 @@ namespace MiniBer.Schema
             {
                 throw XmlError(root, name, $"element <{name}> expected, found <{root.Name.LocalName.ForMessage().Trim('"')}>");
             }
-            object? value = XmlToValue(root, type, name, 1);
+            object? value;
+            reading = [];
+            try
+            {
+                value = XmlToValue(root, type, name, 1);
+            }
+            finally
+            {
+                reading = null;
+            }
             Node node;
             try
             {
@@ -434,6 +443,7 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.Set:
                 {
                     var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    reading!.Add(new KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>(t, fields));
                     List<KeyValuePair<Asn1Component, XElement>>? fromTable = null;
                     foreach (var child in element.Elements())
                     {
@@ -462,7 +472,7 @@ namespace MiniBer.Schema
                         var component = pending.Key;
                         var child = pending.Value;
                         var open = TableOfComponent(component.Type, out var shape)!;
-                        var found = fields.TryGetValue(open.DefinedBy!, out var key) ? TypeFromTable(open, t, key, out _) : null;
+                        var found = TypeFromTable(open, reference => IdentifyIn(reading, reference), out _);
                         string childPath = $"{path}.{component.Name}";
                         if (shape == TableShape.Items && found != null)
                         {
@@ -477,6 +487,7 @@ namespace MiniBer.Schema
                                 child, shape == TableShape.Items ? null : found, component.Type, childPath, depth + 1, shape == TableShape.Contents);
                         }
                     }
+                    reading.RemoveAt(reading.Count - 1);
                     return fields;
                 }
                 case Asn1TypeKind.SequenceOf:

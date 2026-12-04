@@ -218,8 +218,8 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        [DataRow("Set{THING:Things} THING ::= { Things | a }", "Parameterized assignment Set")]
-        [DataRow("object{INTEGER:n} THING ::= { &id n }", "Parameterized assignment object")]
+        [DataRow("value{INTEGER:n} Point ::= { x n }", "Parameterized assignment value")]
+        [DataRow("Values{INTEGER:n} INTEGER ::= { n | 5 }", "Parameterized assignment Values")]
         [DataRow("value{INTEGER:n} INTEGER ::= n", "Parameterized assignment value")]
         [DataRow("CLS{T} ::= CLASS { &id T }", "Parameterized assignment CLS")]
         [DataRow("Odd{T, T} ::= SEQUENCE { a T }", "Parameterized assignment Odd")]
@@ -232,12 +232,86 @@ namespace MiniBer.UnitTests
                 M DEFINITIONS ::= BEGIN
                     THING ::= CLASS { &id INTEGER UNIQUE }
                     a THING ::= { &id 1 }
+                    Point ::= SEQUENCE { x INTEGER }
                     " + assignment + @"
                     After ::= BOOLEAN
                 END");
 
             Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("After").Kind);
             Assert.AreEqual(message + " is not supported: skipped.", schema.Diagnostics.Single().Message);
+        }
+
+        [TestMethod]
+        public void ParameterizedObjectsAndObjectSets()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL }
+                    OTHER ::= CLASS { &id INTEGER UNIQUE }
+                    a THING ::= { &id 1 }
+                    b THING ::= { &id 2 }
+                    c THING ::= { &id 3, &Type BOOLEAN }
+                    AB THING ::= { a | b }
+
+                    Pick{THING:one, THING:Others} THING ::= { one | Others EXCEPT a }
+                    make{INTEGER:n, Kind} THING ::= { &id n, &Type Kind }
+                    AllOf{KIND, KIND:Set} KIND ::= { Set, ... }
+                    Twice{THING:Set} THING ::= { Pick{c, {Set}} }
+
+                    Picked THING ::= { Pick{c, {AB}} | make{9, UTF8String} }
+                    Again THING ::= { Pick{c, {AB}} }
+                    Wrapped THING ::= { AllOf{THING, {AB}} }
+                    Inner THING ::= { Twice{{AB}} | make{9, UTF8String} }
+                    Message ::= SEQUENCE { id THING.&id, value THING.&Type({Pick{c, {make{7, INTEGER}}}}{@id}) }
+
+                    Bad THING ::= { a | Pick{c} | Unknown{a} | make{1, 2} }
+                END");
+
+            int[] Ids(string name) => schema.GetObjectSet(name).Objects.Select(o => (int)o["id"]!.Value!.Number!.Value).ToArray();
+            CollectionAssert.AreEqual(Arr.Of(3, 2, 9), Ids("Picked"));
+            Assert.AreEqual(UniversalTypes.Utf8String, schema.GetObjectSet("Picked").Objects[2]["Type"]!.Type!.Resolve()!.UniversalType);
+            Assert.IsNull(schema.GetObjectSet("Picked").Objects[2].Name);
+            Assert.AreSame(schema.GetObjectSet("Picked").Objects[0], schema.GetObject("c"));
+            CollectionAssert.AreEqual(Arr.Of(3, 2), Ids("Again"));
+            CollectionAssert.AreEqual(Arr.Of(1, 2), Ids("Wrapped"));
+            Assert.IsTrue(schema.GetObjectSet("Wrapped").IsExtensible);
+            CollectionAssert.AreEqual(Arr.Of(3, 2, 9), Ids("Inner")); // a parameterized set that uses another
+
+            // In a table constraint: the type of the value is the one the object made here gives.
+            byte[] der = schema.Encode("Message", new Dictionary<string, object?> { ["id"] = 7, ["value"] = 42 });
+            Assert.AreEqual(42, schema.Decode(der, "Message", DecodeOptions.CheckConstraints)["value"]!.DefinedValue!.Int32);
+            der = schema.Encode("Message", new Dictionary<string, object?> { ["id"] = 3, ["value"] = true });
+            Assert.IsTrue(schema.Decode(der, "Message")["value"]!.DefinedValue!.Boolean);
+
+            // What can't be read is left out of the set, and reported.
+            CollectionAssert.AreEqual(Arr.Of(1), Ids("Bad"));
+            var messages = schema.Diagnostics.Select(d => d.Message).ToList();
+            Assert.AreEqual(3, messages.Count, string.Join("\n", messages));
+            Assert.IsTrue(messages.Any(m => m.StartsWith("Parameterized Pick{...} is not supported (Expected \",\"") && m.EndsWith(": left out of the object set Bad.")));
+            Assert.IsTrue(messages.Any(m => m.StartsWith("Parameterized make{...} is not supported (Expected a type")));
+            CollectionAssert.Contains(messages, "Unknown{...} is not available: left out of the object set Bad.");
+
+            // A parameterized set that is itself.
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE }
+                    a THING ::= { &id 1 }
+                    Loop{THING:x} THING ::= { x | Loop{x} }
+                    Set THING ::= { Loop{a} }
+                END"));
+            StringAssert.Contains(ex.Message, "refers back to itself");
+
+            // Objects of another class than the one given for the parameter.
+            ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE }
+                    OTHER ::= CLASS { &id INTEGER UNIQUE }
+                    a THING ::= { &id 1 }
+                    AllOf{KIND, KIND:Set} KIND ::= { Set }
+                    Set THING ::= { a }
+                    Wrong OTHER ::= { AllOf{OTHER, {Set}} }
+                END"));
+            StringAssert.Contains(ex.Message, "is of class THING, not OTHER");
         }
 
         [TestMethod]

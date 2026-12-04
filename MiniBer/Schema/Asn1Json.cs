@@ -428,7 +428,16 @@ namespace MiniBer.Schema
             _ = json ?? throw new ArgumentNullException(nameof(json));
             _ = type ?? throw new ArgumentNullException(nameof(type));
             string name = type.Name ?? type.ToString();
-            object? value = JsonToValue(JsonValue.Parse(json), type, name);
+            object? value;
+            reading = [];
+            try
+            {
+                value = JsonToValue(JsonValue.Parse(json), type, name);
+            }
+            finally
+            {
+                reading = null;
+            }
             Node node;
             try
             {
@@ -622,6 +631,7 @@ namespace MiniBer.Schema
                 {
                     if (json.Kind != JsonValue.Kinds.Object) throw JsonError(path, "an object", json);
                     var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+                    reading!.Add(new KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>(t, fields));
                     List<KeyValuePair<Asn1Component, JsonValue>>? fromTable = null;
                     foreach (var member in json.Members)
                     {
@@ -645,7 +655,7 @@ namespace MiniBer.Schema
                         var component = pending.Key;
                         var member = pending.Value;
                         var open = TableOfComponent(component.Type, out var shape)!;
-                        var found = fields.TryGetValue(open.DefinedBy!, out var key) ? TypeFromTable(open, t, key, out _) : null;
+                        var found = TypeFromTable(open, reference => IdentifyIn(reading, reference), out _);
                         string memberPath = $"{path}.{component.Name}";
                         if (shape == TableShape.Items && found != null && member.Kind == JsonValue.Kinds.Array)
                         {
@@ -660,6 +670,7 @@ namespace MiniBer.Schema
                                 member, shape == TableShape.Items ? null : found, component.Type, memberPath, shape == TableShape.Contents);
                         }
                     }
+                    reading.RemoveAt(reading.Count - 1);
                     return fields;
                 }
                 case Asn1TypeKind.SequenceOf:

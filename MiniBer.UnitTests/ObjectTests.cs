@@ -275,10 +275,10 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        [DataRow("{ a EXCEPT b }", "EXCEPT")]
-        [DataRow("{ ALL EXCEPT b }", "ALL")]
-        [DataRow("{ (a | b) }", "\"(\"")]
-        [DataRow("{ Other{a} }", "Parameterized")]
+        [DataRow("{ ALL EXCEPT b }", "ALL EXCEPT")]
+        [DataRow("{ a EXCEPT }", "\"}\"")]
+        [DataRow("{ (a | b }", "Expected \")\"")]
+        [DataRow("{ a ^ 5 }", "\"5\"")]
         [DataRow("{ { &other 1 } }", "no field &other")]
         public void ObjectSet_NotUnderstood_SkippedWithDiagnostic(string body, string reason)
         {
@@ -374,6 +374,43 @@ namespace MiniBer.UnitTests
             // A set of values of a type is a type: see SchemaEdgeTests.
             Assert.AreEqual(Asn1TypeKind.Integer, schema.GetType("Small").Kind);
             Assert.AreEqual(0, schema.Diagnostics.Count);
+        }
+
+        [TestMethod]
+        public void ObjectSet_Union_Intersection_Except()
+        {
+            var schema = Asn1Schema.Parse(@"
+                M DEFINITIONS ::= BEGIN
+                    THING ::= CLASS { &id INTEGER UNIQUE, &Type OPTIONAL }
+                    a THING ::= { &id 1 }
+                    b THING ::= { &id 2 }
+                    c THING ::= { &id 3 }
+                    d THING ::= { &id 4 }
+                    AB THING ::= { a | b }
+                    BC THING ::= { b UNION c, ... }
+                    Without THING ::= { AB EXCEPT b }
+                    Common THING ::= { AB INTERSECTION BC }
+                    Caret THING ::= { AB ^ BC | d }
+                    Group THING ::= { (AB | BC) EXCEPT (a | c) }
+                    First THING ::= { a | b ^ BC }
+                    Twice THING ::= { { &id 1, &Type NULL } | AB }
+                    Gone THING ::= { (AB EXCEPT { &id 1 }) EXCEPT c | d }
+                    Nothing THING ::= { a ^ b }
+                END");
+
+            Assert.AreEqual(0, schema.Diagnostics.Count, string.Join("\n", schema.Diagnostics));
+            int[] Ids(string name) => schema.GetObjectSet(name).Objects.Select(o => (int)o["id"]!.Value!.Number!.Value).ToArray();
+            CollectionAssert.AreEqual(Arr.Of(1), Ids("Without"));
+            CollectionAssert.AreEqual(Arr.Of(2), Ids("Common"));
+            CollectionAssert.AreEqual(Arr.Of(2, 4), Ids("Caret"));
+            CollectionAssert.AreEqual(Arr.Of(2), Ids("Group"));
+            CollectionAssert.AreEqual(Arr.Of(1, 2), Ids("First")); // the intersection first, then the union
+            CollectionAssert.AreEqual(Arr.Of(1, 2), Ids("Twice")); // the same UNIQUE value: the same object, once
+            Assert.IsNotNull(schema.GetObjectSet("Twice").Objects[0]["Type"]);
+            CollectionAssert.AreEqual(Arr.Of(2, 4), Ids("Gone")); // an object written in place is the one with the same UNIQUE value
+            Assert.AreEqual(0, schema.GetObjectSet("Nothing").Objects.Count);
+            Assert.IsTrue(schema.GetObjectSet("Common").IsExtensible); // it includes a set that is
+            Assert.IsFalse(schema.GetObjectSet("Without").IsExtensible);
         }
 
         [TestMethod]

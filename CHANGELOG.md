@@ -10,6 +10,9 @@
 
 - A set of values of a type (X.680 16.6), `Small INTEGER ::= { 1 | 2 | 3 }`, is the type with the set as a constraint; it was skipped and reported. DecodeOptions.CheckConstraints checks its values, and a constraint can name it as a contained subtype: OBJECT IDENTIFIER (CertCheckSet | ACertCheckSet, ...).
 - Constraints: a single value that is the name of an OBJECT IDENTIFIER value is interpreted (it never rejected).
+- Object sets: INTERSECTION (or "^"), EXCEPT and parentheses, beside UNION; the set was skipped and reported. Two objects are the same if they have the same value in the UNIQUE field of their class. ALL EXCEPT is still reported.
+- Parameterized objects and object sets (X.683), read where they are used with what is given for their parameters: Pick{THING:one, THING:Others} THING ::= { one | Others }. They were skipped and reported. Parameterized classes and values still are.
+- Table constraints with more than one identifying component ({@code, @version}), and with components of an outer type ({@..header.kind}, {@header.kind}): the value was kept as a node. Also in Encode, FromJson and FromXml.
 
 ### Changed
 

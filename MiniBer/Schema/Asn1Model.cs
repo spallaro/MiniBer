@@ -287,6 +287,20 @@ namespace MiniBer.Schema
         public override string ToString() => $"{Name} {Type} ::= {Value}";
     }
 
+    /// <summary>
+    /// "@component" in a table constraint (X.682 10.7): the component that identifies the object.
+    /// </summary>
+    /// <param name="levels">The dots after "@": 1 for a component of the innermost SEQUENCE or SET
+    /// the constraint is written in, one more for each level out; 0 for a path from the outermost.</param>
+    /// <param name="path">The component, and the components inside it.</param>
+    internal sealed class Asn1AtReference(int levels, string[] path)
+    {
+        public int Levels { get; } = levels;
+        public string[] Path { get; } = path;
+
+        public override string ToString() => string.Join(".", Path);
+    }
+
     internal enum Asn1ParameterKind
     {
         Type,
@@ -320,6 +334,14 @@ namespace MiniBer.Schema
         public Asn1Module Module { get; } = module;
         public List<Asn1Parameter> Parameters { get; } = parameters;
         public int BodyStart { get; } = bodyStart;
+
+        // For a parameterized object or object set, "name { parameters } CLASS ::= { ... }": the class
+        // as written (it can be one of the parameters), and whether it is a set.
+        public string? Governor { get; set; }
+        public string? GovernorModule { get; set; }
+        public bool IsSet { get; set; }
+        public int Line { get; set; }
+        public int Column { get; set; }
     }
 
     /// <summary>
@@ -434,6 +456,7 @@ namespace MiniBer.Schema
         // are known, from the tokens of the module.
         internal readonly List<Asn1PendingSet> pendingSets = [];
         internal readonly Dictionary<string, Asn1ParameterizedType> parameterized = new(StringComparer.Ordinal);
+        internal readonly Dictionary<string, Asn1ParameterizedType> parameterizedObjects = new(StringComparer.Ordinal);
         internal List<Asn1Token>? tokens;
 
         /// <summary>
@@ -575,6 +598,9 @@ namespace MiniBer.Schema
 
         // ({ObjectSet}...): where the "{" is among the tokens of the module.
         internal int tableStart = -1;
+
+        // ({ObjectSet}{@a, @.b}): the components that say which object of the set the value is of.
+        internal List<Asn1AtReference>? atComponents;
 
         // For a type read as part of a parameterized type: what was given for the parameters.
         internal Dictionary<string, Asn1Argument>? environment;

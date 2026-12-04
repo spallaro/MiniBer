@@ -295,11 +295,16 @@ namespace MiniBer.Schema
                 // are known.
                 ReadObjects();
 
-                // Parameterized types: read once for each way they are used.
-                ExpandParameterized();
-
-                // CLASS.&field as a type, and the object sets of the table constraints.
-                ResolveClassFields();
+                // Parameterized objects and object sets, parameterized types (read once for each way
+                // they are used), CLASS.&field as a type and the object sets of the table constraints.
+                // What one of these reads can use the others: again, until nothing new comes out.
+                for (int round = 0, before = -1; round < 20 && before != allSets.Count + allObjects.Count + instances.Count; round++)
+                {
+                    before = allSets.Count + allObjects.Count + instances.Count;
+                    ExpandParameterizedObjects();
+                    ExpandParameterized();
+                    ResolveClassFields();
+                }
                 foreach (var module in schema.modules)
                 {
                     module.tokens = null;
@@ -387,7 +392,7 @@ namespace MiniBer.Schema
 
             private static bool Defines(Asn1Module module, string name) =>
                 module.types.ContainsKey(name) || module.values.ContainsKey(name) || module.classes.ContainsKey(name) ||
-                module.parameterized.ContainsKey(name) || module.unsupportedNames.Contains(name) ||
+                module.parameterized.ContainsKey(name) || module.parameterizedObjects.ContainsKey(name) || module.unsupportedNames.Contains(name) ||
                 module.pendingSets.Any(p => p.Name == name);
 
             private static readonly string[] RangeSeparator = [".."];
@@ -475,6 +480,22 @@ namespace MiniBer.Schema
 
             private void ReadObjects()
             {
+                // name{parameters} GOVERNOR ::= { ... }: a parameterized object or object set if the
+                // governor is a class, or one of the parameters. A parameterized value otherwise.
+                foreach (var module in schema.modules)
+                {
+                    foreach (var definition in module.parameterizedObjects.Values.ToList())
+                    {
+                        if (FindClass(definition.Governor!, definition.GovernorModule, module) == null &&
+                            (definition.GovernorModule != null || definition.Parameters.All(p => p.Name != definition.Governor)))
+                        {
+                            module.parameterizedObjects.Remove(definition.Name);
+                            schema.diagnostics.Add(new Asn1Diagnostic(
+                                $"Parameterized assignment {definition.Name} is not supported: skipped.", module.Name, definition.Line, definition.Column));
+                        }
+                    }
+                }
+
                 foreach (var module in schema.modules)
                 {
                     // name CLASS ::= { ... } was read as a value: an object, if CLASS is a class.
@@ -557,7 +578,7 @@ namespace MiniBer.Schema
                 var pending = new Queue<Asn1Type>();
                 void Find(Asn1Type root) => Walk(root, t =>
                 {
-                    if (t.argumentsStart >= 0 && t.Target == null) pending.Enqueue(t);
+                    if (t.argumentsStart >= 0 && t.Target == null && t.Kind == Asn1TypeKind.Reference) pending.Enqueue(t);
                 });
 
                 foreach (var module in schema.modules)
@@ -610,6 +631,8 @@ namespace MiniBer.Schema
             // Fields of classes as types, table constraints (X.681 14, X.682 10).
             // ---------------------------------------------------------------
 
+            private readonly HashSet<Asn1Type> classFieldsDone = [];
+
             private void ResolveClassFields()
             {
                 var found = new List<Asn1Type>();
@@ -628,6 +651,10 @@ namespace MiniBer.Schema
 
                 foreach (var type in found.Distinct())
                 {
+                    if (!classFieldsDone.Add(type))
+                    {
+                        continue;
+                    }
                     var objectClass = ClassIn(type.environment, type.classReference!, type.classModule, type.Module);
                     if (objectClass != null && type.environment?.ContainsKey(type.classReference!) == true)
                     {
@@ -647,6 +674,7 @@ namespace MiniBer.Schema
                             Warn($"INSTANCE OF {type.instanceOf} is not supported: its values are kept as plain nodes.", type);
                         }
                         type.DefinedBy = null;
+                        type.atComponents = null;
                         continue;
                     }
 
@@ -665,6 +693,7 @@ namespace MiniBer.Schema
                     if (type.ObjectSet == null)
                     {
                         type.DefinedBy = null;
+                        type.atComponents = null;
                     }
                     if (field.Kind == Asn1FieldKind.FixedTypeValue)
                     {
@@ -673,6 +702,7 @@ namespace MiniBer.Schema
                         type.ReferenceName = written;
                         type.Target = field.Type;
                         type.DefinedBy = null;
+                        type.atComponents = null;
                     }
                 }
             }
@@ -696,7 +726,7 @@ namespace MiniBer.Schema
             /// </summary>
             private Asn1ObjectSet TheSetItIs(Asn1ObjectSet set)
             {
-                for (int guard = 0; guard < 100 && set.Name == null && set.elements.Count == 1 && !set.IsExtensible; guard++)
+                for (int guard = 0; guard < 100 && set.Name == null && set.elements.Count == 1 && set.elements[0].IsPlain && !set.IsExtensible; guard++)
                 {
                     var only = set.elements[0];
                     var other = only.Set ?? (only.Reference != null ? FindNamed(only.Reference, set.Module, m => m.objectSets) : null);
@@ -756,7 +786,7 @@ namespace MiniBer.Schema
             /// <summary>
             /// What tells an argument from another: two uses with the same arguments are one type.
             /// </summary>
-            private string ArgumentKey(Asn1Argument argument, Asn1Type use)
+            private string ArgumentKey(Asn1Argument argument, Asn1Module use)
             {
                 object? thing = (object?)argument.Object ?? argument.Class;
                 if (argument.Type != null)
@@ -782,7 +812,7 @@ namespace MiniBer.Schema
                 if (thing == null)
                 {
                     // Values and object sets: as written, in the module they are written in.
-                    return $"{use.Module.Name}:{argument.Text}";
+                    return $"{use.Name}:{argument.Text}";
                 }
                 if (!identities.TryGetValue(thing, out int id))
                 {
@@ -792,10 +822,10 @@ namespace MiniBer.Schema
             }
 
             /// <summary>
-            /// The type, read with what the use gives for the parameters; the one already read, if
-            /// the same was given before.
+            /// What a use gives for the parameters of a parameterized type, object or object set.
             /// </summary>
-            private Asn1Type Instantiate(Asn1Type use, Asn1ParameterizedType definition)
+            private List<Asn1Argument> ReadArguments(
+                Asn1ParameterizedType definition, Asn1Module use, int argumentsStart, Dictionary<string, Asn1Argument>? environment)
             {
                 var kinds = new List<Asn1ParameterKind>();
                 var classes = new List<Asn1Class?>();
@@ -809,25 +839,117 @@ namespace MiniBer.Schema
                     kinds.Add(
                         !parameter.HasGovernor ? (lower ? Asn1ParameterKind.Unsupported : Asn1ParameterKind.Type) :
                         objectClass != null ? (lower ? Asn1ParameterKind.Object : Asn1ParameterKind.ObjectSet) :
-                        parameter.Governor is "TYPE-IDENTIFIER" or "ABSTRACT-SYNTAX" && !definition.Module.types.ContainsKey(parameter.Governor)
-                            ? Asn1ParameterKind.Unsupported :
                         lower ? Asn1ParameterKind.Value : Asn1ParameterKind.Unsupported);
                 }
 
                 var arguments = Asn1Parser.ParseArgumentsAt(
-                    use.Module, use.argumentsStart, definition.Parameters, kinds, classes, use.environment,
-                    (name, qualifier) => ClassIn(use.environment, name, qualifier, use.Module), schema.diagnostics);
+                    use, argumentsStart, definition.Parameters, kinds, classes, environment,
+                    (name, qualifier) => ClassIn(environment, name, qualifier, use), schema.diagnostics);
                 foreach (var argument in arguments.Where(a => a.ObjectSet != null))
                 {
                     argument.ObjectSet = TheSetItIs(argument.ObjectSet!);
                 }
                 foreach (var argument in arguments.Where(a => a.Reference != null))
                 {
-                    argument.Object = FindNamed(argument.Reference!, use.Module, m => m.objects)
-                        ?? throw Error($"{argument.Reference} is not available.", use);
+                    argument.Object = FindNamed(argument.Reference!, use, m => m.objects)
+                        ?? throw new Asn1SchemaException($"{argument.Reference} is not available.", use.Name, 0, 0);
                 }
 
-                string key = $"{definition.Module.Name}.{definition.Name}: {string.Join(" , ", arguments.Select(a => ArgumentKey(a, use)))}";
+                // Sets and objects written in place for a parameter are read like the others.
+                foreach (var argument in arguments)
+                {
+                    if (argument.ObjectSet != null && !allSets.Contains(argument.ObjectSet)) Collect(argument.ObjectSet);
+                    if (argument.Object != null && argument.Reference == null && !allObjects.Contains(argument.Object)) Collect(argument.Object);
+                }
+                return arguments;
+            }
+
+            // ---------------------------------------------------------------
+            // Parameterized objects and object sets (X.683).
+            // ---------------------------------------------------------------
+
+            // A parameterized object or object set with what is given for its parameters: read once.
+            private readonly Dictionary<string, object> objectInstances = new(StringComparer.Ordinal);
+            private int checkedSets;
+
+            /// <summary>
+            /// Name{...} in the object sets read so far: the object or the set, read with what is given
+            /// for the parameters.
+            /// </summary>
+            private void ExpandParameterizedObjects()
+            {
+                for (; checkedSets < allSets.Count; checkedSets++)
+                {
+                    var set = allSets[checkedSets];
+                    foreach (var element in set.elements.SelectMany(e => e.All()).ToList())
+                    {
+                        if (element.ArgumentsStart < 0 || element.Object != null || element.Set != null || element.Reference == null)
+                        {
+                            continue;
+                        }
+                        var definition = FindNamed(element.Reference, set.Module, m => m.parameterizedObjects);
+                        if (definition == null)
+                        {
+                            continue; // reported when the objects of the set are put together
+                        }
+                        if (objectInstances.Count >= MaxExpansions)
+                        {
+                            throw new Asn1SchemaException(
+                                $"Parameterized objects expanded more than {MaxExpansions} times: {element.Reference}{{...}} never ends.",
+                                set.Module.Name, element.Line, element.Column);
+                        }
+                        try
+                        {
+                            var arguments = ReadArguments(definition, set.Module, element.ArgumentsStart, element.Environment);
+                            var environment = new Dictionary<string, Asn1Argument>(StringComparer.Ordinal);
+                            for (int i = 0; i < arguments.Count; i++)
+                            {
+                                environment[definition.Parameters[i].Name] = arguments[i];
+                            }
+                            var objectClass = ClassIn(environment, definition.Governor!, definition.GovernorModule, definition.Module)
+                                ?? throw new Asn1SchemaException($"{definition.Governor} is not a class.", set.Module.Name, element.Line, element.Column);
+
+                            string key = $"{definition.Module.Name}.{definition.Name}: {string.Join(" , ", arguments.Select(a => ArgumentKey(a, set.Module)))}";
+                            if (!objectInstances.TryGetValue(key, out var instance))
+                            {
+                                if (definition.IsSet)
+                                {
+                                    var read = Asn1Parser.ParseObjectSetAt(definition.Module, definition.BodyStart, null, objectClass, schema.diagnostics, environment);
+                                    Collect(read);
+                                    instance = read;
+                                }
+                                else
+                                {
+                                    var read = Asn1Parser.ParseObjectAt(definition.Module, definition.BodyStart, null, objectClass, schema.diagnostics, environment);
+                                    Collect(read);
+                                    instance = read;
+                                }
+                                objectInstances[key] = instance;
+                            }
+                            element.Set = instance as Asn1ObjectSet;
+                            element.Object = instance as Asn1Object;
+                        }
+                        catch (Asn1SchemaException ex)
+                        {
+                            schema.diagnostics.Add(new Asn1Diagnostic(
+                                $"Parameterized {element.Reference}{{...}} is not supported ({ex.Message.TrimEnd('.')}): left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
+                                set.Module.Name, element.Line, element.Column));
+                            element.Reference = null;
+                            element.ArgumentsStart = -1;
+                            element.Union = []; // nothing
+                        }
+                    }
+                }
+            }
+
+            /// <summary>
+            /// The type, read with what the use gives for the parameters; the one already read, if
+            /// the same was given before.
+            /// </summary>
+            private Asn1Type Instantiate(Asn1Type use, Asn1ParameterizedType definition)
+            {
+                var arguments = ReadArguments(definition, use.Module, use.argumentsStart, use.environment);
+                string key = $"{definition.Module.Name}.{definition.Name}: {string.Join(" , ", arguments.Select(a => ArgumentKey(a, use.Module)))}";
                 if (instances.TryGetValue(key, out var known))
                 {
                     return known;
@@ -895,9 +1017,9 @@ namespace MiniBer.Schema
             private void Collect(Asn1ObjectSet set)
             {
                 allSets.Add(set);
-                foreach (var element in set.elements)
+                foreach (var element in set.elements.SelectMany(e => e.All()))
                 {
-                    if (element.Object != null) Collect(element.Object);
+                    if (element.Object != null && !allObjects.Contains(element.Object)) Collect(element.Object);
                 }
             }
 
@@ -1014,54 +1136,104 @@ namespace MiniBer.Schema
 
                 foreach (var element in set.elements)
                 {
-                    if (element.Object != null)
-                    {
-                        Add(element.Object, element);
-                    }
-                    else if (element.Set != null)
-                    {
-                        foreach (var item in Flatten(element.Set, done, visiting)) Add(item, element);
-                        set.IsExtensible |= element.Set.IsExtensible;
-                    }
-                    else if (FindNamed(element.Reference!, set.Module, m => m.objects) is Asn1Object named)
-                    {
-                        if (element.Field == null)
-                        {
-                            Add(named, element);
-                        }
-                        else if (named.Class.GetField(element.Field)?.Kind is not (Asn1FieldKind.Object or Asn1FieldKind.ObjectSet))
-                        {
-                            schema.diagnostics.Add(new Asn1Diagnostic(
-                                $"{element.Reference}.&{element.Field} is not an object or an object set: left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
-                                set.Module.Name, element.Line, element.Column));
-                        }
-                        else if (named[element.Field] is Asn1FieldSetting given)
-                        {
-                            // object.&field: the object, or the objects of the set, given for the field.
-                            if (given.Object != null) Add(given.Object, element);
-                            if (given.ObjectSet != null)
-                            {
-                                foreach (var item in Flatten(given.ObjectSet, done, visiting)) Add(item, element);
-                            }
-                        }
-                    }
-                    else if (FindNamed(element.Reference!, set.Module, m => m.objectSets) is Asn1ObjectSet inner)
-                    {
-                        foreach (var item in Flatten(inner, done, visiting)) Add(item, element);
-                        set.IsExtensible |= inner.IsExtensible; // objects not listed can be met in it too
-                    }
-                    else
-                    {
-                        // Not defined, skipped, or of a module that was not given.
-                        schema.diagnostics.Add(new Asn1Diagnostic(
-                            $"{element.Reference} is not available: left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
-                            set.Module.Name, element.Line, element.Column));
-                    }
+                    foreach (var item in Evaluate(element, set, done, visiting)) Add(item, element);
                 }
                 set.objects = objects;
                 visiting.Remove(set);
                 done.Add(set);
                 return objects;
+            }
+
+            /// <summary>
+            /// Two objects are the same if they are one object, or have the same value in the UNIQUE
+            /// field of their class (an object written in place twice).
+            /// </summary>
+            private static bool Same(Asn1Object a, Asn1Object b)
+            {
+                if (ReferenceEquals(a, b))
+                {
+                    return true;
+                }
+                var unique = a.Class == b.Class ? a.Class.Fields.FirstOrDefault(f => f.IsUnique) : null;
+                var x = unique != null ? a[unique.Name]?.Value : null;
+                var y = unique != null ? b[unique.Name]?.Value : null;
+                return x != null && y != null &&
+                       ((x.ObjectIdentifier != null && x.ObjectIdentifier == y.ObjectIdentifier) || (x.Number != null && x.Number == y.Number));
+            }
+
+            /// <summary>
+            /// The objects of an element of a set: an object, the objects of a set, or those of the
+            /// elements it is made of, joined (UNION), in common (INTERSECTION), taken away (EXCEPT).
+            /// </summary>
+            private List<Asn1Object> Evaluate(Asn1ObjectSet.Element element, Asn1ObjectSet set, HashSet<Asn1ObjectSet> done, HashSet<Asn1ObjectSet> visiting)
+            {
+                var result = new List<Asn1Object>();
+                if (element.Union != null)
+                {
+                    foreach (var part in element.Union)
+                    {
+                        foreach (var item in Evaluate(part, set, done, visiting))
+                        {
+                            if (!result.Any(o => Same(o, item))) result.Add(item);
+                        }
+                    }
+                }
+                else if (element.Intersection != null)
+                {
+                    result = Evaluate(element.Intersection[0], set, done, visiting);
+                    foreach (var part in element.Intersection.Skip(1))
+                    {
+                        var other = Evaluate(part, set, done, visiting);
+                        result = result.Where(o => other.Any(x => Same(x, o))).ToList();
+                    }
+                }
+                else if (element.Object != null)
+                {
+                    result.Add(element.Object);
+                }
+                else if (element.Set != null)
+                {
+                    result.AddRange(Flatten(element.Set, done, visiting));
+                    set.IsExtensible |= element.Set.IsExtensible;
+                }
+                else if (element.ArgumentsStart < 0 && FindNamed(element.Reference!, set.Module, m => m.objects) is Asn1Object named)
+                {
+                    if (element.Field == null)
+                    {
+                        result.Add(named);
+                    }
+                    else if (named.Class.GetField(element.Field)?.Kind is not (Asn1FieldKind.Object or Asn1FieldKind.ObjectSet))
+                    {
+                        schema.diagnostics.Add(new Asn1Diagnostic(
+                            $"{element.Reference}.&{element.Field} is not an object or an object set: left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
+                            set.Module.Name, element.Line, element.Column));
+                    }
+                    else if (named[element.Field] is Asn1FieldSetting given)
+                    {
+                        // object.&field: the object, or the objects of the set, given for the field.
+                        if (given.Object != null) result.Add(given.Object);
+                        if (given.ObjectSet != null) result.AddRange(Flatten(given.ObjectSet, done, visiting));
+                    }
+                }
+                else if (element.ArgumentsStart < 0 && FindNamed(element.Reference!, set.Module, m => m.objectSets) is Asn1ObjectSet inner)
+                {
+                    result.AddRange(Flatten(inner, done, visiting));
+                    set.IsExtensible |= inner.IsExtensible; // objects not listed can be met in it too
+                }
+                else
+                {
+                    // Not defined, skipped, or of a module that was not given.
+                    schema.diagnostics.Add(new Asn1Diagnostic(
+                        $"{element.Reference}{(element.ArgumentsStart >= 0 ? "{...}" : "")} is not available: left out of the object set{(set.Name != null ? " " + set.Name : "")}.",
+                        set.Module.Name, element.Line, element.Column));
+                }
+
+                if (element.Except != null)
+                {
+                    var without = Evaluate(element.Except, set, done, visiting);
+                    result = result.Where(o => !without.Any(x => Same(x, o))).ToList();
+                }
+                return result;
             }
 
             /// <summary>

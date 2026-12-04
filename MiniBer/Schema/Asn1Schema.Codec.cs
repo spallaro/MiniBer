@@ -283,7 +283,7 @@ namespace MiniBer.Schema
             {
                 if (type.Kind == Asn1TypeKind.OpenType)
                 {
-                    return type.ObjectSet != null && type.DefinedBy != null && type.ClassField != null ? type : null;
+                    return type.ObjectSet != null && type.atComponents is { Count: > 0 } && type.ClassField != null ? type : null;
                 }
                 type = type.Kind == Asn1TypeKind.Reference ? type.Target : null;
             }
@@ -307,45 +307,52 @@ namespace MiniBer.Schema
         }
 
         /// <summary>
-        /// The type the object set gives for the value of the identifying component.
+        /// The type the object set gives for the values of the identifying components.
         /// </summary>
         /// <param name="open">From TableOf.</param>
-        /// <param name="container">The SEQUENCE or SET both components are of.</param>
-        /// <param name="key">The value of the identifying component: an OBJECT IDENTIFIER or an INTEGER.</param>
-        /// <param name="unknown">True if the set has no object for the value, and is not extensible.</param>
-        private static Asn1Type? TypeFromTable(Asn1Type open, Asn1Type container, object? key, out bool unknown)
+        /// <param name="identify">For an identifying component: its value (an OBJECT IDENTIFIER or an
+        /// INTEGER, or the element or dictionary entry that holds it) and its type, or nothing.</param>
+        /// <param name="unknown">True if the set has no object for the values, and is not extensible.</param>
+        private static Asn1Type? TypeFromTable(Asn1Type open, Func<Asn1AtReference, KeyValuePair<object?, Asn1Type?>> identify, out bool unknown)
         {
             unknown = false;
-            if (key is Asn1Dynamic decoded) key = decoded.Element;
-            if (key is Asn1Element element) key = element.Value;
-            if (key == null)
-            {
-                return null;
-            }
-
-            // The field the identifying component is of (EXTENSION.&id); otherwise the UNIQUE field of the class.
-            Asn1ClassField? keyField = null;
-            var identifying = container.Components.FirstOrDefault(c => c.Name == open.DefinedBy)?.Type;
-            for (int guard = 0; identifying != null && keyField == null && guard < 1000; guard++)
-            {
-                keyField = identifying.ClassField;
-                identifying = identifying.Kind == Asn1TypeKind.Reference ? identifying.Target : null;
-            }
             var set = open.ObjectSet!;
-            if (keyField == null || keyField.Kind != Asn1FieldKind.FixedTypeValue || set.Class.GetField(keyField.Name) != keyField)
+            var conditions = new List<KeyValuePair<Asn1ClassField, object>>();
+            foreach (var reference in open.atComponents!)
             {
-                keyField = set.Class.Fields.FirstOrDefault(f => f.IsUnique);
-            }
-            if (keyField == null)
-            {
-                return null;
+                var identified = identify(reference);
+                object? key = identified.Key;
+                if (key is Asn1Dynamic decoded) key = decoded.Element;
+                if (key is Asn1Element element) key = element.Value;
+                if (key == null)
+                {
+                    return null;
+                }
+
+                // The field the identifying component is of (EXTENSION.&id); for one component alone,
+                // otherwise the UNIQUE field of the class.
+                Asn1ClassField? keyField = null;
+                var identifying = identified.Value;
+                for (int guard = 0; identifying != null && keyField == null && guard < 1000; guard++)
+                {
+                    keyField = identifying.ClassField;
+                    identifying = identifying.Kind == Asn1TypeKind.Reference ? identifying.Target : null;
+                }
+                if (keyField == null || keyField.Kind != Asn1FieldKind.FixedTypeValue || set.Class.GetField(keyField.Name) != keyField)
+                {
+                    keyField = open.atComponents.Count == 1 ? set.Class.Fields.FirstOrDefault(f => f.IsUnique) : null;
+                }
+                if (keyField == null)
+                {
+                    return null;
+                }
+                conditions.Add(new KeyValuePair<Asn1ClassField, object>(keyField, key));
             }
 
-            Asn1Object? found = null;
-            foreach (var item in set.Objects)
+            var found = set.Objects.FirstOrDefault(item => conditions.All(condition =>
             {
-                var value = item[keyField.Name]?.Value;
-                bool same = key switch
+                var value = item[condition.Key.Name]?.Value;
+                return condition.Value switch
                 {
                     string oid => value?.ObjectIdentifier == oid,
                     BigInteger number => value?.Number == number,
@@ -353,12 +360,7 @@ namespace MiniBer.Schema
                     long number => value?.Number == number,
                     _ => false,
                 };
-                if (same)
-                {
-                    found = item;
-                    break;
-                }
-            }
+            }));
             if (found == null)
             {
                 unknown = !set.IsExtensible;
@@ -370,6 +372,55 @@ namespace MiniBer.Schema
             string? typeField = field.Kind == Asn1FieldKind.Type ? field.Name : field.TypeField;
             return typeField != null ? found[typeField]?.Type : null;
         }
+
+        /// <summary>
+        /// An identifying component among values given as dictionaries (to encode, or read from JSON
+        /// or XML): the SEQUENCE or SET types being built, the innermost last, each with its values.
+        /// </summary>
+        private static KeyValuePair<object?, Asn1Type?> IdentifyIn(
+            IReadOnlyList<KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>> frames, Asn1AtReference reference)
+        {
+            // "@.a" is of the innermost type, one more dot one level out; "@a" is searched from the innermost out.
+            int first = reference.Levels >= 1 ? frames.Count - reference.Levels : frames.Count - 1;
+            int last = reference.Levels >= 1 ? first : 0;
+            for (int i = first; i >= last && i >= 0; i--)
+            {
+                var component = frames[i].Key.Components.FirstOrDefault(c => c.Name == reference.Path[0]);
+                if (component == null || !frames[i].Value.TryGetValue(reference.Path[0], out object? value))
+                {
+                    continue;
+                }
+                var type = component.Type;
+                for (int k = 1; k < reference.Path.Length && value != null; k++)
+                {
+                    string name = reference.Path[k];
+                    var inner = type.Resolve()?.Components.FirstOrDefault(c => c.Name == name);
+                    if (value is Asn1Dynamic dynamic) value = dynamic.Element;
+                    value = value switch
+                    {
+                        Asn1Element element => element[name],
+                        IEnumerable<KeyValuePair<string, object?>> pairs => pairs.FirstOrDefault(p => p.Key == name).Value,
+                        _ => null,
+                    };
+                    if (inner == null)
+                    {
+                        value = null;
+                        break;
+                    }
+                    type = inner.Type;
+                }
+                if (value != null)
+                {
+                    return new KeyValuePair<object?, Asn1Type?>(value, type);
+                }
+            }
+            return default;
+        }
+
+        // While JSON or XML is read: the SEQUENCE and SET values being read, the innermost last, each
+        // with the components read so far. Per thread: reading is one call, not shared between calls.
+        [ThreadStatic]
+        private static List<KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>>? reading;
 
         /// <summary>How a component holds the values whose type an object set gives.</summary>
         private enum TableShape
@@ -671,12 +722,38 @@ namespace MiniBer.Schema
 
             private Asn1Type? FromTable(Asn1Type open, Asn1Type container, List<Asn1Element> fields, Asn1Element field, string path)
             {
-                var type = TypeFromTable(open, container, fields.FirstOrDefault(f => f.Name == open.DefinedBy), out bool unknown);
+                var type = TypeFromTable(open, Identify, out bool unknown);
                 if (unknown && checkConstraints)
                 {
-                    throw Error($"{path}.{field.Name}", $"the value of {open.DefinedBy} is not of an object of the set {open.ObjectSet!.Name ?? open.ObjectSet.ToString()}", field.Node!);
+                    throw Error($"{path}.{field.Name}", $"the value of {string.Join(", ", open.atComponents!)} is not of an object of the set {open.ObjectSet!.Name ?? open.ObjectSet.ToString()}", field.Node!);
                 }
                 return type;
+            }
+
+            // The SEQUENCE and SET values being decoded, the innermost last, each with the components decoded so far.
+            private readonly List<KeyValuePair<Asn1Type, List<Asn1Element>>> frames = [];
+
+            /// <summary>
+            /// An identifying component among the values decoded so far: of the innermost SEQUENCE or
+            /// SET ("@.a"), of one further out ("@..a"), or the nearest that has it ("@a").
+            /// </summary>
+            private KeyValuePair<object?, Asn1Type?> Identify(Asn1AtReference reference)
+            {
+                int first = reference.Levels >= 1 ? frames.Count - reference.Levels : frames.Count - 1;
+                int last = reference.Levels >= 1 ? first : 0;
+                for (int i = first; i >= last && i >= 0; i--)
+                {
+                    var element = frames[i].Value.FirstOrDefault(f => f.Name == reference.Path[0]);
+                    for (int k = 1; k < reference.Path.Length && element != null; k++)
+                    {
+                        element = element[reference.Path[k]];
+                    }
+                    if (element != null)
+                    {
+                        return new KeyValuePair<object?, Asn1Type?>(element, element.Type);
+                    }
+                }
+                return default;
             }
 
             /// <summary>
@@ -962,8 +1039,21 @@ namespace MiniBer.Schema
 
             private void DecodeSequence(Asn1Element element, Asn1Type t, Node n, string path)
             {
-                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
                 var fields = new List<Asn1Element>();
+                frames.Add(new KeyValuePair<Asn1Type, List<Asn1Element>>(t, fields));
+                try
+                {
+                    DecodeSequence(element, t, n, path, fields);
+                }
+                finally
+                {
+                    frames.RemoveAt(frames.Count - 1);
+                }
+            }
+
+            private void DecodeSequence(Asn1Element element, Asn1Type t, Node n, string path, List<Asn1Element> fields)
+            {
+                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
                 var unknown = new List<Node>();
                 int i = 0;
                 var components = t.Components;
@@ -1011,6 +1101,20 @@ namespace MiniBer.Schema
 
             private void DecodeSet(Asn1Element element, Asn1Type t, Node n, string path)
             {
+                var decoded = new List<Asn1Element>();
+                frames.Add(new KeyValuePair<Asn1Type, List<Asn1Element>>(t, decoded));
+                try
+                {
+                    DecodeSet(element, t, n, path, decoded);
+                }
+                finally
+                {
+                    frames.RemoveAt(frames.Count - 1);
+                }
+            }
+
+            private void DecodeSet(Asn1Element element, Asn1Type t, Node n, string path, List<Asn1Element> decoded)
+            {
                 var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
                 var found = new Dictionary<Asn1Component, Asn1Element>();
                 var unknown = new List<Node>();
@@ -1026,6 +1130,7 @@ namespace MiniBer.Schema
                     var field = Decode(c.Type, child, c.Name, $"{path}.{c.Name}");
                     CheckNotDefault(c, field, path, child);
                     found[c] = field;
+                    decoded.Add(field);
                 }
 
                 // X.690 10.3: DER and CER put SET components in tag order.
@@ -1047,6 +1152,8 @@ namespace MiniBer.Schema
                     else if (c.DefaultValue != null) fields.Add(DefaultElement(c));
                     else if (!c.CanBeAbsent) throw Error(path, $"component {c.Name} ({c.Type}) is missing", n);
                 }
+                decoded.Clear();
+                decoded.AddRange(fields); // with the DEFAULT values, in the order of the definition
                 element.Fields = fields;
                 element.UnknownExtensions = unknown;
                 ResolveDefinedBy(fields, path);
@@ -1312,6 +1419,27 @@ namespace MiniBer.Schema
                 }
 
                 var nodes = new List<Node>();
+                building.Add(new KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>(t, values));
+                try
+                {
+                    BuildComponents(t, values, nodes, path);
+                }
+                finally
+                {
+                    building.RemoveAt(building.Count - 1);
+                }
+                if (value is Asn1Fields withUnknown)
+                {
+                    nodes.AddRange(withUnknown.UnknownExtensions);
+                }
+                return t.Kind == Asn1TypeKind.Set ? Node.Set(nodes) : Node.Sequence(nodes);
+            }
+
+            // The SEQUENCE and SET values being built, the innermost last: an identifying component can be of an outer one.
+            private readonly List<KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>> building = [];
+
+            private void BuildComponents(Asn1Type t, Dictionary<string, object?> values, List<Node> nodes, string path)
+            {
                 foreach (var c in t.Components)
                 {
                     if (!values.TryGetValue(c.Name, out var v) || (v == null && c.CanBeAbsent && c.Type.Resolve()?.Kind != Asn1TypeKind.Null))
@@ -1326,11 +1454,6 @@ namespace MiniBer.Schema
                     }
                     nodes.Add(Build(c.Type, WithTable(t, c, v, values, $"{path}.{c.Name}"), $"{path}.{c.Name}"));
                 }
-                if (value is Asn1Fields withUnknown)
-                {
-                    nodes.AddRange(withUnknown.UnknownExtensions);
-                }
-                return t.Kind == Asn1TypeKind.Set ? Node.Set(nodes) : Node.Sequence(nodes);
             }
 
             /// <summary>
@@ -1376,7 +1499,7 @@ namespace MiniBer.Schema
                 }
                 var definition = c.Type.Resolve();
                 Asn1Type? Found(Asn1Type? open) =>
-                    open != null && values.TryGetValue(open.DefinedBy!, out var key) ? TypeFromTable(open, container, key, out _) : null;
+                    open != null ? TypeFromTable(open, reference => IdentifyIn(building, reference), out _) : null;
 
                 switch (definition?.Kind)
                 {
