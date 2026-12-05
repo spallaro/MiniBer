@@ -25,7 +25,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="170" />
+            <RowDefinition Height="200" />
         </Grid.RowDefinitions>
 
         <!-- Data. -->
@@ -144,8 +144,9 @@
             </Border>
             <TextBlock />
         </DockPanel>
-        <ScrollViewer x:Name="BytesScroll" Grid.Row="4" VerticalScrollBarVisibility="Auto">
-            <TextBlock x:Name="BytesText" Style="{StaticResource Mono}" TextWrapping="Wrap" LineHeight="20" />
+        <ScrollViewer x:Name="BytesScroll" Grid.Row="4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+            <local:HexView x:Name="BytesView" HorizontalAlignment="Left" VerticalAlignment="Top"
+                           HeaderBrush="{StaticResource HeaderBrush}" ContentsBrush="{StaticResource ContentsBrush}" />
         </ScrollViewer>
     </Grid>
     </Border>

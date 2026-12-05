@@ -7,7 +7,6 @@ using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Documents;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -39,7 +38,7 @@ namespace MiniBer.Explorer
         /// <summary>
         /// Opens what was given on the command line, or the sample if nothing was.
         /// </summary>
-        public void Start(IReadOnlyList<string> files, string? type, string? screenshot)
+        public void Start(IReadOnlyList<string> files, string? type, int select, string? screenshot)
         {
             try
             {
@@ -57,6 +56,10 @@ namespace MiniBer.Explorer
             {
                 Refresh(type);
             }
+            if (select >= 0 && Tree.ItemsSource is IEnumerable<TreeItem> roots && Find(roots, select) is TreeItem found)
+            {
+                Select(found);
+            }
             if (screenshot != null)
             {
                 Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
@@ -65,6 +68,17 @@ namespace MiniBer.Explorer
                     Application.Current.Shutdown();
                 });
             }
+        }
+
+        // The innermost value that starts at an offset of the data.
+        private static TreeItem? Find(IEnumerable<TreeItem> items, int offset)
+        {
+            foreach (var item in items)
+            {
+                if (Find(item.Children, offset) is TreeItem inner) return inner;
+                if (item.Offset == offset) return item;
+            }
+            return null;
         }
 
         // ---------------------------------------------------------------
@@ -232,7 +246,7 @@ namespace MiniBer.Explorer
         }
 
         /// <summary>
-        /// The bytes in hexadecimal, with those of the selected value marked: header, then contents.
+        /// The bytes as a hex editor shows them, with those of the selected value marked: header, then contents.
         /// </summary>
         private void ShowBytes(TreeItem? item)
         {
@@ -245,19 +259,7 @@ namespace MiniBer.Explorer
                 contentsStart = Math.Min(shown, headerStart + item.HeaderLength);
                 end = Math.Min(shown, contentsStart + item.Length);
             }
-            BytesText.Inlines.Clear();
-            AddBytes(data, 0, headerStart, null);
-            AddBytes(data, headerStart, contentsStart, (Brush)FindResource("HeaderBrush"));
-            AddBytes(data, contentsStart, end, (Brush)FindResource("ContentsBrush"));
-            AddBytes(data, end, shown, null);
-        }
-
-        private void AddBytes(byte[] data, int from, int to, Brush? background)
-        {
-            if (to <= from) return;
-            var run = new Run(BitConverter.ToString(data, from, to - from).Replace('-', ' ') + " ");
-            if (background != null) run.Background = background;
-            BytesText.Inlines.Add(run);
+            BytesView.Show(data, shown, headerStart, contentsStart, end);
         }
 
         // ---------------------------------------------------------------

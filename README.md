@@ -1315,11 +1315,11 @@ Other changes of behavior:
 
 * **Data.** Open a file, drop it on the window, or paste: the bytes as they are, or their text in hexadecimal, Base64 or PEM.
 * **Structure.** Without a type, the nodes: tags, lengths and the values of the universal types. With ASN.1 modules and one of their types, the names of the components and the values as the schema reads them: named numbers and bits, times, the types of open types found from their table constraints.
-* **Bytes.** The bytes of the selected value are marked in the data: tag and length, then contents.
+* **Bytes.** The data as a hex editor shows it: offsets, sixteen bytes a row in hexadecimal, and the same bytes as characters. The bytes of the selected value are marked in both: tag and length, then contents.
 * **Checks.** Whether the data follows DER, CER or plain BER, whether it is a value of the type, and whether the constraints are met. A value that breaks a constraint is still shown.
 * **JSON and XML.** The value written in both, as `ToJson` and `ToXml` give it.
 
-It starts with a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
+It starts with a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--select 7` selects the value that starts at that offset of the data. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
 
 ## Examples and tests
 
