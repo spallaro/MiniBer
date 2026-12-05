@@ -1,0 +1,279 @@
+﻿#if NET
+using System.Text;
+using MiniBer.Explorer;
+
+namespace MiniBer.UnitTests
+{
+    /// <summary>
+    /// MiniBer.Explorer without its window: how it finds the bytes in what is opened, and what it
+    /// shows of them. The sources are compiled here too, because the program itself is for Windows only.
+    /// </summary>
+    [TestClass]
+    public sealed class ExplorerTests
+    {
+        private static readonly byte[] Sequence = [0x30, 0x03, 0x02, 0x01, 0x05];
+
+        private static ExplorerDocument SampleDocument(string? hex = null)
+        {
+            var document = new ExplorerDocument();
+            document.AddModule(Sample.ModuleName, Sample.Module);
+            Assert.IsTrue(InputReader.TryFromText(hex ?? Sample.Hex, out byte[] bytes, out string format));
+            document.SetData(bytes, format);
+            return document;
+        }
+
+        private static IEnumerable<TreeItem> All(IEnumerable<TreeItem> items) =>
+            items.SelectMany(i => new[] { i }.Concat(All(i.Children)));
+
+        // ---------------------------------------------------------------
+        // The bytes in what is opened or pasted.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        [DataRow("30 03 02 01 05", "hexadecimal")]
+        [DataRow("3003020105", "hexadecimal")]
+        [DataRow("30:03:02:01:05\r\n", "hexadecimal")]
+        [DataRow("0x30, 0x03, 0x02, 0x01, 0x05", "hexadecimal")]
+        [DataRow("30-03-02-01-05", "hexadecimal")]
+        [DataRow("MAMCAQU=", "Base64")]
+        [DataRow("MAMC\r\nAQU=\r\n", "Base64")]
+        [DataRow("-----BEGIN THING-----\nMAMCAQU=\n-----END THING-----\n", "PEM (THING)")]
+        [DataRow("Some text before\n-----BEGIN A B-----\nMAMC\nAQU=\n-----END A B-----", "PEM (A B)")]
+        public void Text_InAKnownForm_GivesTheBytes(string text, string expected)
+        {
+            Assert.IsTrue(InputReader.TryFromText(text, out byte[] bytes, out string format));
+            CollectionAssert.AreEqual(Sequence, bytes);
+            Assert.AreEqual(expected, format);
+
+            // The same text as a file.
+            CollectionAssert.AreEqual(Sequence, InputReader.FromFile(Encoding.ASCII.GetBytes(text), out format));
+            Assert.AreEqual(expected, format);
+        }
+
+        [TestMethod]
+        [DataRow("")]
+        [DataRow("   ")]
+        [DataRow("not bytes at all!")]
+        [DataRow("30 03 0")]
+        [DataRow("abc")]
+        [DataRow("-----BEGIN THING-----\n!!!!\n-----END THING-----")]
+        public void Text_InNoKnownForm_IsRefused(string text)
+        {
+            Assert.IsFalse(InputReader.TryFromText(text, out _, out _));
+        }
+
+        [TestMethod]
+        public void File_ThatIsNotText_IsTakenAsItIs()
+        {
+            CollectionAssert.AreEqual(Sequence, InputReader.FromFile(Sequence, out string format));
+            Assert.AreEqual("binary", format);
+
+            // Text that is none of the known forms: the file as it is.
+            byte[] text = Encoding.ASCII.GetBytes("hello, world");
+            CollectionAssert.AreEqual(text, InputReader.FromFile(text, out format));
+            Assert.AreEqual("binary", format);
+
+            // After a UTF-8 mark.
+            byte[] marked = [0xEF, 0xBB, 0xBF, .. Encoding.ASCII.GetBytes("30 03 02 01 05")];
+            CollectionAssert.AreEqual(Sequence, InputReader.FromFile(marked, out format));
+            Assert.AreEqual("hexadecimal", format);
+
+            Assert.ThrowsException<ArgumentNullException>(() => InputReader.FromFile(null!, out _));
+        }
+
+        // ---------------------------------------------------------------
+        // What is shown of the data.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Sample_WithItsType_ShowsNamesValuesAndBytes()
+        {
+            var document = SampleDocument();
+            CollectionAssert.Contains(document.TypeNames.ToList(), Sample.TypeName);
+            Assert.AreEqual(Sample.ModuleName, string.Join(" | ", document.ModuleNames));
+
+            var result = document.Decode(Sample.TypeName, EncodingRules.Der);
+            Assert.IsTrue(result.Checks.All(c => c.Passed), string.Join(" | ", result.Checks.Select(c => c.Text)));
+            Assert.AreEqual("OK", result.Checks[0].Mark);
+
+            var rows = All(result.Roots).ToDictionary(i => i.Name + "/" + i.TypeText, i => i);
+            Assert.AreEqual("v3 (2)", rows["version/INTEGER"].ValueText);
+            Assert.AreEqual("1.2.840.113549.1.1.11", rows["id/ALGORITHM.&id"].ValueText);
+            Assert.AreEqual("NULL", rows["parameters/NULL"].ValueText);            // the open type, found from id
+            Assert.AreEqual("", rows["parameters/ALGORITHM.&Type"].ValueText);
+            Assert.AreEqual("\"MiniBer demo\"", rows["subject/UTF8String"].ValueText);
+            Assert.AreEqual("digitalSignature, keyEncipherment", rows["flags/BIT STRING"].ValueText);
+            StringAssert.StartsWith(rows["issued/UTCTime"].ValueText, "2026-12-06 12:00:00");
+
+            // Where the bytes of a value are.
+            var subject = rows["subject/UTF8String"];
+            Assert.AreEqual(35, subject.Offset);
+            Assert.AreEqual(2, subject.HeaderLength);
+            Assert.AreEqual(12, subject.Length);
+            CollectionAssert.Contains(subject.Details, new KeyValuePair<string, string>("Header", "0C 0C"));
+            CollectionAssert.Contains(subject.Details, new KeyValuePair<string, string>("Length", "12 bytes"));
+
+            Assert.AreEqual(1, result.Roots.Count);
+            Assert.AreEqual(document.Data.Length, result.Roots[0].HeaderLength + result.Roots[0].Length);
+            StringAssert.Contains(result.Json, "\"MiniBer demo\"");
+            StringAssert.Contains(result.Xml, "<subject>MiniBer demo</subject>");
+        }
+
+        [TestMethod]
+        public void Sample_WithoutAType_ShowsTheNodes()
+        {
+            var result = SampleDocument().Decode(null, EncodingRules.Ber);
+            Assert.IsNull(result.Json);
+            Assert.IsNull(result.Xml);
+            Assert.AreEqual("Valid BER", string.Join(" | ", result.Checks.Select(c => c.Text)));
+
+            Assert.AreEqual(
+                "SEQUENCE | INTEGER | SEQUENCE | OBJECT IDENTIFIER | NULL | UTCTime | UTF8String | BIT STRING",
+                string.Join(" | ", All(result.Roots).Select(i => i.Name)));
+            Assert.AreEqual(
+                "5 values | 2 | 2 values | 1.2.840.113549.1.1.11 | NULL | 2026-12-06 12:00:00 +00:00 | \"MiniBer demo\" | 3 bits: A0",
+                string.Join(" | ", All(result.Roots).Select(i => i.ValueText)));
+        }
+
+        [TestMethod]
+        public void Nodes_OfEveryKind_AreShown()
+        {
+            var document = new ExplorerDocument();
+            // [0] primitive, [1] constructed with one value, BOOLEAN, ENUMERATED, RELATIVE-OID, GeneralizedTime,
+            // PrintableString, an INTEGER that is not one (no contents), a universal type without a name.
+            Assert.IsTrue(InputReader.TryFromText(
+                "80 02 AB CD  A1 03 01 01 FF  0A 01 02  0D 01 05  18 0F 32 30 32 36 31 32 30 36 31 32 30 30 30 30 5A  13 02 68 69  02 00  1F 7F 00",
+                out byte[] bytes, out _));
+            document.SetData(bytes, "hexadecimal");
+            var rows = All(document.Decode(null, EncodingRules.Ber).Roots).ToList();
+            Assert.AreEqual(
+                "[0] | [1] | BOOLEAN | ENUMERATED | RELATIVE-OID | GeneralizedTime | PrintableString | INTEGER | [UNIVERSAL 127]",
+                string.Join(" | ", rows.Select(i => i.Name)));
+            Assert.AreEqual("AB CD", rows[0].ValueText);
+            Assert.AreEqual("primitive", rows[0].TypeText);
+            Assert.AreEqual("1 value", rows[1].ValueText);
+            Assert.AreEqual("constructed", rows[1].TypeText);
+            Assert.AreEqual("TRUE", rows[2].ValueText);
+            Assert.AreEqual("2", rows[3].ValueText);
+            Assert.AreEqual("5", rows[4].ValueText);
+            StringAssert.StartsWith(rows[5].ValueText, "2026-12-06 12:00:00");
+            Assert.AreEqual("\"hi\"", rows[6].ValueText);
+            Assert.AreEqual("", rows[7].ValueText); // not an INTEGER: its bytes, and there are none
+        }
+
+        [TestMethod]
+        public void LongValues_AreShortenedInTheRow()
+        {
+            var document = new ExplorerDocument();
+            document.AddModule("L.asn", "L DEFINITIONS ::= BEGIN Big ::= SEQUENCE { n INTEGER, o OCTET STRING, t UTF8String, b BIT STRING, l SEQUENCE OF BOOLEAN, c CHOICE { x NULL }, d BOOLEAN DEFAULT TRUE } END");
+            var hex = new StringBuilder("30 82 01 20");
+            hex.Append(" 02 46 01").Append(string.Concat(Enumerable.Repeat(" 00", 69)));             // 70 bytes
+            hex.Append(" 04 64").Append(string.Concat(Enumerable.Repeat(" AA", 100)));
+            hex.Append(" 0C 64").Append(string.Concat(Enumerable.Repeat(" 61", 100)));
+            hex.Append(" 03 03 00 FF 00");
+            hex.Append(" 30 03 01 01 FF");
+            hex.Append(" 05 00");
+            Assert.IsTrue(InputReader.TryFromText(hex.ToString(), out byte[] bytes, out _));
+            document.SetData(bytes, "hexadecimal");
+
+            var result = document.Decode("L.Big", EncodingRules.Der);
+            Assert.IsTrue(result.Checks.All(c => c.Passed), string.Join(" | ", result.Checks.Select(c => c.Text)));
+            var rows = All(result.Roots).ToDictionary(i => i.Name, i => i);
+            Assert.AreEqual("70 bytes", rows["n"].ValueText);
+            StringAssert.EndsWith(rows["o"].ValueText, "... (100 bytes)");
+            StringAssert.EndsWith(rows["t"].ValueText, "...\"");
+            Assert.AreEqual("16 bits: FF 00", rows["b"].ValueText);
+            Assert.AreEqual("1 item", rows["l"].ValueText);
+            Assert.AreEqual("x", rows["c"].ValueText);
+            Assert.AreEqual(-1, rows["d"].Offset);
+            CollectionAssert.Contains(rows["d"].Details, new KeyValuePair<string, string>("In the data", "No: the default value"));
+            Assert.IsTrue(rows["n"].IsExpanded);
+        }
+
+        // ---------------------------------------------------------------
+        // What is wrong, and how it is said.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Data_ThatBreaksTheRules_SaysWhich()
+        {
+            var document = new ExplorerDocument();
+            Assert.IsTrue(InputReader.TryFromText("30 80 02 01 05 00 00", out byte[] bytes, out _));
+            document.SetData(bytes, "hexadecimal");
+
+            var der = document.Decode(null, EncodingRules.Der);
+            Assert.IsFalse(der.Checks[0].Passed);
+            Assert.AreEqual("Failed", der.Checks[0].Mark);
+            StringAssert.Contains(der.Checks[0].Text, "definite form");
+            Assert.AreEqual(1, der.Roots.Count); // still shown
+            CollectionAssert.Contains(der.Roots[0].Details, new KeyValuePair<string, string>("Length", "3 bytes, indefinite form"));
+
+            Assert.IsTrue(document.Decode(null, EncodingRules.Ber).Checks[0].Passed);
+            Assert.AreEqual(1, document.Decode(null, EncodingRules.Cer).Checks.Count);
+
+            // Not BER at all.
+            document.SetData([0x30, 0x05, 0x02], "binary");
+            var broken = document.Decode(null, EncodingRules.Der);
+            Assert.AreEqual(0, broken.Roots.Count);
+            StringAssert.StartsWith(broken.Checks[0].Text, "Not BER data:");
+
+            // Nothing to decode.
+            document.SetData([], "binary");
+            Assert.AreEqual(0, document.Decode(null, EncodingRules.Der).Checks.Count);
+        }
+
+        [TestMethod]
+        public void Value_ThatBreaksAConstraint_IsStillShown()
+        {
+            // subject is empty: SIZE (1..64) is not met.
+            var document = SampleDocument(
+                "30 27 02 01 02 30 0D 06 09 2A 86 48 86 F7 0D 01 01 0B 05 00 " +
+                "17 0D 32 36 31 32 30 36 31 32 30 30 30 30 5A 0C 00 03 02 05 A0");
+            var result = document.Decode(Sample.TypeName, EncodingRules.Der);
+            var failed = result.Checks.Single(c => !c.Passed);
+            StringAssert.StartsWith(failed.Text, "Constraint not met:");
+            Assert.AreEqual("Signed", result.Roots[0].Name);
+            Assert.IsNotNull(result.Json);
+        }
+
+        [TestMethod]
+        public void Data_ThatIsNotOfTheType_IsShownAsNodes()
+        {
+            var document = SampleDocument("30 03 02 01 05");
+            var result = document.Decode(Sample.TypeName, EncodingRules.Der);
+            StringAssert.StartsWith(result.Checks.Single(c => !c.Passed).Text, "Not a value of Demo.Signed:");
+            Assert.AreEqual("SEQUENCE", result.Roots[0].Name);
+            Assert.IsNull(result.Json);
+
+            StringAssert.Contains(document.Decode("Demo.Missing", EncodingRules.Der).Checks.Single(c => !c.Passed).Text, "is not a type of the modules");
+        }
+
+        [TestMethod]
+        public void Modules_ThatCantBeRead_SayWhy()
+        {
+            var document = SampleDocument();
+            document.AddModule("Broken.asn", "Broken DEFINITIONS ::= BEGIN X ::= END");
+            Assert.IsNull(document.Schema);
+            Assert.IsNotNull(document.SchemaError);
+            Assert.AreEqual(0, document.TypeNames.Count);
+            var result = document.Decode(null, EncodingRules.Der);
+            StringAssert.StartsWith(result.Checks[0].Text, "Modules:");
+            Assert.IsFalse(result.Checks[0].Passed);
+
+            // The same name again takes the place of the module.
+            document.AddModule("Broken.asn", "Fine DEFINITIONS ::= BEGIN IMPORTS Far FROM Missing; X ::= INTEGER END");
+            Assert.IsNull(document.SchemaError);
+            Assert.AreEqual(Sample.ModuleName + " | Broken.asn", string.Join(" | ", document.ModuleNames));
+            CollectionAssert.Contains(document.TypeNames.ToList(), "Fine.X");
+            // What the modules lack is said with the checks, and the data is decoded all the same.
+            var reported = document.Decode("Fine.X", EncodingRules.Der);
+            Assert.IsTrue(reported.Checks.Any(c => !c.Passed && c.Text.StartsWith("Modules:")));
+
+            document.ClearModules();
+            Assert.IsNull(document.Schema);
+            Assert.AreEqual(0, document.ModuleNames.Count);
+            Assert.ThrowsException<ArgumentNullException>(() => document.SetData(null!, ""));
+        }
+    }
+}
+#endif

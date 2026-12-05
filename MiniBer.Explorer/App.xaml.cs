@@ -1,0 +1,45 @@
+﻿/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+using System.Windows;
+
+namespace MiniBer.Explorer
+{
+    /// <summary>
+    /// MiniBer.Explorer [files] [--type Module.Type] [--theme light|dark] [--screenshot picture.png]
+    /// </summary>
+    /// <remarks>
+    /// Files with the .asn or .asn1 extension are opened as modules, the first of the others as data.
+    /// With --screenshot the window is saved as a picture and the program ends: a check that it shows
+    /// what is expected, without anyone looking at the screen.
+    /// </remarks>
+    public partial class App : Application
+    {
+        private void OnStartup(object sender, StartupEventArgs e)
+        {
+            var files = new List<string>();
+            string? type = null;
+            string? screenshot = null;
+            for (int i = 0; i < e.Args.Length; i++)
+            {
+                if (e.Args[i] == "--type" && i + 1 < e.Args.Length) type = e.Args[++i];
+                else if (e.Args[i] == "--screenshot" && i + 1 < e.Args.Length) screenshot = e.Args[++i];
+                else if (e.Args[i] == "--theme" && i + 1 < e.Args.Length) SetTheme(e.Args[++i]);
+                else files.Add(e.Args[i]);
+            }
+            var window = new MainWindow();
+            window.Start(files, type, screenshot);
+            window.Show();
+        }
+
+        // Light or dark, whatever the system says: to see the window in both.
+        private void SetTheme(string name)
+        {
+#pragma warning disable WPF0001 // ThemeMode is marked as experimental.
+            ThemeMode = string.Equals(name, "dark", StringComparison.OrdinalIgnoreCase) ? ThemeMode.Dark : ThemeMode.Light;
+#pragma warning restore WPF0001
+        }
+    }
+}

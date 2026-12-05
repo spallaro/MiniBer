@@ -1,5 +1,11 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Added
+
+- In the repository, not in the package: MiniBer Explorer, a Windows program that shows what the library reads in encoded data (structure with or without a schema, bytes of each value, encoding rules and constraints, JSON and XML).
+
 ## 4.3.1
 
 ### Fixed

@@ -1307,6 +1307,20 @@ Other changes of behavior:
 * **Strict decoding checks REAL.** `RequireDer` and `RequireCer` reject a REAL that is not in the canonical form (X.690 11.3).
 * **Constraints.** `DecodeOptions.CheckConstraints` interprets the whole constraint notation (chapter 12): permitted alphabets, inner subtyping and the others were not read in 2.4.
 
+## MiniBer Explorer
+
+`MiniBer.Explorer` is a Windows program that shows what the library reads in encoded data: the demo of MiniBer, and a tool to look into BER, DER and CER data. It is in the repository, not in the package (`dotnet run --project MiniBer.Explorer`; it needs Windows and the .NET 10 SDK).
+
+![MiniBer Explorer](MiniBer.Explorer/screenshot.png)
+
+* **Data.** Open a file, drop it on the window, or paste: the bytes as they are, or their text in hexadecimal, Base64 or PEM.
+* **Structure.** Without a type, the nodes: tags, lengths and the values of the universal types. With ASN.1 modules and one of their types, the names of the components and the values as the schema reads them: named numbers and bits, times, the types of open types found from their table constraints.
+* **Bytes.** The bytes of the selected value are marked in the data: tag and length, then contents.
+* **Checks.** Whether the data follows DER, CER or plain BER, whether it is a value of the type, and whether the constraints are met. A value that breaks a constraint is still shown.
+* **JSON and XML.** The value written in both, as `ToJson` and `ToXml` give it.
+
+It starts with a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
+
 ## Examples and tests
 
 `MiniBer.Examples` is a console program with one example per chapter of the guide (`dotnet run --project MiniBer.Examples -f net8.0`). Its output is in `MiniBer.Examples/expected-output.txt`: run it with `-- --verify expected-output.txt` to compare, and with `-- --write expected-output.txt` after changing the examples.
@@ -1340,12 +1354,12 @@ Release builds are deterministic and carry Source Link (`Directory.Build.props`)
 The repository is analyzed with a local SonarQube (project key `MiniBer`), including test coverage. From PowerShell, with an analysis token in `$token`:
 
 ```powershell
-dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml" /d:sonar.coverage.exclusions="MiniBer.Examples/**"
+dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml" /d:sonar.coverage.exclusions="MiniBer.Examples/**,MiniBer.Explorer/**"
 dotnet build MiniBer.sln --no-incremental
 dotnet test MiniBer.sln --no-build -- --coverage --coverage-output-format xml --coverage-output coverage.xml
 dotnet-sonarscanner end /d:sonar.token="$token"
 ```
 
-`MiniBer.Examples` is left out of the coverage: it is a demo program, run by hand, not code under test.
+`MiniBer.Examples` is left out of the coverage: it is a demo program, run by hand, not code under test. So is `MiniBer.Explorer`: what it does without a window is tested (`ExplorerTests.cs`), but those sources are compiled into the test assembly, which the coverage does not measure.
 
 From Git Bash, set `MSYS_NO_PATHCONV=1` first: otherwise arguments like `/k:` are turned into paths.

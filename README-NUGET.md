@@ -157,4 +157,4 @@ Version 3 makes nodes read-only: `node.WithContents(...)` and `node.WithNodes(..
 
 ## Documentation
 
-The full guide, with the API reference, the supported ASN.1 constructs and the limits, is on GitHub: [github.com/spallaro/MiniBer](https://github.com/spallaro/MiniBer#readme). Changes are listed in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md).
+The full guide, with the API reference, the supported ASN.1 constructs and the limits, is on GitHub: [github.com/spallaro/MiniBer](https://github.com/spallaro/MiniBer#readme). The repository also has MiniBer Explorer, a Windows program that shows what the library reads in encoded data. Changes are listed in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md).

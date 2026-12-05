@@ -2,6 +2,7 @@
 # PDBs, so the line endings are part of the build output (deterministic builds).
 * text=auto eol=crlf
 *.png binary
+*.ico binary
 *.cer binary
 *.der binary
 *.snk binary

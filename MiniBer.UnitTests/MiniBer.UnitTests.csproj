@@ -46,6 +46,15 @@
     <ProjectReference Include="..\MiniBer.Generator\MiniBer.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
+  <!-- The parts of MiniBer.Explorer that have no window (see ExplorerTests.cs): compiled here too,
+       because the program itself is for Windows only and for one target. -->
+  <ItemGroup Condition="'$(TargetFrameworkIdentifier)' == '.NETCoreApp'">
+    <Compile Include="..\MiniBer.Explorer\InputReader.cs" Link="Explorer\InputReader.cs" />
+    <Compile Include="..\MiniBer.Explorer\ExplorerDocument.cs" Link="Explorer\ExplorerDocument.cs" />
+    <Compile Include="..\MiniBer.Explorer\TreeItem.cs" Link="Explorer\TreeItem.cs" />
+    <Compile Include="..\MiniBer.Explorer\Sample.cs" Link="Explorer\Sample.cs" />
+  </ItemGroup>
+
   <PropertyGroup>
     <MiniBerNamespace>MiniBer.UnitTests.Generated</MiniBerNamespace>
     <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
