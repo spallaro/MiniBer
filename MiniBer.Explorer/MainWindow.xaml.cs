@@ -3,10 +3,12 @@
  * Released under the terms of MIT license.
  * Please see LICENSE.md for more details.
  */
+using System.Globalization;
 using System.IO;
 using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -16,6 +18,7 @@ namespace MiniBer.Explorer
 {
     public partial class MainWindow : Window
     {
+        private const string Program = "MiniBer Explorer";
         private const string NoType = "No type: the nodes alone";
 
         // More bytes than these are not written in the window: the structure still covers all of them.
@@ -24,41 +27,38 @@ namespace MiniBer.Explorer
         private readonly ExplorerDocument document = new();
         private string dataName = "";
         private bool updating;
+        private DecodeResult? decoded;
+        private TreeItem? selected;
 
         public MainWindow()
         {
             InitializeComponent();
-            string? library = typeof(Node).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
-            if (library != null)
-            {
-                Title = $"MiniBer Explorer - MiniBer {library.Split('+')[0]}";
-            }
         }
 
         /// <summary>
-        /// Opens what was given on the command line, or the sample if nothing was.
+        /// Opens what was given on the command line.
         /// </summary>
-        public void Start(IReadOnlyList<string> files, string? type, int select, string? screenshot)
+        public void Start(IReadOnlyList<string> files, string? type, bool sample, int select, string? screenshot)
         {
-            try
-            {
-                foreach (string file in files) Open(file);
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                MessageBox.Show(this, ex.Message, "MiniBer Explorer", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-            if (files.Count == 0)
+            if (sample)
             {
                 LoadSample();
             }
             else
             {
+                try
+                {
+                    foreach (string file in files) Open(file);
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    Warn(ex.Message);
+                }
                 Refresh(type);
             }
-            if (select >= 0 && Tree.ItemsSource is IEnumerable<TreeItem> roots && Find(roots, select) is TreeItem found)
+            if (select >= 0 && decoded != null && ExplorerDocument.Find(decoded.Roots, select) is TreeItem found)
             {
-                Select(found);
+                SelectRow(found);
             }
             if (screenshot != null)
             {
@@ -70,16 +70,7 @@ namespace MiniBer.Explorer
             }
         }
 
-        // The innermost value that starts at an offset of the data.
-        private static TreeItem? Find(IEnumerable<TreeItem> items, int offset)
-        {
-            foreach (var item in items)
-            {
-                if (Find(item.Children, offset) is TreeItem inner) return inner;
-                if (item.Offset == offset) return item;
-            }
-            return null;
-        }
+        private void Warn(string text) => MessageBox.Show(this, text, Program, MessageBoxButton.OK, MessageBoxImage.Warning);
 
         // ---------------------------------------------------------------
         // Opening data and modules.
@@ -109,7 +100,7 @@ namespace MiniBer.Explorer
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                MessageBox.Show(this, ex.Message, "MiniBer Explorer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Warn(ex.Message);
             }
             Refresh(TypeBox.SelectedItem as string);
         }
@@ -148,7 +139,7 @@ namespace MiniBer.Explorer
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                MessageBox.Show(this, ex.Message, "MiniBer Explorer", MessageBoxButton.OK, MessageBoxImage.Warning);
+                Warn(ex.Message);
             }
             Refresh(TypeBox.SelectedItem as string);
         }
@@ -171,7 +162,7 @@ namespace MiniBer.Explorer
             string text = Clipboard.ContainsText() ? Clipboard.GetText() : "";
             if (!InputReader.TryFromText(text, out byte[] bytes, out string format))
             {
-                MessageBox.Show(this, "The clipboard holds no hexadecimal, Base64 or PEM text.", "MiniBer Explorer",
+                MessageBox.Show(this, "The clipboard holds no hexadecimal, Base64 or PEM text.", Program,
                     MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
@@ -184,6 +175,8 @@ namespace MiniBer.Explorer
         {
             if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) OpenAll(paths);
         }
+
+        private void OnExit(object sender, RoutedEventArgs e) => Close();
 
         // ---------------------------------------------------------------
         // Showing what is decoded.
@@ -206,12 +199,16 @@ namespace MiniBer.Explorer
             TypeBox.SelectedItem = type != null && names.Contains(type) ? type : NoType;
             updating = false;
 
-            DataText.Text = document.Data.Length == 0
-                ? "No data: open a file, paste, or drop a file here"
-                : $"{dataName}: {document.Data.Length} bytes, {document.Format}";
+            bool empty = document.Data.Length == 0;
+            Title = empty ? Program : $"{dataName} - {Program}";
+            StatusData.Text = empty
+                ? "No data"
+                : $"{dataName}   {document.Data.Length.ToString("N0", CultureInfo.InvariantCulture)} bytes   {document.Format}";
             ModulesText.Text = document.ModuleNames.Count == 0
-                ? "No modules"
+                ? "No modules: Ctrl+M adds them"
                 : "Modules: " + string.Join(", ", document.ModuleNames);
+            RemoveModulesItem.IsEnabled = document.ModuleNames.Count > 0;
+            EmptyText.Visibility = empty ? Visibility.Visible : Visibility.Collapsed;
             ShowDecoded();
         }
 
@@ -224,24 +221,53 @@ namespace MiniBer.Explorer
                 2 => EncodingRules.Cer,
                 _ => EncodingRules.Der,
             };
-            var result = document.Decode(type == NoType ? null : type, rules);
+            decoded = document.Decode(type == NoType ? null : type, rules);
+            bool empty = document.Data.Length == 0;
 
-            Tree.ItemsSource = result.Roots;
-            ChecksList.ItemsSource = result.Checks;
+            selected = null;
+            Tree.ItemsSource = decoded.Roots;
+            ChecksList.ItemsSource = empty ? null : decoded.Checks;
             const string needsType = "Choose a type to see the value written this way.";
-            JsonText.Text = result.Json ?? needsType;
-            XmlText.Text = result.Xml ?? needsType;
+            JsonText.Text = decoded.Json ?? needsType;
+            XmlText.Text = decoded.Xml ?? needsType;
+            SaveJsonItem.IsEnabled = decoded.Json != null;
+            SaveXmlItem.IsEnabled = decoded.Xml != null;
             BytesTitle.Text = document.Data.Length > MostBytesShown
-                ? $"Bytes (the first {MostBytesShown} of {document.Data.Length})"
-                : $"Bytes ({document.Data.Length})";
-            Select(result.Roots.FirstOrDefault());
+                ? $"BYTES (THE FIRST {MostBytesShown} OF {document.Data.Length})"
+                : "BYTES";
+
+            int failed = decoded.Checks.Count(c => !c.Passed);
+            StatusChecks.Text = empty ? "" : failed == 0 ? "All checks passed" : failed == 1 ? "1 check failed" : $"{failed} checks failed";
+            StatusChecks.Foreground = (Brush)FindResource(failed == 0 ? "PassedBrush" : "FailedBrush");
+
+            if (decoded.Roots.FirstOrDefault() is TreeItem root) SelectRow(root);
+            else Select(null);
         }
 
-        private void OnSelected(object sender, RoutedPropertyChangedEventArgs<object> e) => Select(e.NewValue as TreeItem);
+        private void OnSelected(object sender, RoutedPropertyChangedEventArgs<object> e)
+        {
+            if (e.NewValue is TreeItem item) Select(item);
+        }
+
+        // Selects the row of a value, opening the rows it is in.
+        private void SelectRow(TreeItem item)
+        {
+            if (decoded != null)
+            {
+                foreach (var parent in ExplorerDocument.PathTo(decoded.Roots, item)) parent.IsExpanded = true;
+            }
+            if (selected != null && selected != item) selected.IsSelected = false;
+            item.IsSelected = true;
+            Select(item);
+        }
 
         private void Select(TreeItem? item)
         {
+            selected = item;
             DetailsList.ItemsSource = item?.Details;
+            StatusSelection.Text = item == null || item.Offset < 0
+                ? ""
+                : $"Offset {item.Offset} (0x{item.Offset:X})   header {item.HeaderLength}   contents {item.Length}";
             ShowBytes(item);
         }
 
@@ -260,6 +286,136 @@ namespace MiniBer.Explorer
                 end = Math.Min(shown, contentsStart + item.Length);
             }
             BytesView.Show(data, shown, headerStart, contentsStart, end);
+        }
+
+        // A click on a byte: the innermost value that byte belongs to.
+        private void OnByteClicked(object? sender, int index)
+        {
+            if (decoded != null && ExplorerDocument.FindAt(decoded.Roots, index) is TreeItem item) SelectRow(item);
+        }
+
+        private void SetExpanded(bool expanded)
+        {
+            if (decoded == null) return;
+            foreach (var item in ExplorerDocument.All(decoded.Roots)) item.IsExpanded = expanded;
+        }
+
+        private void OnExpandAll(object sender, RoutedEventArgs e) => SetExpanded(true);
+
+        private void OnCollapseAll(object sender, RoutedEventArgs e)
+        {
+            SetExpanded(false);
+            // The rows that are left: the outermost ones.
+            if (decoded?.Roots.FirstOrDefault() is TreeItem root) SelectRow(root);
+        }
+
+        // ---------------------------------------------------------------
+        // Copying and saving.
+        // ---------------------------------------------------------------
+
+        private string? SelectedHex(bool withHeader)
+        {
+            if (selected == null || selected.Offset < 0) return null;
+            int from = selected.Offset + (withHeader ? 0 : selected.HeaderLength);
+            int to = Math.Min(document.Data.Length, selected.Offset + selected.HeaderLength + selected.Length);
+            return to <= from ? null : ExplorerDocument.Hex(document.Data, from, to - from, int.MaxValue);
+        }
+
+        private string? SelectedValue()
+        {
+            if (selected == null) return null;
+            foreach (var detail in selected.Details)
+            {
+                if (detail.Key == "Value") return detail.Value;
+            }
+            return selected.ValueText.Length > 0 ? selected.ValueText : null;
+        }
+
+        private static void Copy(string? text)
+        {
+            if (string.IsNullOrEmpty(text)) return;
+            try
+            {
+                Clipboard.SetText(text);
+            }
+            catch (System.Runtime.InteropServices.ExternalException)
+            {
+                // Another program holds the clipboard: nothing is copied this time.
+            }
+        }
+
+        private void OnEditOpened(object sender, RoutedEventArgs e)
+        {
+            CopyValueItem.IsEnabled = SelectedValue() != null;
+            CopyBytesItem.IsEnabled = SelectedHex(true) != null;
+            CopyContentsItem.IsEnabled = SelectedHex(false) != null;
+        }
+
+        private void OnCopyValue(object sender, RoutedEventArgs e) => Copy(SelectedValue());
+
+        private void OnCopyBytes(object sender, RoutedEventArgs e) => Copy(SelectedHex(true));
+
+        private void OnCopyContents(object sender, RoutedEventArgs e) => Copy(SelectedHex(false));
+
+        private void Save(string? text, string extension, string filter)
+        {
+            if (text == null) return;
+            var dialog = new SaveFileDialog
+            {
+                FileName = Path.GetFileNameWithoutExtension(dataName) + extension,
+                Filter = filter + "|All files|*.*",
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            try
+            {
+                File.WriteAllText(dialog.FileName, text);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Warn(ex.Message);
+            }
+        }
+
+        private void OnSaveJson(object sender, RoutedEventArgs e) => Save(decoded?.Json, ".json", "JSON|*.json");
+
+        private void OnSaveXml(object sender, RoutedEventArgs e) => Save(decoded?.Xml, ".xml", "XML|*.xml");
+
+        // ---------------------------------------------------------------
+        // Keys, theme, about.
+        // ---------------------------------------------------------------
+
+        // The keys the menus name. A text box that copies its own selection has already taken Ctrl+C.
+        private void OnKeyDown(object sender, KeyEventArgs e)
+        {
+            var modifiers = Keyboard.Modifiers;
+            if (modifiers == ModifierKeys.Control && e.Key == Key.O) OnOpenFile(sender, e);
+            else if (modifiers == ModifierKeys.Control && e.Key == Key.V) OnPaste(sender, e);
+            else if (modifiers == ModifierKeys.Control && e.Key == Key.M) OnAddModules(sender, e);
+            else if (modifiers == ModifierKeys.Control && e.Key == Key.C) OnCopyValue(sender, e);
+            else if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.C) OnCopyBytes(sender, e);
+            else return;
+            e.Handled = true;
+        }
+
+        private void OnTheme(object sender, RoutedEventArgs e)
+        {
+            string name = (string)((MenuItem)sender).Tag;
+            ((App)Application.Current).SetTheme(name);
+            ThemeSystemItem.IsChecked = name == "system";
+            ThemeLightItem.IsChecked = name == "light";
+            ThemeDarkItem.IsChecked = name == "dark";
+        }
+
+        private void OnAbout(object sender, RoutedEventArgs e)
+        {
+            static string Version(Assembly assembly) =>
+                (assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "").Split('+')[0];
+
+            MessageBox.Show(this,
+                $"{Program}\nShows what MiniBer reads in BER, DER and CER data.\n\n" +
+                $"MiniBer {Version(typeof(Node).Assembly)}\n" +
+                "https://github.com/spallaro/MiniBer\n\n© 2026 Sebastiano Pallaro, MIT license",
+                "About " + Program, MessageBoxButton.OK, MessageBoxImage.Information);
         }
 
         // ---------------------------------------------------------------

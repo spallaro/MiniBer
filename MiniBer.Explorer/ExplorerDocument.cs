@@ -379,6 +379,65 @@ namespace MiniBer.Explorer
         private static string Number(BigInteger number) =>
             number.GetByteCount() > 64 ? $"{number.GetByteCount()} bytes" : number.ToString(CultureInfo.InvariantCulture);
 
+        // ---------------------------------------------------------------
+        // Looking for rows.
+        // ---------------------------------------------------------------
+
+        /// <summary>The rows and the rows inside them, in the order they are shown.</summary>
+        public static IEnumerable<TreeItem> All(IEnumerable<TreeItem> items)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            foreach (var item in items)
+            {
+                yield return item;
+                foreach (var inner in All(item.Children)) yield return inner;
+            }
+        }
+
+        /// <summary>The innermost value that starts at an offset of the data; null if none does.</summary>
+        public static TreeItem? Find(IEnumerable<TreeItem> items, int offset)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            foreach (var item in items)
+            {
+                if (Find(item.Children, offset) is TreeItem inner) return inner;
+                if (item.Offset == offset) return item;
+            }
+            return null;
+        }
+
+        /// <summary>The innermost value a byte of the data belongs to; null if none.</summary>
+        public static TreeItem? FindAt(IEnumerable<TreeItem> items, int index)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            foreach (var item in items)
+            {
+                if (FindAt(item.Children, index) is TreeItem inner) return inner;
+                if (item.Offset >= 0 && index >= item.Offset && index < item.Offset + item.HeaderLength + item.Length) return item;
+            }
+            return null;
+        }
+
+        /// <summary>The rows a row is inside of, from the outermost; empty if it is not among the rows.</summary>
+        public static IReadOnlyList<TreeItem> PathTo(IEnumerable<TreeItem> items, TreeItem target)
+        {
+            ArgumentNullException.ThrowIfNull(items);
+            var path = new List<TreeItem>();
+            return Walk(items, target, path) ? path : [];
+        }
+
+        private static bool Walk(IEnumerable<TreeItem> items, TreeItem target, List<TreeItem> path)
+        {
+            foreach (var item in items)
+            {
+                if (ReferenceEquals(item, target)) return true;
+                path.Add(item);
+                if (Walk(item.Children, target, path)) return true;
+                path.RemoveAt(path.Count - 1);
+            }
+            return false;
+        }
+
         internal static string Hex(byte[] bytes, int start, int count, int most)
         {
             int shown = Math.Min(count, Math.Max(most, 1));

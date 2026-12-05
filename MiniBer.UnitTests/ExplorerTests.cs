@@ -82,6 +82,61 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // Looking for rows.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Rows_AreFoundByOffsetByByteAndWithTheRowsTheyAreIn()
+        {
+            var roots = SampleDocument().Decode(Sample.TypeName, EncodingRules.Der).Roots;
+            Assert.AreEqual(
+                string.Join(" | ", All(roots).Select(i => i.Name)),
+                string.Join(" | ", ExplorerDocument.All(roots).Select(i => i.Name)));
+
+            // The value that starts at an offset: the innermost one.
+            Assert.AreEqual("id", ExplorerDocument.Find(roots, 7)!.Name);
+            Assert.AreEqual("version", ExplorerDocument.Find(roots, 2)!.Name);
+            Assert.AreEqual("Signed", ExplorerDocument.Find(roots, 0)!.Name);
+            Assert.IsNull(ExplorerDocument.Find(roots, 8));
+            Assert.IsNull(ExplorerDocument.Find(roots, 1000));
+
+            // The value a byte belongs to: header or contents, the innermost one.
+            Assert.AreEqual("id", ExplorerDocument.FindAt(roots, 7)!.Name);
+            Assert.AreEqual("id", ExplorerDocument.FindAt(roots, 17)!.Name);
+            Assert.AreEqual("algorithm", ExplorerDocument.FindAt(roots, 6)!.Name);
+            Assert.AreEqual("Signed", ExplorerDocument.FindAt(roots, 1)!.Name);
+            Assert.AreEqual("subject", ExplorerDocument.FindAt(roots, 40)!.Name);
+            Assert.IsNull(ExplorerDocument.FindAt(roots, 53));
+            Assert.IsNull(ExplorerDocument.FindAt(roots, -1));
+
+            // The rows a row is in.
+            var id = ExplorerDocument.Find(roots, 7)!;
+            Assert.AreEqual("Signed | algorithm", string.Join(" | ", ExplorerDocument.PathTo(roots, id).Select(i => i.Name)));
+            Assert.AreEqual(0, ExplorerDocument.PathTo(roots, roots[0]).Count);
+            Assert.AreEqual(0, ExplorerDocument.PathTo(roots, new TreeItem()).Count);
+        }
+
+        [TestMethod]
+        public void Row_TellsWhenItIsOpenedOrSelected()
+        {
+            var item = new TreeItem();
+            var changes = new List<string?>();
+            item.PropertyChanged += (_, e) => changes.Add(e.PropertyName);
+
+            Assert.IsTrue(item.IsExpanded);
+            Assert.IsFalse(item.IsSelected);
+            item.IsExpanded = true;       // as it was: nothing to tell
+            item.IsSelected = false;
+            Assert.AreEqual(0, changes.Count);
+
+            item.IsExpanded = false;
+            item.IsSelected = true;
+            Assert.AreEqual("IsExpanded | IsSelected", string.Join(" | ", changes));
+            Assert.IsFalse(item.IsExpanded);
+            Assert.IsTrue(item.IsSelected);
+        }
+
+        // ---------------------------------------------------------------
         // What is shown of the data.
         // ---------------------------------------------------------------
 

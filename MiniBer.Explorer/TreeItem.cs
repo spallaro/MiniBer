@@ -3,13 +3,20 @@
  * Released under the terms of MIT license.
  * Please see LICENSE.md for more details.
  */
+using System.ComponentModel;
+
 namespace MiniBer.Explorer
 {
     /// <summary>
     /// A row of the structure: a value of the data, with where its bytes are.
     /// </summary>
-    public sealed class TreeItem
+    public sealed class TreeItem : INotifyPropertyChanged
     {
+        private bool isExpanded = true;
+        private bool isSelected;
+
+        public event PropertyChangedEventHandler? PropertyChanged;
+
         public string Name { get; init; } = "";
 
         public string TypeText { get; init; } = "";
@@ -31,7 +38,29 @@ namespace MiniBer.Explorer
         /// <summary>What is shown of the value when its row is selected.</summary>
         public List<KeyValuePair<string, string>> Details { get; } = [];
 
-        public bool IsExpanded { get; set; } = true;
+        /// <summary>Whether the rows inside this one are shown. The window follows it.</summary>
+        public bool IsExpanded
+        {
+            get => isExpanded;
+            set
+            {
+                if (isExpanded == value) return;
+                isExpanded = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsExpanded)));
+            }
+        }
+
+        /// <summary>Whether this is the row whose value is shown. The window follows it.</summary>
+        public bool IsSelected
+        {
+            get => isSelected;
+            set
+            {
+                if (isSelected == value) return;
+                isSelected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+            }
+        }
     }
 
     /// <summary>

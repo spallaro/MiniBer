@@ -3,12 +3,13 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:MiniBer.Explorer"
         Title="MiniBer Explorer" Width="1100" Height="760" MinWidth="760" MinHeight="520"
-        AllowDrop="True" Drop="OnDrop">
+        AllowDrop="True" Drop="OnDrop" KeyDown="OnKeyDown">
     <Window.Resources>
         <SolidColorBrush x:Key="HeaderBrush" Color="#70F2A33A" />
         <SolidColorBrush x:Key="ContentsBrush" Color="#704C8DF6" />
         <SolidColorBrush x:Key="PassedBrush" Color="#2E9E5B" />
         <SolidColorBrush x:Key="FailedBrush" Color="#D9453C" />
+        <SolidColorBrush x:Key="LineBrush" Color="#30808080" />
         <Style x:Key="Label" TargetType="TextBlock">
             <Setter Property="Opacity" Value="0.65" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -16,138 +17,210 @@
         <Style x:Key="Mono" TargetType="TextBlock">
             <Setter Property="FontFamily" Value="Cascadia Mono, Consolas, Courier New" />
         </Style>
+        <!-- The title of a part of the window. -->
+        <Style x:Key="Caption" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Opacity" Value="0.6" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
     </Window.Resources>
 
-    <Border x:Name="Root" Padding="12" Background="{DynamicResource ApplicationBackgroundBrush}">
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="*" />
-            <RowDefinition Height="Auto" />
-            <RowDefinition Height="200" />
-        </Grid.RowDefinitions>
+    <Border x:Name="Root" Background="{DynamicResource ApplicationBackgroundBrush}">
+    <DockPanel>
+        <Menu DockPanel.Dock="Top">
+            <MenuItem Header="_File">
+                <MenuItem Header="_Open data..." InputGestureText="Ctrl+O" Click="OnOpenFile" />
+                <MenuItem Header="_Paste data" InputGestureText="Ctrl+V" Click="OnPaste"
+                          ToolTip="Hexadecimal, Base64 or PEM text, or a file, from the clipboard" />
+                <Separator />
+                <MenuItem Header="Add _modules..." InputGestureText="Ctrl+M" Click="OnAddModules" />
+                <MenuItem x:Name="RemoveModulesItem" Header="_Remove all modules" Click="OnClearModules" />
+                <Separator />
+                <MenuItem x:Name="SaveJsonItem" Header="Save as _JSON..." Click="OnSaveJson" />
+                <MenuItem x:Name="SaveXmlItem" Header="Save as _XML..." Click="OnSaveXml" />
+                <Separator />
+                <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="OnExit" />
+            </MenuItem>
+            <MenuItem Header="_Edit" SubmenuOpened="OnEditOpened">
+                <MenuItem x:Name="CopyValueItem" Header="Copy _value" InputGestureText="Ctrl+C" Click="OnCopyValue" />
+                <MenuItem x:Name="CopyBytesItem" Header="Copy _bytes as hexadecimal" InputGestureText="Ctrl+Shift+C" Click="OnCopyBytes" />
+                <MenuItem x:Name="CopyContentsItem" Header="Copy _contents as hexadecimal" Click="OnCopyContents" />
+            </MenuItem>
+            <MenuItem Header="_View">
+                <MenuItem Header="_Expand all" Click="OnExpandAll" />
+                <MenuItem Header="_Collapse all" Click="OnCollapseAll" />
+                <Separator />
+                <MenuItem Header="_Theme">
+                    <MenuItem x:Name="ThemeSystemItem" Header="_System" Tag="system" IsChecked="True" Click="OnTheme" />
+                    <MenuItem x:Name="ThemeLightItem" Header="_Light" Tag="light" Click="OnTheme" />
+                    <MenuItem x:Name="ThemeDarkItem" Header="_Dark" Tag="dark" Click="OnTheme" />
+                </MenuItem>
+            </MenuItem>
+            <MenuItem Header="_Help">
+                <MenuItem Header="Open the _sample" Click="OnSample" />
+                <Separator />
+                <MenuItem Header="_About MiniBer Explorer" Click="OnAbout" />
+            </MenuItem>
+        </Menu>
 
-        <!-- Data. -->
-        <DockPanel Grid.Row="0" Margin="0,0,0,8">
-            <Button DockPanel.Dock="Left" Content="Open file" Click="OnOpenFile" Margin="0,0,8,0" />
-            <Button DockPanel.Dock="Left" Content="Paste" Click="OnPaste" Margin="0,0,8,0"
-                    ToolTip="Hexadecimal, Base64 or PEM from the clipboard" />
-            <Button DockPanel.Dock="Left" Content="Sample" Click="OnSample" Margin="0,0,12,0" />
-            <TextBlock x:Name="DataText" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" />
-        </DockPanel>
+        <!-- What is open, what is selected, how the checks went. -->
+        <Border DockPanel.Dock="Bottom" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0" Padding="10,4">
+            <DockPanel>
+                <TextBlock x:Name="StatusChecks" DockPanel.Dock="Right" FontWeight="SemiBold" Margin="16,0,0,0" />
+                <TextBlock x:Name="StatusSelection" DockPanel.Dock="Right" Style="{StaticResource Label}" Margin="16,0,0,0" />
+                <TextBlock x:Name="StatusData" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
 
-        <!-- Modules, type, rules. -->
-        <DockPanel Grid.Row="1" Margin="0,0,0,10">
-            <Button DockPanel.Dock="Left" Content="Add modules" Click="OnAddModules" Margin="0,0,8,0" />
-            <Button DockPanel.Dock="Left" Content="Clear" Click="OnClearModules" Margin="0,0,12,0" />
-            <ComboBox x:Name="RulesBox" DockPanel.Dock="Right" Width="90" Margin="8,0,0,0" SelectionChanged="OnChoiceChanged"
-                      ToolTip="The encoding rules the data is checked against">
-                <ComboBoxItem Content="DER" IsSelected="True" />
-                <ComboBoxItem Content="BER" />
-                <ComboBoxItem Content="CER" />
-            </ComboBox>
-            <ComboBox x:Name="TypeBox" DockPanel.Dock="Right" Width="260" Margin="8,0,0,0" SelectionChanged="OnChoiceChanged" />
-            <TextBlock DockPanel.Dock="Right" Text="Type" Style="{StaticResource Label}" />
-            <TextBlock x:Name="ModulesText" Style="{StaticResource Label}" TextTrimming="CharacterEllipsis" />
-        </DockPanel>
+        <!-- How the data is read: type and rules. -->
+        <Border DockPanel.Dock="Top" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,1" Padding="10,5">
+            <DockPanel>
+                <TextBlock DockPanel.Dock="Left" Text="Type" Style="{StaticResource Label}" Margin="0,0,8,0" />
+                <ComboBox x:Name="TypeBox" DockPanel.Dock="Left" Width="300" SelectionChanged="OnChoiceChanged" />
+                <TextBlock DockPanel.Dock="Left" Text="Rules" Style="{StaticResource Label}" Margin="16,0,8,0" />
+                <ComboBox x:Name="RulesBox" DockPanel.Dock="Left" Width="90" SelectionChanged="OnChoiceChanged"
+                          ToolTip="The encoding rules the data is checked against">
+                    <ComboBoxItem Content="DER" IsSelected="True" />
+                    <ComboBoxItem Content="BER" />
+                    <ComboBoxItem Content="CER" />
+                </ComboBox>
+                <TextBlock x:Name="ModulesText" Style="{StaticResource Label}" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
+        </Border>
 
-        <Grid Grid.Row="2">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="3*" MinWidth="300" />
-                <ColumnDefinition Width="Auto" />
-                <ColumnDefinition Width="2*" MinWidth="240" />
-            </Grid.ColumnDefinitions>
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="*" MinHeight="120" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="230" MinHeight="80" />
+            </Grid.RowDefinitions>
 
-            <TabControl Grid.Column="0">
-                <TabItem Header="Structure">
-                    <TreeView x:Name="Tree" SelectedItemChanged="OnSelected" BorderThickness="0">
-                        <TreeView.ItemContainerStyle>
-                            <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
-                                <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
-                            </Style>
-                        </TreeView.ItemContainerStyle>
-                        <TreeView.ItemTemplate>
-                            <HierarchicalDataTemplate DataType="{x:Type local:TreeItem}" ItemsSource="{Binding Children}">
-                                <StackPanel Orientation="Horizontal">
-                                    <TextBlock Text="{Binding Name}" Style="{StaticResource Mono}" />
-                                    <TextBlock Text="{Binding TypeText}" Style="{StaticResource Mono}" Opacity="0.55" Margin="10,0,0,0" />
-                                    <TextBlock Text="{Binding ValueText}" Style="{StaticResource Mono}" Margin="14,0,0,0" />
-                                </StackPanel>
-                            </HierarchicalDataTemplate>
-                        </TreeView.ItemTemplate>
-                    </TreeView>
-                </TabItem>
-                <TabItem Header="JSON">
-                    <TextBox x:Name="JsonText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
-                             FontFamily="Cascadia Mono, Consolas, Courier New"
-                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
-                </TabItem>
-                <TabItem Header="XML">
-                    <TextBox x:Name="XmlText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
-                             FontFamily="Cascadia Mono, Consolas, Courier New"
-                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
-                </TabItem>
-            </TabControl>
+            <Grid Grid.Row="0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="3*" MinWidth="300" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="2*" MinWidth="240" />
+                </Grid.ColumnDefinitions>
 
-            <GridSplitter Grid.Column="1" Width="8" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" />
+                <TabControl Grid.Column="0" Margin="4,4,0,0">
+                    <TabItem Header="Structure">
+                        <Grid>
+                            <TreeView x:Name="Tree" SelectedItemChanged="OnSelected" BorderThickness="0">
+                                <TreeView.ContextMenu>
+                                    <ContextMenu>
+                                        <MenuItem Header="Copy value" Click="OnCopyValue" />
+                                        <MenuItem Header="Copy bytes as hexadecimal" Click="OnCopyBytes" />
+                                        <MenuItem Header="Copy contents as hexadecimal" Click="OnCopyContents" />
+                                        <Separator />
+                                        <MenuItem Header="Expand all" Click="OnExpandAll" />
+                                        <MenuItem Header="Collapse all" Click="OnCollapseAll" />
+                                    </ContextMenu>
+                                </TreeView.ContextMenu>
+                                <TreeView.ItemContainerStyle>
+                                    <Style TargetType="TreeViewItem" BasedOn="{StaticResource {x:Type TreeViewItem}}">
+                                        <Setter Property="IsExpanded" Value="{Binding IsExpanded, Mode=TwoWay}" />
+                                        <Setter Property="IsSelected" Value="{Binding IsSelected, Mode=TwoWay}" />
+                                    </Style>
+                                </TreeView.ItemContainerStyle>
+                                <TreeView.ItemTemplate>
+                                    <HierarchicalDataTemplate DataType="{x:Type local:TreeItem}" ItemsSource="{Binding Children}">
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Name}" Style="{StaticResource Mono}" />
+                                            <TextBlock Text="{Binding TypeText}" Style="{StaticResource Mono}" Opacity="0.55" Margin="10,0,0,0" />
+                                            <TextBlock Text="{Binding ValueText}" Style="{StaticResource Mono}" Margin="14,0,0,0" />
+                                        </StackPanel>
+                                    </HierarchicalDataTemplate>
+                                </TreeView.ItemTemplate>
+                            </TreeView>
+                            <TextBlock x:Name="EmptyText" Visibility="Collapsed" TextAlignment="Center" Opacity="0.6"
+                                       HorizontalAlignment="Center" VerticalAlignment="Center" LineHeight="22">
+                                Drop a file here, or open one with Ctrl+O.<LineBreak />
+                                Ctrl+V pastes hexadecimal, Base64 or PEM text.<LineBreak />
+                                Ctrl+M adds the ASN.1 modules that say what the data is.
+                            </TextBlock>
+                        </Grid>
+                    </TabItem>
+                    <TabItem Header="JSON">
+                        <TextBox x:Name="JsonText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
+                                 FontFamily="Cascadia Mono, Consolas, Courier New"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                    </TabItem>
+                    <TabItem Header="XML">
+                        <TextBox x:Name="XmlText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
+                                 FontFamily="Cascadia Mono, Consolas, Courier New"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                    </TabItem>
+                </TabControl>
 
-            <ScrollViewer Grid.Column="2" VerticalScrollBarVisibility="Auto" Padding="4,0,0,0">
-                <StackPanel>
-                    <TextBlock Text="Selected value" Style="{StaticResource Label}" Margin="0,4,0,6" />
-                    <ItemsControl x:Name="DetailsList" Grid.IsSharedSizeScope="True">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Grid Margin="0,0,0,5">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="Auto" SharedSizeGroup="Key" />
-                                        <ColumnDefinition Width="*" />
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="{Binding Key}" Opacity="0.65" Margin="0,0,14,0" />
-                                    <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" BorderThickness="0"
-                                             Background="Transparent" Padding="0" TextWrapping="Wrap" MinHeight="0"
-                                             FontFamily="Cascadia Mono, Consolas, Courier New" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
+                <GridSplitter Grid.Column="1" Width="7" HorizontalAlignment="Center" VerticalAlignment="Stretch" Background="Transparent" />
 
-                    <TextBlock Text="Checks" Style="{StaticResource Label}" Margin="0,14,0,6" />
-                    <ItemsControl x:Name="ChecksList">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate DataType="{x:Type local:Check}">
-                                <DockPanel Margin="0,0,0,5">
-                                    <TextBlock x:Name="Mark" DockPanel.Dock="Left" Text="{Binding Mark}" FontWeight="SemiBold" Width="48"
-                                               Foreground="{StaticResource PassedBrush}" />
-                                    <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
-                                </DockPanel>
-                                <DataTemplate.Triggers>
-                                    <DataTrigger Binding="{Binding Passed}" Value="False">
-                                        <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource FailedBrush}" />
-                                    </DataTrigger>
-                                </DataTemplate.Triggers>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </StackPanel>
-            </ScrollViewer>
+                <Border Grid.Column="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="1,0,0,0">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="10,8,10,0">
+                        <StackPanel>
+                            <TextBlock Text="SELECTED VALUE" Style="{StaticResource Caption}" Margin="0,0,0,8" />
+                            <ItemsControl x:Name="DetailsList" Grid.IsSharedSizeScope="True">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate>
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" SharedSizeGroup="Key" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="{Binding Key}" Opacity="0.65" Margin="0,0,14,0" />
+                                            <TextBox Grid.Column="1" Text="{Binding Value, Mode=OneWay}" IsReadOnly="True" BorderThickness="0"
+                                                     Background="Transparent" Padding="0" TextWrapping="Wrap" MinHeight="0"
+                                                     FontFamily="Cascadia Mono, Consolas, Courier New" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+
+                            <TextBlock Text="CHECKS" Style="{StaticResource Caption}" Margin="0,14,0,8" />
+                            <ItemsControl x:Name="ChecksList">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate DataType="{x:Type local:Check}">
+                                        <DockPanel Margin="0,0,0,4">
+                                            <TextBlock x:Name="Mark" DockPanel.Dock="Left" Text="{Binding Mark}" FontWeight="SemiBold" Width="48"
+                                                       Foreground="{StaticResource PassedBrush}" />
+                                            <TextBlock Text="{Binding Text}" TextWrapping="Wrap" />
+                                        </DockPanel>
+                                        <DataTemplate.Triggers>
+                                            <DataTrigger Binding="{Binding Passed}" Value="False">
+                                                <Setter TargetName="Mark" Property="Foreground" Value="{StaticResource FailedBrush}" />
+                                            </DataTrigger>
+                                        </DataTemplate.Triggers>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </StackPanel>
+                    </ScrollViewer>
+                </Border>
+            </Grid>
+
+            <GridSplitter Grid.Row="1" Height="7" HorizontalAlignment="Stretch" VerticalAlignment="Center" Background="Transparent" />
+
+            <!-- Bytes. -->
+            <Border Grid.Row="2" BorderBrush="{StaticResource LineBrush}" BorderThickness="0,1,0,0">
+                <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="10,6,10,4">
+                        <TextBlock x:Name="BytesTitle" DockPanel.Dock="Left" Text="BYTES" Style="{StaticResource Caption}" />
+                        <Border DockPanel.Dock="Left" Background="{StaticResource HeaderBrush}" Margin="16,0,0,0" Padding="6,0" CornerRadius="3">
+                            <TextBlock Text="tag and length" FontSize="11" />
+                        </Border>
+                        <Border DockPanel.Dock="Left" Background="{StaticResource ContentsBrush}" Margin="8,0,0,0" Padding="6,0" CornerRadius="3">
+                            <TextBlock Text="contents" FontSize="11" />
+                        </Border>
+                        <TextBlock />
+                    </DockPanel>
+                    <ScrollViewer x:Name="BytesScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" Padding="10,0,0,0">
+                        <local:HexView x:Name="BytesView" HorizontalAlignment="Left" VerticalAlignment="Top" ByteClicked="OnByteClicked"
+                                       ToolTip="Click a byte to select the value it belongs to"
+                                       HeaderBrush="{StaticResource HeaderBrush}" ContentsBrush="{StaticResource ContentsBrush}" />
+                    </ScrollViewer>
+                </DockPanel>
+            </Border>
         </Grid>
-
-        <!-- Bytes. -->
-        <DockPanel Grid.Row="3" Margin="0,10,0,4">
-            <TextBlock x:Name="BytesTitle" DockPanel.Dock="Left" Text="Bytes" Style="{StaticResource Label}" />
-            <Border DockPanel.Dock="Left" Background="{StaticResource HeaderBrush}" Margin="16,0,0,0" Padding="6,1" CornerRadius="3">
-                <TextBlock Text="tag and length" />
-            </Border>
-            <Border DockPanel.Dock="Left" Background="{StaticResource ContentsBrush}" Margin="8,0,0,0" Padding="6,1" CornerRadius="3">
-                <TextBlock Text="contents" />
-            </Border>
-            <TextBlock />
-        </DockPanel>
-        <ScrollViewer x:Name="BytesScroll" Grid.Row="4" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-            <local:HexView x:Name="BytesView" HorizontalAlignment="Left" VerticalAlignment="Top"
-                           HeaderBrush="{StaticResource HeaderBrush}" ContentsBrush="{StaticResource ContentsBrush}" />
-        </ScrollViewer>
-    </Grid>
+    </DockPanel>
     </Border>
 </Window>

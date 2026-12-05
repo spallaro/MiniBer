@@ -7,6 +7,7 @@ using System.Globalization;
 using System.Text;
 using System.Windows;
 using System.Windows.Documents;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -47,6 +48,9 @@ namespace MiniBer.Explorer
         private byte[] data = [];
         private int count;
         private int headerStart, contentsStart, end;
+
+        /// <summary>A click on a byte, in the hexadecimal column or in the characters: its index in the data.</summary>
+        public event EventHandler<int>? ByteClicked;
 
         public Brush Foreground
         {
@@ -109,11 +113,45 @@ namespace MiniBer.Explorer
             return new Size(Math.Ceiling(Columns * character) + 2, (Rows + 1) * RowHeight());
         }
 
+        protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            base.OnMouseLeftButtonDown(e);
+            var point = e.GetPosition(this);
+            int index = IndexAt(point.X / Text("0").WidthIncludingTrailingWhitespace, (int)Math.Floor(point.Y / RowHeight()) - 1);
+            if (index >= 0 && index < count)
+            {
+                ByteClicked?.Invoke(this, index);
+                e.Handled = true;
+            }
+        }
+
+        // The byte at a place of the view, in characters from the left and rows of bytes from the top; -1 if none.
+        private static int IndexAt(double column, int row)
+        {
+            if (row < 0) return -1;
+            int inRow;
+            if (column >= TextColumn)
+            {
+                inRow = (int)(column - TextColumn);
+            }
+            else
+            {
+                // Half a character on each side of the two digits, as the marks are drawn.
+                double hex = column - HexColumn + 0.5;
+                if (hex >= PerRow / 2 * 3) hex -= 1;
+                inRow = hex < 0 ? -1 : (int)(hex / 3);
+            }
+            return inRow < 0 || inRow >= PerRow ? -1 : row * PerRow + inRow;
+        }
+
         protected override void OnRender(DrawingContext drawingContext)
         {
             double character = Text("0").WidthIncludingTrailingWhitespace;
             double height = RowHeight();
             double textTop = RowSpace / 2;
+
+            // Nothing to see, but a click anywhere in the view is a click on the view.
+            drawingContext.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
 
             // The titles: the offset of a byte is the offset of its row plus the number above it.
             var titles = new StringBuilder("Offset".PadRight(HexColumn));
