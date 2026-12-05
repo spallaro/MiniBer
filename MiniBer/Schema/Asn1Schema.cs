@@ -1890,6 +1890,10 @@ namespace MiniBer.Schema
 
             private readonly HashSet<Asn1ValueAssignment> resolved = [];
 
+            // A value that refers to a value that refers to a value: how far it is followed. A
+            // parameterized value can refer to itself with other arguments, and never end.
+            private const int MaxValueNesting = 100;
+
             private void ResolveValueAssignment(Asn1ValueAssignment assignment, HashSet<Asn1ValueAssignment> visiting)
             {
                 if (resolved.Contains(assignment))
@@ -1899,6 +1903,11 @@ namespace MiniBer.Schema
                 if (!visiting.Add(assignment))
                 {
                     throw Error($"Value {assignment.Name} refers back to itself.", assignment.Value, assignment.Module);
+                }
+                if (visiting.Count > MaxValueNesting)
+                {
+                    visiting.Remove(assignment);
+                    throw Error($"Values that refer to other values, more than {MaxValueNesting} levels: {assignment.Name} never ends.", assignment.Value, assignment.Module);
                 }
                 try
                 {

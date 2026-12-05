@@ -3,6 +3,12 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Fixed
+
+- Asn1Schema.Parse: INTEGER and OBJECT IDENTIFIER values that refer to other values through very many levels (a = b, b = c and so on, some thousands of times) exhausted the stack and ended the process. So did a parameterized value that refers to itself with other arguments, v{T} ::= v{SEQUENCE OF T}. A value is followed through 100 levels, then an Asn1SchemaException is thrown.
+
 ## 4.3.0
 
 ### Added

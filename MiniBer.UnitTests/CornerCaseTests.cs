@@ -538,5 +538,195 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("café", Node.String(UniversalTypes.T61String, "café").ReadString(UniversalTypes.T61String));
             Assert.ThrowsException<ArgumentException>(() => Node.String(UniversalTypes.T61String, "Ā"));
         }
+
+        // ---------------------------------------------------------------
+        // What never ends, and what is not closed.
+        // ---------------------------------------------------------------
+
+        private static string Chain(int count, string type, string value, string last) =>
+            string.Concat(Enumerable.Range(0, count).Select(i => $"v{i} {type} ::= {string.Format(value, i + 1)}\n")) + $"v{count} {type} ::= {last}";
+
+        [TestMethod]
+        [DataRow(150)]
+        [DataRow(20000)]
+        public void Values_ReferringToValues_TooDeep_Throw(int count)
+        {
+            // Refused, as types nested too much are: following them could overflow the stack.
+            StringAssert.Contains(Fails("M DEFINITIONS ::= BEGIN " + Chain(count, "INTEGER", "v{0}", "5") + " END"), "more than 100 levels: v100 never ends");
+            StringAssert.Contains(
+                Fails("M DEFINITIONS ::= BEGIN " + Chain(count, "OBJECT IDENTIFIER", "{{ v{0} 1 }}", "{ 1 2 }") + " END"), "more than 100 levels: v100 never ends");
+        }
+
+        [TestMethod]
+        public void Values_ReferringToValues_AsFarAsAllowed()
+        {
+            var schema = Module(Chain(99, "INTEGER", "v{0}", "5") + "\n" + Chain(99, "OBJECT IDENTIFIER", "{{ v{0} 1 }}", "{ 1 2 }").Replace("v", "id"));
+            Assert.AreEqual(5, schema.GetValue("v0").Value.Number);
+            Assert.AreEqual("1.2" + string.Concat(Enumerable.Repeat(".1", 99)), schema.GetValue("id0").Value.ObjectIdentifier);
+        }
+
+        [TestMethod]
+        public void ParameterizedValue_ReferringToItself_WithOtherArguments_Throws()
+        {
+            // Every use has another argument, so it is never the value that is being read already.
+            StringAssert.Contains(
+                Fails("M DEFINITIONS ::= BEGIN v{INTEGER:n, T} INTEGER ::= v{n, SEQUENCE OF T} x INTEGER ::= v{1, INTEGER} END"),
+                "more than 100 levels: v never ends");
+            StringAssert.Contains(
+                Fails("M DEFINITIONS ::= BEGIN v{T} OBJECT IDENTIFIER ::= { v{SEQUENCE OF T} 1 } x OBJECT IDENTIFIER ::= v{INTEGER} END"),
+                "more than 100 levels: v never ends");
+        }
+
+        [TestMethod]
+        public void ParameterizedObject_ReferringToItself_WithOtherArguments_Throws()
+        {
+            StringAssert.Contains(
+                Fails(@"M DEFINITIONS ::= BEGIN
+                    CLS ::= CLASS { &id OBJECT IDENTIFIER UNIQUE, &Sub CLS OPTIONAL }
+                    o{T} CLS ::= { &id { 1 2 }, &Sub { o{SEQUENCE OF T} } }
+                    Set CLS ::= { o{INTEGER} }
+                END"),
+                "Parameterized objects expanded more than 10000 times: o{...} never ends");
+        }
+
+        [TestMethod]
+        public void UntaggedChoices_NestedTooMuch_Throw()
+        {
+            static string Choices(int count) =>
+                string.Concat(Enumerable.Range(0, count).Select(i => $"C{i} ::= CHOICE {{ a C{i + 1}, b [{i}] NULL }}\n")) + $"C{count} ::= CHOICE {{ z BOOLEAN }}";
+
+            StringAssert.Contains(Fails("M DEFINITIONS ::= BEGIN " + Choices(105) + " END"), "Untagged CHOICEs nested more than 100 levels");
+
+            // As far as allowed: the innermost alternative is found.
+            var schema = Module(Choices(90));
+            var decoded = schema.Decode(Hex("01 01 FF"), "C0");
+            for (int i = 0; i < 90; i++)
+            {
+                Assert.AreEqual("a", decoded.Chosen!.Name);
+                decoded = decoded.Chosen;
+            }
+            Assert.AreEqual("z", decoded.Chosen!.Name);
+        }
+
+        [TestMethod]
+        [DataRow("THING ::= CLASS { &id OBJECT IDENTIFIER UNIQUE } Set THING ::= { ", "\"{\" not closed")]
+        [DataRow("X ::= INTEGER Odd{A, ", "has no END")]
+        [DataRow("OneOf ::= BOOLEAN OneOf{INTEGER:n} INTEGER ::= { n } END", "OneOf is defined twice")]
+        [DataRow("OneOf{INTEGER:n} INTEGER ::= { n } OneOf{INTEGER:m} INTEGER ::= { m } END", "OneOf is defined twice")]
+        [DataRow("X ::= INTEGER (5 END", "Constraint not closed")]
+        public void NotClosed_OrDefinedTwice_Throws(string body, string expected)
+        {
+            StringAssert.Contains(Fails("M DEFINITIONS ::= BEGIN " + body), expected);
+        }
+
+        [TestMethod]
+        [DataRow("Odd{A, B} OTHER ::= 5")]
+        [DataRow("Odd{INTEGER:} ::= INTEGER")]
+        [DataRow("Odd{INTEGER:a b} ::= INTEGER")]
+        [DataRow("Odd{:a} ::= INTEGER")]
+        public void ParameterizedAssignment_NotUnderstood_IsSkippedAndReported(string assignment)
+        {
+            var schema = Module("Before ::= BOOLEAN " + assignment);
+            CollectionAssert.Contains(
+                schema.Diagnostics.Select(d => d.Message).ToList(), "Parameterized assignment Odd is not supported: skipped.");
+            Assert.AreEqual(Asn1TypeKind.Boolean, schema.GetType("Before").Kind);
+        }
+
+        // ---------------------------------------------------------------
+        // Constraints.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        [DataRow("BOOLEAN (SIZE (1))", "01 01 FF")]
+        [DataRow("BOOLEAN (5)", "01 01 FF")]
+        [DataRow("BOOLEAN (1..5)", "01 01 FF")]
+        [DataRow("INTEGER (FROM (\"a\"))", "02 01 05")]
+        [DataRow("INTEGER (WITH COMPONENT (5))", "02 01 05")]
+        [DataRow("INTEGER (WITH COMPONENTS { a (5) })", "02 01 05")]
+        [DataRow("IA5String (\"ab\"..\"z\")", "16 01 61")]
+        public void Constraint_ThatIsNotOfTheType_IsNotChecked(string type, string data)
+        {
+            // Nothing can be said of the value, so it is not refused.
+            var schema = Module("X ::= " + type);
+            Assert.IsNotNull(schema.Decode(Hex(data), "X", DecodeOptions.CheckConstraints));
+        }
+
+        [TestMethod]
+        [DataRow("INTEGER (-5..-1)", "02 01 FD", "02 01 00")]
+        [DataRow("INTEGER (- 5)", "02 01 FB", "02 01 05")]
+        [DataRow("OCTET STRING (CONTAINING M.Inner)", "04 03 02 01 05", "04 03 01 01 FF")]
+        [DataRow("TIME (\"2026\")", "0E 04 32 30 32 36", "0E 04 32 30 32 37")]
+        [DataRow("SEQUENCE { t TIME } (WITH COMPONENTS { t (\"2026\") })", "30 06 0E 04 32 30 32 36", "30 06 0E 04 32 30 32 37")]
+        public void Constraint_SeldomWritten_IsChecked(string type, string good, string bad)
+        {
+            var schema = Module("Inner ::= INTEGER X ::= " + type);
+            Assert.IsNotNull(schema.Decode(Hex(good), "X", DecodeOptions.CheckConstraints));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex(bad), "X", DecodeOptions.CheckConstraints));
+        }
+
+        // ---------------------------------------------------------------
+        // JSON, XML and nodes: the last corners.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Json_BackspaceAndFormFeed_AsEscapes()
+        {
+            Assert.AreEqual("a\bb\fc", Module("T ::= UTF8String").FromJson("\"a\\bb\\fc\"", "T").Text);
+        }
+
+        [TestMethod]
+        public void Xml_ItemOfALaterVersion_AndTextAmongElements()
+        {
+            var schema = Module("E ::= SEQUENCE OF ENUMERATED { x(0), ... } S ::= SEQUENCE { a INTEGER }");
+
+            // An item of a later version has no name: its number.
+            Assert.AreEqual("<E><x/>7</E>", schema.ToXml(schema.Decode(Hex("30 06 0A 01 00 0A 01 07"), "E")));
+
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml("<S><a>text<x/></a></S>", "S"));
+            StringAssert.Contains(ex.Message, "an element or text expected, found both");
+        }
+
+        [TestMethod]
+        public void Nodes_OnlyTagAndLength_OfIndefiniteLength_AreWrittenAsTheyWere()
+        {
+            var node = Decoder.Decode(Hex("24 80"), DecodeOptions.NoData)[0];
+            CollectionAssert.AreEqual(Hex("24 80"), Encoder.Encode(node, EncodingRules.Ber));
+        }
+
+        [TestMethod]
+        public void Nodes_Internals_WrongValues()
+        {
+            var node = Node.Integer(5);
+            node.TagNumber = -1;
+            StringAssert.Contains(Assert.ThrowsException<InvalidOperationException>(() => Encoder.Encode(node)).Message, "negative tag number");
+
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => TlvWriter.Length(-1));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => TlvReader.Read(Hex("05 00"), 0, 2, 0, DecodeOptions.None, maxDepth: 0));
+
+            // Definite lengths: what is not one.
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue(null));
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue([]));
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue([0x05, 0x00]));
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue([0x80]));
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue([0xFF]));
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue([0x82, 0x01]));
+            Assert.AreEqual(-1, TlvWriter.DefiniteLengthValue([0x85, 0x01, 0x00, 0x00, 0x00, 0x00]));
+            Assert.AreEqual(5, TlvWriter.DefiniteLengthValue([0x05]));
+            Assert.AreEqual(256, TlvWriter.DefiniteLengthValue([0x82, 0x01, 0x00]));
+
+            // Identifier octets: what is not the tag.
+            Assert.IsFalse(TlvWriter.IdentifierMatches(null, Classes.Universal, 2, false));
+            Assert.IsFalse(TlvWriter.IdentifierMatches([], Classes.Universal, 2, false));
+            Assert.IsFalse(TlvWriter.IdentifierMatches([0x02], Classes.ContextSpecific, 2, false));
+            Assert.IsFalse(TlvWriter.IdentifierMatches([0x02], Classes.Universal, 2, true));
+            Assert.IsFalse(TlvWriter.IdentifierMatches([0x02], Classes.Universal, 3, false));
+            Assert.IsTrue(TlvWriter.IdentifierMatches([0x02], Classes.Universal, 2, false));
+
+            // X.690 11.6: the shorter encoding counts as padded with zeros at the end.
+            Assert.AreEqual(0, Encoder.CompareEncodings([1, 2], [1, 2, 0, 0]));
+            Assert.AreEqual(-1, Encoder.CompareEncodings([1, 2], [1, 2, 0, 3]));
+            Assert.AreEqual(1, Encoder.CompareEncodings([1, 2, 0, 3], [1, 2]));
+            Assert.IsTrue(Encoder.CompareEncodings([1, 2], [1, 3]) < 0);
+        }
     }
 }
