@@ -71,7 +71,7 @@
 
   <!-- Lets the test project reach internal members. Only for unsigned builds: a strong-named assembly
        would need the test assembly's public key here (CS1726), and the signed release build
-       (D:\GIT\MiniBer_Builder\BuildSignPack.bat, SignAssembly=true) does not need it. -->
+       (built with SignAssembly=true and a key kept out of the repository) does not need it. -->
   <ItemGroup Condition="'$(SignAssembly)' != 'true'">
     <InternalsVisibleTo Include="MiniBer.UnitTests" />
   </ItemGroup>
@@ -84,7 +84,7 @@
 
   <Target Name="AddGeneratorToPackage" BeforeTargets="_GetPackageFiles">
     <!-- Builds the generator in the same configuration, and packs the assembly it outputs. With NoBuild
-         (dotnet pack with the no-build option, as in BuildSignPack.bat) the generator is already built:
+         (dotnet pack with the no-build option, as the release build does) the generator is already built:
          only its path is read. -->
     <PropertyGroup>
       <MiniBerGeneratorTargets Condition="'$(NoBuild)' == 'true'">GetTargetPath</MiniBerGeneratorTargets>
