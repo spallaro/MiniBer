@@ -44,6 +44,7 @@
                 <MenuItem x:Name="SaveJsonItem" Header="Save as _JSON..." Click="OnSaveJson" />
                 <MenuItem x:Name="SaveXmlItem" Header="Save as _XML..." Click="OnSaveXml" />
                 <MenuItem x:Name="SaveCSharpItem" Header="Save as _C#..." Click="OnSaveCSharp" />
+                <MenuItem x:Name="SaveExampleItem" Header="Save the _example..." Click="OnSaveExample" />
                 <Separator />
                 <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="OnExit" />
             </MenuItem>
@@ -156,6 +157,10 @@
                     </TabItem>
                     <TabItem Header="C#">
                         <RichTextBox x:Name="CSharpText" IsReadOnly="True" BorderThickness="0" IsVisibleChanged="OnCodeVisible"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                    </TabItem>
+                    <TabItem Header="Example C#">
+                        <RichTextBox x:Name="ExampleText" IsReadOnly="True" BorderThickness="0" IsVisibleChanged="OnCodeVisible"
                                      VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
                     </TabItem>
                 </TabControl>

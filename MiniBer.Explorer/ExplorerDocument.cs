@@ -118,6 +118,21 @@ namespace MiniBer.Explorer
         }
 
         /// <summary>
+        /// A C# program that reads the data as a type with the classes of <see cref="CSharp"/>.
+        /// </summary>
+        /// <param name="typeName">Module.Type.</param>
+        /// <param name="dataFile">The name of the file of the data; null if the data is not from a file.</param>
+        /// <param name="rules">The encoding rules chosen for the data.</param>
+        /// <param name="libraryVersion">The version of MiniBer the program refers to.</param>
+        /// <returns>The program; null without modules, or if there are no classes to read that type with.</returns>
+        public string? Example(string typeName, string? dataFile, EncodingRules rules, string libraryVersion)
+        {
+            ArgumentNullException.ThrowIfNull(typeName);
+            string? generated = CSharp(typeName);
+            return generated == null ? null : ExampleCode.Write(generated, typeName, dataFile, Data, Format, ModuleNames, rules, libraryVersion);
+        }
+
+        /// <summary>
         /// Decodes the data: as nodes, and with the type if one is given.
         /// </summary>
         /// <param name="typeName">Module.Type, or null to see the nodes alone.</param>

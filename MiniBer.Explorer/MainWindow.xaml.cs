@@ -5,6 +5,7 @@
  */
 using System.Globalization;
 using System.IO;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -36,6 +37,7 @@ namespace MiniBer.Explorer
         private bool updating;
         private DecodeResult? decoded;
         private string? csharp;
+        private string? example;
         private readonly Dictionary<RichTextBox, (string Text, CodeLanguage? Language)> code = [];
         private TreeItem? selected;
 
@@ -328,6 +330,12 @@ namespace MiniBer.Explorer
             SetCode(CSharpText, csharp ?? "Add ASN.1 modules to see the C# classes that MiniBer.Generator writes for them.",
                 csharp == null ? null : CodeLanguage.CSharp);
             SaveCSharpItem.IsEnabled = csharp != null;
+            example = type == null || type == NoType || empty
+                ? null
+                : document.Example(type, dataPath == null ? null : Path.GetFileName(dataPath), rules, LibraryVersion);
+            SetCode(ExampleText, example ?? "Open data, add ASN.1 modules and choose a type to see a C# program that reads the data with the classes of the C# tab.",
+                example == null ? null : CodeLanguage.CSharp);
+            SaveExampleItem.IsEnabled = example != null;
             BytesTitle.Text = document.Data.Length > MostBytesShown
                 ? $"BYTES (THE FIRST {MostBytesShown} OF {document.Data.Length})"
                 : "BYTES";
@@ -494,6 +502,12 @@ namespace MiniBer.Explorer
         private void OnSaveXml(object sender, RoutedEventArgs e) => Save(decoded?.Xml, ".xml", "XML|*.xml");
 
         private void OnSaveCSharp(object sender, RoutedEventArgs e) => Save(csharp, ".cs", "C#|*.cs");
+
+        private void OnSaveExample(object sender, RoutedEventArgs e) => Save(example, ".Example.cs", "C#|*.cs");
+
+        // The version of the library, as it is written in its project, without the commit that follows it.
+        private static string LibraryVersion =>
+            (typeof(Node).Assembly.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "").Split('+')[0];
 
         // ---------------------------------------------------------------
         // Keys, theme, about.

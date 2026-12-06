@@ -82,6 +82,114 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // The C# program that uses the classes.
+        // ---------------------------------------------------------------
+
+        private const string ExampleModule =
+            "Things DEFINITIONS ::= BEGIN " +
+            "Rec ::= SEQUENCE { a INTEGER, inner SEQUENCE { b BOOLEAN }, list SEQUENCE OF INTEGER, o OCTET STRING OPTIONAL, r Small, s Small OPTIONAL } " +
+            "Small ::= SEQUENCE { x INTEGER } " +
+            "Wrapped ::= [APPLICATION 1] EXPLICIT Small " +
+            "Numbers ::= SEQUENCE OF INTEGER " +
+            "Smalls ::= SEQUENCE OF Small " +
+            "Count ::= INTEGER " +
+            "Wide ::= SEQUENCE { m1 INTEGER, m2 INTEGER, m3 INTEGER, m4 INTEGER, m5 INTEGER, m6 INTEGER, m7 INTEGER, " +
+            "m8 INTEGER, m9 INTEGER, m10 INTEGER, m11 INTEGER, m12 INTEGER, m13 INTEGER, m14 INTEGER } END";
+
+        private static ExplorerDocument ExampleDocument(string format = "binary")
+        {
+            var document = new ExplorerDocument();
+            document.AddModule("Things.asn", ExampleModule);
+            document.SetData(Sequence, format);
+            return document;
+        }
+
+        [TestMethod]
+        public void Example_OfAClass_DecodesShowsThePropertiesAndEncodes()
+        {
+            string example = ExampleDocument().Example("Things.Rec", "rec.der", EncodingRules.Ber, "9.8.7")!;
+            StringAssert.StartsWith(example, "// A program that reads rec.der as Things.Rec, with the classes of the C# tab.");
+            StringAssert.Contains(example, "//     <MiniBerNamespace>MiniBer.Generated</MiniBerNamespace>");
+            StringAssert.Contains(example, "//     <PackageReference Include=\"MiniBer\" Version=\"9.8.7\" />");
+            StringAssert.Contains(example, "//     <AdditionalFiles Include=\"Things.asn\" />");
+            StringAssert.Contains(example, "using MiniBer;");
+            StringAssert.Contains(example, "using MiniBer.Generated.Things;");
+            StringAssert.Contains(example, "byte[] data = File.ReadAllBytes(\"rec.der\");");
+            StringAssert.Contains(example, "Rec value = Rec.Decode(data);");
+            StringAssert.Contains(example, "Console.WriteLine($\"A: {value.A}\");");
+            StringAssert.Contains(example, "// value.Inner is an object with properties of its own: Rec.InnerValue.");
+            StringAssert.Contains(example, "Console.WriteLine($\"List: {value.List.Count}\");");
+            StringAssert.Contains(example, "Console.WriteLine($\"O: {(value.O is null ? null : Convert.ToHexString(value.O))}\");");
+            StringAssert.Contains(example, "Console.WriteLine($\"R: {value.R.ToJson()}\");");
+            StringAssert.Contains(example, "Console.WriteLine($\"S: {value.S?.ToJson()}\");");
+            StringAssert.Contains(example, "Console.WriteLine(value.ToJson(indented: true));");
+            StringAssert.Contains(example, "byte[] encoded = value.Encode();");
+            Assert.IsFalse(example.Contains("more."), "all the members are written");
+
+            // More members than are written one by one.
+            string wide = ExampleDocument().Example("Things.Wide", "w.der", EncodingRules.Ber, "1")!;
+            StringAssert.Contains(wide, "Console.WriteLine($\"M12: {value.M12}\");");
+            Assert.IsFalse(wide.Contains("value.M13"));
+            StringAssert.Contains(wide, "// ... and 2 more.");
+        }
+
+        [TestMethod]
+        public void Example_OfATypeWithoutAClassOfItsOwn_UsesTheModule()
+        {
+            // Another type with a tag: the class of that type, decoded by the module.
+            string wrapped = ExampleDocument().Example("Things.Wrapped", "w.der", EncodingRules.Ber, "1")!;
+            StringAssert.Contains(wrapped, "Small value = ThingsModule.DecodeWrapped(data);");
+            StringAssert.Contains(wrapped, "Console.WriteLine($\"X: {value.X}\");");
+            StringAssert.Contains(wrapped, "byte[] encoded = ThingsModule.EncodeWrapped(value);");
+
+            string numbers = ExampleDocument().Example("Things.Numbers", "n.der", EncodingRules.Ber, "1")!;
+            StringAssert.Contains(numbers, "var value = ThingsModule.DecodeNumbers(data);");
+            StringAssert.Contains(numbers, "    Console.WriteLine(item);");
+            StringAssert.Contains(numbers, "byte[] encoded = ThingsModule.EncodeNumbers(value);");
+
+            string smalls = ExampleDocument().Example("Things.Smalls", "s.der", EncodingRules.Ber, "1")!;
+            StringAssert.Contains(smalls, "// Decode: the value of the data as List<Small>.");
+            StringAssert.Contains(smalls, "    Console.WriteLine(item.ToJson());");
+
+            string count = ExampleDocument().Example("Things.Count", "c.der", EncodingRules.Ber, "1")!;
+            StringAssert.Contains(count, "var value = ThingsModule.DecodeCount(data);");
+            StringAssert.Contains(count, "Console.WriteLine(value);");
+            Assert.IsFalse(count.Contains("ToJson"));
+        }
+
+        [TestMethod]
+        public void Example_ReadsTheDataAsItIsWrittenAndWithTheRulesChosen()
+        {
+            StringAssert.Contains(ExampleDocument("PEM (CERTIFICATE)").Example("Things.Small", "c.pem", EncodingRules.Ber, "1")!,
+                "byte[] data = Convert.FromBase64String(pem[System.Security.Cryptography.PemEncoding.Find(pem).Base64Data]);");
+            StringAssert.Contains(ExampleDocument("Base64").Example("Things.Small", "c.txt", EncodingRules.Ber, "1")!,
+                "byte[] data = Convert.FromBase64String(File.ReadAllText(\"c.txt\"));");
+            StringAssert.Contains(ExampleDocument("hexadecimal").Example("Things.Small", "c.txt", EncodingRules.Ber, "1")!,
+                "byte[] data = Convert.FromHexString(string.Concat(File.ReadAllText(\"c.txt\").Where(Uri.IsHexDigit)));");
+            StringAssert.Contains(ExampleDocument().Example("Things.Small", @"a\b ""c"".der", EncodingRules.Ber, "1")!,
+                @"File.ReadAllBytes(""a\\b \""c\"".der"");");
+
+            // Data that is not from a file: written in the program if it is short.
+            var pasted = ExampleDocument("hexadecimal");
+            StringAssert.Contains(pasted.Example("Things.Small", null, EncodingRules.Ber, "1")!, "byte[] data = Convert.FromHexString(\"3003020105\");");
+            StringAssert.StartsWith(pasted.Example("Things.Small", null, EncodingRules.Ber, "1")!, "// A program that reads this data as Things.Small");
+            pasted.SetData(new byte[100], "hexadecimal");
+            StringAssert.Contains(pasted.Example("Things.Small", null, EncodingRules.Ber, "1")!, "byte[] data = File.ReadAllBytes(\"data.bin\");");
+
+            StringAssert.Contains(ExampleDocument().Example("Things.Small", "s.der", EncodingRules.Der, "1")!, "Small value = Small.Decode(data, DecodeOptions.RequireDer);");
+            StringAssert.Contains(ExampleDocument().Example("Things.Small", "s.der", EncodingRules.Der, "1")!, "and refuses data that is not DER.");
+            StringAssert.Contains(ExampleDocument().Example("Things.Small", "s.der", EncodingRules.Cer, "1")!, "Small value = Small.Decode(data, DecodeOptions.RequireCer);");
+        }
+
+        [TestMethod]
+        public void Example_WithoutClassesToUse_IsNotWritten()
+        {
+            Assert.IsNull(new ExplorerDocument().Example("Things.Small", "s.der", EncodingRules.Ber, "1"));    // no modules
+            Assert.IsNull(ExampleDocument().Example("Things.Missing", "s.der", EncodingRules.Ber, "1"));      // not a type of the module
+            Assert.IsNull(ExampleCode.Write("not what the generator writes", "A.B", null, [], "binary", [], EncodingRules.Ber, "1"));
+        }
+
+        // ---------------------------------------------------------------
         // The type the data is a value of.
         // ---------------------------------------------------------------
 
