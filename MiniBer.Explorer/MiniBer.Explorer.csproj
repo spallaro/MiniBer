@@ -7,6 +7,8 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
+    <!-- The version of the program, shown in its About window: its own, not that of the library. -->
+    <Version>0.1.0</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
@@ -16,6 +18,11 @@
 
   <ItemGroup>
     <ProjectReference Include="..\MiniBer\MiniBer.csproj" />
+  </ItemGroup>
+
+  <!-- The picture of the About window. -->
+  <ItemGroup>
+    <Resource Include="..\MiniBer.png" Link="MiniBer.png" />
   </ItemGroup>
 
   <!-- What writes the C# classes in MiniBer.Generator, compiled in: the C# tab shows what it writes. -->

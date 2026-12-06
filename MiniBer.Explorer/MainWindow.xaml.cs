@@ -5,7 +5,6 @@
  */
 using System.Globalization;
 using System.IO;
-using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -40,7 +39,7 @@ namespace MiniBer.Explorer
         /// <summary>
         /// Opens what was given on the command line.
         /// </summary>
-        public void Start(IReadOnlyList<string> files, string? type, bool sample, int select, string? tab, string? screenshot)
+        public void Start(IReadOnlyList<string> files, string? type, bool sample, int select, string? tab, bool about, string? screenshot)
         {
             foreach (TabItem item in Tabs.Items)
             {
@@ -70,9 +69,25 @@ namespace MiniBer.Explorer
             {
                 Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
                 {
-                    SavePicture(screenshot);
-                    Application.Current.Shutdown();
+                    if (!about)
+                    {
+                        SavePicture(this, screenshot);
+                        Application.Current.Shutdown();
+                        return;
+                    }
+                    // The picture is of the About window, once it is there.
+                    var window = new AboutWindow { Owner = this };
+                    window.Loaded += (_, _) => Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, () =>
+                    {
+                        SavePicture(window, screenshot);
+                        Application.Current.Shutdown();
+                    });
+                    window.Show();
                 });
+            }
+            else if (about)
+            {
+                Loaded += (_, _) => OnAbout(this, new RoutedEventArgs());
             }
         }
 
@@ -435,25 +450,15 @@ namespace MiniBer.Explorer
             ThemeDarkItem.IsChecked = name == "dark";
         }
 
-        private void OnAbout(object sender, RoutedEventArgs e)
-        {
-            static string Version(Assembly assembly) =>
-                (assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "").Split('+')[0];
-
-            MessageBox.Show(this,
-                $"{Program}\nShows what MiniBer reads in BER, DER and CER data.\n\n" +
-                $"MiniBer {Version(typeof(Node).Assembly)}\n" +
-                "https://github.com/spallaro/MiniBer\n\n© 2026 Sebastiano Pallaro, MIT license",
-                "About " + Program, MessageBoxButton.OK, MessageBoxImage.Information);
-        }
+        private void OnAbout(object sender, RoutedEventArgs e) => new AboutWindow { Owner = this }.ShowDialog();
 
         // ---------------------------------------------------------------
         // The window as a picture.
         // ---------------------------------------------------------------
 
-        private void SavePicture(string path)
+        private static void SavePicture(Window window, string path)
         {
-            var content = (FrameworkElement)Content;
+            var content = (FrameworkElement)window.Content;
             int width = (int)Math.Ceiling(content.ActualWidth), height = (int)Math.Ceiling(content.ActualHeight);
             var visual = new DrawingVisual();
             using (var context = visual.RenderOpen())

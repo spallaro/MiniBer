@@ -1321,7 +1321,7 @@ Other changes of behavior:
 * **C#.** The classes that the source generator writes for the modules: those of the module of the chosen type, or of all the modules without a type. JSON, XML and C# are shown with the colors of their syntax.
 * **Copy.** The value of the selected row (Ctrl+C), or its bytes in hexadecimal (Ctrl+Shift+C): with tag and length, or the contents alone.
 
-It starts empty; Help has a sample to open, a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--sample` opens the sample, and `--select 7` selects the value that starts at that offset of the data, `--tab C#` shows one of the tabs. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
+It starts empty; Help has a sample to open, a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--sample` opens the sample, and `--select 7` selects the value that starts at that offset of the data, `--tab C#` shows one of the tabs. `--about` opens the About window. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
 
 ## Examples and tests
 
