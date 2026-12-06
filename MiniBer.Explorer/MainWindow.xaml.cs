@@ -285,7 +285,8 @@ namespace MiniBer.Explorer
             var names = new List<string> { NoType };
             names.AddRange(document.TypeNames);
             TypeBox.ItemsSource = names;
-            TypeBox.SelectedItem = type != null && names.Contains(type) ? type : NoType;
+            // The type that was chosen, if it is still there; without one, a type the data is a value of.
+            TypeBox.SelectedItem = type != null && type != NoType && names.Contains(type) ? type : document.MatchingType() ?? NoType;
             updating = false;
 
             bool empty = document.Data.Length == 0;
@@ -316,7 +317,9 @@ namespace MiniBer.Explorer
             selected = null;
             Tree.ItemsSource = decoded.Roots;
             ChecksList.ItemsSource = empty ? null : decoded.Checks;
-            const string needsType = "Choose a type to see the value written this way.";
+            string needsType = type == null || type == NoType
+                ? "Choose a type to see the value written this way."
+                : $"The data is not a value of {type}: the checks say why. Choose another type to see the value written this way.";
             SetCode(JsonText, decoded.Json ?? needsType, decoded.Json == null ? null : CodeLanguage.Json);
             SetCode(XmlText, decoded.Xml ?? needsType, decoded.Xml == null ? null : CodeLanguage.Xml);
             SaveJsonItem.IsEnabled = decoded.Json != null;

@@ -82,6 +82,35 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // The type the data is a value of.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void MatchingType_IsTheFirstTypeTheDataIsAValueOf()
+        {
+            var document = new ExplorerDocument();
+            Assert.IsNull(document.MatchingType());               // no data, no modules
+
+            document.SetData(Sequence, "binary");
+            Assert.IsNull(document.MatchingType());               // no modules
+
+            // Types are tried in the order of their names: Alpha is not it, Number is not it, Record is.
+            document.AddModule("Types.asn",
+                "Types DEFINITIONS ::= BEGIN Alpha ::= SEQUENCE { a BOOLEAN } Number ::= INTEGER " +
+                "Record ::= SEQUENCE { n INTEGER } Wider ::= SEQUENCE { n INTEGER, m INTEGER OPTIONAL } END");
+            Assert.AreEqual("Types.Record", document.MatchingType());
+
+            document.SetData([0x01, 0x01, 0xFF], "binary");       // a BOOLEAN: none of the types
+            Assert.IsNull(document.MatchingType());
+
+            document.SetData([], "binary");
+            Assert.IsNull(document.MatchingType());
+
+            var sample = SampleDocument();
+            Assert.AreEqual(Sample.TypeName, sample.MatchingType());
+        }
+
+        // ---------------------------------------------------------------
         // The files opened last.
         // ---------------------------------------------------------------
 

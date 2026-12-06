@@ -1314,7 +1314,7 @@ Other changes of behavior:
 ![MiniBer Explorer](MiniBer.Explorer/screenshot.png)
 
 * **Data.** Open a file (Ctrl+O), drop it on the window, or paste (Ctrl+V): the bytes as they are, or their text in hexadecimal, Base64 or PEM. Ctrl+M adds ASN.1 modules. The File menu lists the files opened last, and F5 reads the data and the modules again from their files: after a change to a module, the value is shown as the new module reads it.
-* **Structure.** Without a type, the nodes: tags, lengths and the values of the universal types. With ASN.1 modules and one of their types, the names of the components and the values as the schema reads them: named numbers and bits, times, the types of open types found from their table constraints.
+* **Structure.** Without a type, the nodes: tags, lengths and the values of the universal types. With ASN.1 modules and one of their types (the program chooses the first one the data is a value of), the names of the components and the values as the schema reads them: named numbers and bits, times, the types of open types found from their table constraints.
 * **Bytes.** The data as a hex editor shows it: offsets, sixteen bytes a row in hexadecimal, and the same bytes as characters. The bytes of the selected value are marked in both: tag and length, then contents. A click on a byte selects the value it belongs to.
 * **Checks.** Whether the data follows BER, DER or CER, as chosen (BER at the start), whether it is a value of the type, and whether the constraints are met. A value that breaks a constraint is still shown.
 * **JSON and XML.** The value written in both, as `ToJson` and `ToXml` give it; the File menu saves them.

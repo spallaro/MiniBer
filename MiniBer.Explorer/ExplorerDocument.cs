@@ -171,6 +171,31 @@ namespace MiniBer.Explorer
             return result;
         }
 
+        /// <summary>
+        /// The first type of the modules that the data is a value of, in the order of
+        /// <see cref="TypeNames"/>; null if there is none, or no data, or no modules.
+        /// </summary>
+        public string? MatchingType()
+        {
+            if (Schema == null || Data.Length == 0)
+            {
+                return null;
+            }
+            foreach (string name in TypeNames)
+            {
+                try
+                {
+                    Schema.Decode(Data, name);
+                    return name;
+                }
+                catch (Exception ex) when (ex is Asn1ParseException or UnexpectedEndOfStreamException or KeyNotFoundException)
+                {
+                    // Not a value of this type: the next one.
+                }
+            }
+            return null;
+        }
+
         private void CheckRules(EncodingRules rules, DecodeResult result)
         {
             if (rules == EncodingRules.Ber)
