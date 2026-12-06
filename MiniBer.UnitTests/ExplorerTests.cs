@@ -194,6 +194,25 @@ namespace MiniBer.UnitTests
         // ---------------------------------------------------------------
 
         [TestMethod]
+        public void MatchingType_IsAWholeValueBeforeAPartOfOne()
+        {
+            // The data is a value of Loose too, and Loose comes first by name: but Loose is a part of Whole.
+            var document = new ExplorerDocument();
+            document.SetData([0x30, 0x08, 0x06, 0x01, 0x2A, 0x30, 0x03, 0x02, 0x01, 0x05], "binary");
+            document.AddModule("Parts.asn",
+                "Parts DEFINITIONS ::= BEGIN\n" +
+                "-- The file holds a Whole.\n" +
+                "Loose ::= SEQUENCE { id OBJECT IDENTIFIER, rest ANY OPTIONAL }\n" +
+                "Whole ::= SEQUENCE { id OBJECT IDENTIFIER, inner SEQUENCE { n INTEGER }, more Loose OPTIONAL }\n" +
+                "END");
+            Assert.AreEqual("Parts.Whole", document.MatchingType());
+
+            // Data that is only a value of a type that is a part of others: that type.
+            document.SetData([0x30, 0x03, 0x06, 0x01, 0x2A], "binary");
+            Assert.AreEqual("Parts.Loose", document.MatchingType());
+        }
+
+        [TestMethod]
         public void MatchingType_IsTheFirstTypeTheDataIsAValueOf()
         {
             var document = new ExplorerDocument();

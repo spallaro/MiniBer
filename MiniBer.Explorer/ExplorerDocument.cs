@@ -187,8 +187,12 @@ namespace MiniBer.Explorer
         }
 
         /// <summary>
-        /// The first type of the modules that the data is a value of, in the order of
-        /// <see cref="TypeNames"/>; null if there is none, or no data, or no modules.
+        /// The type of the modules that the data is a value of; null if there is none, or no data,
+        /// or no modules. Data can be a value of more than one type: a loose type, like a sequence
+        /// of an identifier and anything, takes what was written as another. So a type that no
+        /// other type of the modules uses comes before one that is a part of other types: a file
+        /// holds a whole value more often than a part of one. Among equals, the order of
+        /// <see cref="TypeNames"/>.
         /// </summary>
         public string? MatchingType()
         {
@@ -196,19 +200,55 @@ namespace MiniBer.Explorer
             {
                 return null;
             }
+            string? part = null;
+            HashSet<string>? used = null;
             foreach (string name in TypeNames)
             {
                 try
                 {
                     Schema.Decode(Data, name);
-                    return name;
                 }
                 catch (Exception ex) when (ex is Asn1ParseException or UnexpectedEndOfStreamException or KeyNotFoundException)
                 {
-                    // Not a value of this type: the next one.
+                    continue;    // not a value of this type: the next one
+                }
+                used ??= UsedTypes();
+                if (!used.Contains(name.Substring(name.IndexOf('.') + 1)))
+                {
+                    return name;
+                }
+                part ??= name;
+            }
+            return part;
+        }
+
+        // The names of the types that the modules use somewhere besides where they are defined:
+        // the words that are written more than once, comments apart.
+        private HashSet<string> UsedTypes()
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            foreach (string line in modules.SelectMany(m => m.Value.Split('\n')))
+            {
+                int comment = line.IndexOf("--", StringComparison.Ordinal);
+                string text = comment < 0 ? line : line.Substring(0, comment);
+                int start = -1;
+                for (int i = 0; i <= text.Length; i++)
+                {
+                    bool inWord = i < text.Length && (char.IsLetterOrDigit(text[i]) || text[i] == '-');
+                    if (inWord && start < 0)
+                    {
+                        start = i;
+                    }
+                    else if (!inWord && start >= 0)
+                    {
+                        string word = text.Substring(start, i - start);
+                        if (!seen.Add(word)) used.Add(word);
+                        start = -1;
+                    }
                 }
             }
-            return null;
+            return used;
         }
 
         private void CheckRules(EncodingRules rules, DecodeResult result)
