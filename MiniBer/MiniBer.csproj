@@ -69,11 +69,13 @@
     <None Include="..\README-NUGET.md" Pack="true" PackagePath="\README.md" />
   </ItemGroup>
 
-  <!-- Lets the test project reach internal members. Only for unsigned builds: a strong-named assembly
+  <!-- Lets the test project reach internal members, and MiniBer.Explorer too, which compiles in the
+       sources of the generator to show the C# classes it writes. Only for unsigned builds: a strong-named assembly
        would need the test assembly's public key here (CS1726), and the signed release build
        (built with SignAssembly=true and a key kept out of the repository) does not need it. -->
   <ItemGroup Condition="'$(SignAssembly)' != 'true'">
     <InternalsVisibleTo Include="MiniBer.UnitTests" />
+    <InternalsVisibleTo Include="MiniBer.Explorer" />
   </ItemGroup>
 
   <!-- The source generator ships in the package as an analyzer. -->

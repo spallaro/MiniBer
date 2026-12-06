@@ -28,6 +28,7 @@ namespace MiniBer.Explorer
         private string dataName = "";
         private bool updating;
         private DecodeResult? decoded;
+        private string? csharp;
         private TreeItem? selected;
 
         public MainWindow()
@@ -38,8 +39,12 @@ namespace MiniBer.Explorer
         /// <summary>
         /// Opens what was given on the command line.
         /// </summary>
-        public void Start(IReadOnlyList<string> files, string? type, bool sample, int select, string? screenshot)
+        public void Start(IReadOnlyList<string> files, string? type, bool sample, int select, string? tab, string? screenshot)
         {
+            foreach (TabItem item in Tabs.Items)
+            {
+                if (string.Equals(item.Header as string, tab, StringComparison.OrdinalIgnoreCase)) Tabs.SelectedItem = item;
+            }
             if (sample)
             {
                 LoadSample();
@@ -217,9 +222,9 @@ namespace MiniBer.Explorer
             string? type = TypeBox.SelectedItem as string;
             var rules = RulesBox.SelectedIndex switch
             {
-                1 => EncodingRules.Ber,
+                1 => EncodingRules.Der,
                 2 => EncodingRules.Cer,
-                _ => EncodingRules.Der,
+                _ => EncodingRules.Ber,
             };
             decoded = document.Decode(type == NoType ? null : type, rules);
             bool empty = document.Data.Length == 0;
@@ -232,6 +237,9 @@ namespace MiniBer.Explorer
             XmlText.Text = decoded.Xml ?? needsType;
             SaveJsonItem.IsEnabled = decoded.Json != null;
             SaveXmlItem.IsEnabled = decoded.Xml != null;
+            csharp = document.CSharp(type == NoType ? null : type);
+            CSharpText.Text = csharp ?? "Add ASN.1 modules to see the C# classes that MiniBer.Generator writes for them.";
+            SaveCSharpItem.IsEnabled = csharp != null;
             BytesTitle.Text = document.Data.Length > MostBytesShown
                 ? $"BYTES (THE FIRST {MostBytesShown} OF {document.Data.Length})"
                 : "BYTES";
@@ -379,6 +387,8 @@ namespace MiniBer.Explorer
         private void OnSaveJson(object sender, RoutedEventArgs e) => Save(decoded?.Json, ".json", "JSON|*.json");
 
         private void OnSaveXml(object sender, RoutedEventArgs e) => Save(decoded?.Xml, ".xml", "XML|*.xml");
+
+        private void OnSaveCSharp(object sender, RoutedEventArgs e) => Save(csharp, ".cs", "C#|*.cs");
 
         // ---------------------------------------------------------------
         // Keys, theme, about.

@@ -78,6 +78,46 @@ namespace MiniBer.Explorer
         }
 
         /// <summary>
+        /// The C# classes that MiniBer.Generator writes for the modules, when their files are among
+        /// the AdditionalFiles of a project: those of the module of a type, or of all the modules.
+        /// </summary>
+        /// <param name="typeName">Module.Type, or null for all the modules.</param>
+        /// <returns>The sources; null if there are no modules, or if they can't be read.</returns>
+        public string? CSharp(string? typeName)
+        {
+            if (Schema == null)
+            {
+                return null;
+            }
+            const string rootNamespace = "MiniBer.Generated";
+            var text = new System.Text.StringBuilder();
+            try
+            {
+                var emitter = new MiniBer.Generator.Emitter(Schema, rootNamespace);
+                var files = emitter.Emit(modules.Select(m => m.Value).ToList());
+                string? module = typeName?.Split('.')[0];
+                string? only = module == null ? null : MiniBer.Generator.Names.Pascal(module) + ".g.cs";
+                foreach (string warning in emitter.Warnings)
+                {
+                    text.Append("// Warning: ").AppendLine(OneLine(warning));
+                }
+                // The first file holds the texts of the modules, for the classes to read: not shown.
+                foreach (var (name, source) in files.Skip(1))
+                {
+                    if (only != null && name != only) continue;
+                    if (text.Length > 0) text.AppendLine();
+                    text.Append("// ").Append(name).AppendLine(": written by MiniBer.Generator at compile time.");
+                    text.AppendLine().Append(source);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException or ArgumentException or KeyNotFoundException)
+            {
+                text.Append("// The classes can't be written: ").AppendLine(OneLine(ex.Message));
+            }
+            return text.ToString();
+        }
+
+        /// <summary>
         /// Decodes the data: as nodes, and with the type if one is given.
         /// </summary>
         /// <param name="typeName">Module.Type, or null to see the nodes alone.</param>

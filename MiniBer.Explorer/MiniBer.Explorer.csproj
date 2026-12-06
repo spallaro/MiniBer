@@ -18,4 +18,10 @@
     <ProjectReference Include="..\MiniBer\MiniBer.csproj" />
   </ItemGroup>
 
+  <!-- What writes the C# classes in MiniBer.Generator, compiled in: the C# tab shows what it writes. -->
+  <ItemGroup>
+    <Compile Include="..\MiniBer.Generator\Emitter.cs" Link="Generator\Emitter.cs" />
+    <Compile Include="..\MiniBer.Generator\Names.cs" Link="Generator\Names.cs" />
+  </ItemGroup>
+
 </Project>

@@ -39,6 +39,7 @@
                 <Separator />
                 <MenuItem x:Name="SaveJsonItem" Header="Save as _JSON..." Click="OnSaveJson" />
                 <MenuItem x:Name="SaveXmlItem" Header="Save as _XML..." Click="OnSaveXml" />
+                <MenuItem x:Name="SaveCSharpItem" Header="Save as _C#..." Click="OnSaveCSharp" />
                 <Separator />
                 <MenuItem Header="E_xit" InputGestureText="Alt+F4" Click="OnExit" />
             </MenuItem>
@@ -81,8 +82,8 @@
                 <TextBlock DockPanel.Dock="Left" Text="Rules" Style="{StaticResource Label}" Margin="16,0,8,0" />
                 <ComboBox x:Name="RulesBox" DockPanel.Dock="Left" Width="90" SelectionChanged="OnChoiceChanged"
                           ToolTip="The encoding rules the data is checked against">
-                    <ComboBoxItem Content="DER" IsSelected="True" />
-                    <ComboBoxItem Content="BER" />
+                    <ComboBoxItem Content="BER" IsSelected="True" />
+                    <ComboBoxItem Content="DER" />
                     <ComboBoxItem Content="CER" />
                 </ComboBox>
                 <TextBlock x:Name="ModulesText" Style="{StaticResource Label}" Margin="16,0,0,0" TextTrimming="CharacterEllipsis" />
@@ -103,7 +104,7 @@
                     <ColumnDefinition Width="2*" MinWidth="240" />
                 </Grid.ColumnDefinitions>
 
-                <TabControl Grid.Column="0" Margin="4,4,0,0">
+                <TabControl x:Name="Tabs" Grid.Column="0" Margin="4,4,0,0">
                     <TabItem Header="Structure">
                         <Grid>
                             <TreeView x:Name="Tree" SelectedItemChanged="OnSelected" BorderThickness="0">
@@ -148,6 +149,11 @@
                     </TabItem>
                     <TabItem Header="XML">
                         <TextBox x:Name="XmlText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
+                                 FontFamily="Cascadia Mono, Consolas, Courier New"
+                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                    </TabItem>
+                    <TabItem Header="C#">
+                        <TextBox x:Name="CSharpText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
                                  FontFamily="Cascadia Mono, Consolas, Courier New"
                                  VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
                     </TabItem>

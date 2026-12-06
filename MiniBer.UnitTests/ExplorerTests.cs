@@ -82,6 +82,36 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // The C# classes of the modules.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void CSharp_IsWhatTheGeneratorWritesForTheModules()
+        {
+            var document = new ExplorerDocument();
+            Assert.IsNull(document.CSharp(null));                 // no modules
+
+            document.AddModule("Broken.asn", "Broken DEFINITIONS ::= BEGIN A ::= END");
+            Assert.IsNull(document.CSharp(null));                 // modules that can't be read
+
+            document.ClearModules();
+            document.AddModule(Sample.ModuleName, Sample.Module);
+            document.AddModule("Other.asn", "Other DEFINITIONS ::= BEGIN Point ::= SEQUENCE { x INTEGER, y INTEGER } END");
+
+            string demo = document.CSharp(Sample.TypeName)!;
+            StringAssert.StartsWith(demo, "// Demo.g.cs: written by MiniBer.Generator at compile time.");
+            StringAssert.Contains(demo, "namespace MiniBer.Generated.Demo");
+            StringAssert.Contains(demo, "public sealed partial class Signed");
+            Assert.IsFalse(demo.Contains("class Point"), "only the module of the type");
+
+            string all = document.CSharp(null)!;
+            StringAssert.Contains(all, "public sealed partial class Signed");
+            StringAssert.Contains(all, "// Other.g.cs: written by MiniBer.Generator at compile time.");
+            StringAssert.Contains(all, "public sealed partial class Point");
+            Assert.IsFalse(all.Contains("MiniBerGeneratedSchema.g.cs"), "not the file with the texts of the modules");
+        }
+
+        // ---------------------------------------------------------------
         // Looking for rows.
         // ---------------------------------------------------------------
 
