@@ -29,13 +29,17 @@
     <Border x:Name="Root" Background="{DynamicResource ApplicationBackgroundBrush}">
     <DockPanel>
         <Menu DockPanel.Dock="Top">
-            <MenuItem Header="_File">
+            <MenuItem Header="_File" SubmenuOpened="OnFileOpened">
                 <MenuItem Header="_Open data..." InputGestureText="Ctrl+O" Click="OnOpenFile" />
                 <MenuItem Header="_Paste data" InputGestureText="Ctrl+V" Click="OnPaste"
                           ToolTip="Hexadecimal, Base64 or PEM text, or a file, from the clipboard" />
                 <Separator />
                 <MenuItem Header="Add _modules..." InputGestureText="Ctrl+M" Click="OnAddModules" />
-                <MenuItem x:Name="RemoveModulesItem" Header="_Remove all modules" Click="OnClearModules" />
+                <MenuItem x:Name="RemoveModulesItem" Header="Remove a_ll modules" Click="OnClearModules" />
+                <Separator />
+                <MenuItem x:Name="ReloadItem" Header="_Reload" InputGestureText="F5" Click="OnReload"
+                          ToolTip="Reads the data and the modules again from their files" />
+                <MenuItem x:Name="RecentItem" Header="Recent _files" />
                 <Separator />
                 <MenuItem x:Name="SaveJsonItem" Header="Save as _JSON..." Click="OnSaveJson" />
                 <MenuItem x:Name="SaveXmlItem" Header="Save as _XML..." Click="OnSaveXml" />

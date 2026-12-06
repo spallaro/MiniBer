@@ -25,6 +25,14 @@ namespace MiniBer.Explorer
 
         private readonly ExplorerDocument document = new();
         private string dataName = "";
+
+        // Where the data and the modules were read: what F5 reads again. Null for data that is not from a file.
+        private string? dataPath;
+        private readonly Dictionary<string, string> modulePaths = new(StringComparer.OrdinalIgnoreCase);
+
+        // The files opened last. What is opened to take a picture of the window, or read again, is not among them.
+        private readonly RecentFiles recent = RecentFiles.ForUser();
+        private bool remember = true;
         private bool updating;
         private DecodeResult? decoded;
         private string? csharp;
@@ -45,6 +53,7 @@ namespace MiniBer.Explorer
             {
                 if (string.Equals(item.Header as string, tab, StringComparison.OrdinalIgnoreCase)) Tabs.SelectedItem = item;
             }
+            remember = screenshot == null;
             if (sample)
             {
                 LoadSample();
@@ -53,7 +62,7 @@ namespace MiniBer.Explorer
             {
                 try
                 {
-                    foreach (string file in files) Open(file);
+                    foreach (string file in files) Open(file, IsModule(file));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -100,24 +109,29 @@ namespace MiniBer.Explorer
         private static bool IsModule(string path) =>
             Path.GetExtension(path).ToLowerInvariant() is ".asn" or ".asn1";
 
-        private void Open(string path)
+        private void Open(string path, bool module)
         {
-            if (IsModule(path))
+            path = Path.GetFullPath(path);
+            string name = Path.GetFileName(path);
+            if (module)
             {
-                document.AddModule(Path.GetFileName(path), File.ReadAllText(path));
+                document.AddModule(name, File.ReadAllText(path));
+                modulePaths[name] = path;
             }
             else
             {
                 document.SetData(InputReader.FromFile(File.ReadAllBytes(path), out string format), format);
-                dataName = Path.GetFileName(path);
+                dataName = name;
+                dataPath = path;
             }
+            if (remember) recent.Add(path, module);
         }
 
-        private void OpenAll(IEnumerable<string> paths)
+        private void OpenAll(IEnumerable<string> paths, bool? modules = null)
         {
             try
             {
-                foreach (string path in paths) Open(path);
+                foreach (string path in paths) Open(path, modules ?? IsModule(path));
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -129,10 +143,12 @@ namespace MiniBer.Explorer
         private void LoadSample()
         {
             document.ClearModules();
+            modulePaths.Clear();
             document.AddModule(Sample.ModuleName, Sample.Module);
             InputReader.TryFromText(Sample.Hex, out byte[] bytes, out _);
             document.SetData(bytes, "sample");
             dataName = "Sample";
+            dataPath = null;
             Refresh(Sample.TypeName);
         }
 
@@ -150,25 +166,76 @@ namespace MiniBer.Explorer
                 Filter = "ASN.1 modules|*.asn;*.asn1|All files|*.*",
                 Multiselect = true,
             };
-            if (dialog.ShowDialog(this) != true) return;
-            try
-            {
-                foreach (string path in dialog.FileNames)
-                {
-                    document.AddModule(Path.GetFileName(path), File.ReadAllText(path));
-                }
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-                Warn(ex.Message);
-            }
-            Refresh(TypeBox.SelectedItem as string);
+            if (dialog.ShowDialog(this) == true) OpenAll(dialog.FileNames, modules: true);
         }
 
         private void OnClearModules(object sender, RoutedEventArgs e)
         {
             document.ClearModules();
+            modulePaths.Clear();
             Refresh(null);
+        }
+
+        /// <summary>
+        /// Reads the data and the modules again from their files, and shows the value that was shown.
+        /// </summary>
+        private void OnReload(object sender, RoutedEventArgs e)
+        {
+            if (dataPath == null && modulePaths.Count == 0) return;
+            int offset = selected?.Offset ?? -1;
+            bool remembered = remember;
+            remember = false;
+            try
+            {
+                foreach (string path in modulePaths.Values.ToList()) Open(path, module: true);
+                if (dataPath != null) Open(dataPath, module: false);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Warn(ex.Message);
+            }
+            finally
+            {
+                remember = remembered;
+            }
+            Refresh(TypeBox.SelectedItem as string);
+            if (offset >= 0 && decoded != null && ExplorerDocument.Find(decoded.Roots, offset) is TreeItem found) SelectRow(found);
+            StatusData.Text += $"   read again at {DateTime.Now:HH:mm:ss}";
+        }
+
+        // The menu of the files opened last, written when the File menu opens.
+        private void OnFileOpened(object sender, RoutedEventArgs e)
+        {
+            if (!ReferenceEquals(e.OriginalSource, sender)) return;
+            ReloadItem.IsEnabled = dataPath != null || modulePaths.Count > 0;
+            RecentItem.Items.Clear();
+            RecentItem.IsEnabled = recent.Files.Count > 0;
+            foreach (var file in recent.Files)
+            {
+                // An underscore in a menu marks the key of the item: two of them are one that is shown.
+                var item = new MenuItem { Header = ((file.Module ? "Modules: " : "") + file.Path).Replace("_", "__"), Tag = file };
+                item.Click += OnRecent;
+                RecentItem.Items.Add(item);
+            }
+            if (recent.Files.Count > 0)
+            {
+                RecentItem.Items.Add(new Separator());
+                var clear = new MenuItem { Header = "_Clear the list" };
+                clear.Click += (_, _) => recent.Clear();
+                RecentItem.Items.Add(clear);
+            }
+        }
+
+        private void OnRecent(object sender, RoutedEventArgs e)
+        {
+            var file = (RecentFile)((MenuItem)sender).Tag;
+            if (!File.Exists(file.Path))
+            {
+                recent.Remove(file.Path);
+                Warn($"The file is not there any more: {file.Path}");
+                return;
+            }
+            OpenAll([file.Path], file.Module);
         }
 
         private void OnSample(object sender, RoutedEventArgs e) => LoadSample();
@@ -189,6 +256,7 @@ namespace MiniBer.Explorer
             }
             document.SetData(bytes, format);
             dataName = "Pasted";
+            dataPath = null;
             Refresh(TypeBox.SelectedItem as string);
         }
 
@@ -435,6 +503,7 @@ namespace MiniBer.Explorer
             if (modifiers == ModifierKeys.Control && e.Key == Key.O) OnOpenFile(sender, e);
             else if (modifiers == ModifierKeys.Control && e.Key == Key.V) OnPaste(sender, e);
             else if (modifiers == ModifierKeys.Control && e.Key == Key.M) OnAddModules(sender, e);
+            else if (modifiers == ModifierKeys.None && e.Key == Key.F5) OnReload(sender, e);
             else if (modifiers == ModifierKeys.Control && e.Key == Key.C) OnCopyValue(sender, e);
             else if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.C) OnCopyBytes(sender, e);
             else return;

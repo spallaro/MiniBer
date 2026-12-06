@@ -82,6 +82,84 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // The files opened last.
+        // ---------------------------------------------------------------
+
+        private static string Listed(RecentFiles recent) =>
+            string.Join(" | ", recent.Files.Select(f => (f.Module ? "M " : "D ") + f.Path));
+
+        [TestMethod]
+        public void RecentFiles_AreKeptTheLastFirstFromOneRunToTheNext()
+        {
+            string folder = Path.Combine(Path.GetTempPath(), "MiniBer.Explorer.Tests." + Guid.NewGuid().ToString("N"));
+            string store = Path.Combine(folder, "inner", "recent.txt");
+            try
+            {
+                var recent = new RecentFiles(store);                  // no file yet, nor its folder
+                Assert.AreEqual(0, recent.Files.Count);
+
+                recent.Add(@"C:\data\a.der", module: false);
+                recent.Add(@"C:\data\m.asn", module: true);
+                recent.Add(@"C:\data\b.der", module: false);
+                recent.Add(@"c:\DATA\A.der", module: false);           // the same file: once, first, as written last
+                Assert.AreEqual(@"D c:\DATA\A.der | D C:\data\b.der | M C:\data\m.asn", Listed(recent));
+
+                Assert.AreEqual(Listed(recent), Listed(new RecentFiles(store)));   // another run
+
+                recent.Remove(@"C:\DATA\B.DER");
+                recent.Remove(@"C:\data\never.der");
+                Assert.AreEqual(@"D c:\DATA\A.der | M C:\data\m.asn", Listed(new RecentFiles(store)));
+
+                for (int i = 0; i < RecentFiles.Most + 3; i++) recent.Add($@"C:\data\{i}.der", module: false);
+                Assert.AreEqual(RecentFiles.Most, recent.Files.Count);
+                Assert.AreEqual($@"C:\data\{RecentFiles.Most + 2}.der", recent.Files[0].Path);
+                Assert.AreEqual(RecentFiles.Most, new RecentFiles(store).Files.Count);
+
+                recent.Clear();
+                Assert.AreEqual(0, new RecentFiles(store).Files.Count);
+
+                // Lines that are not of the list are passed over, and no more than the most are read.
+                var lines = new List<string> { "", "x", "D\t", "X\tC:\\no", "D C:\\no", "M\tC:\\m.asn", "D\tC:\\d.der" };
+                lines.AddRange(Enumerable.Range(0, 20).Select(i => $"D\tC:\\{i}"));
+                File.WriteAllLines(store, lines);
+                var read = new RecentFiles(store);
+                Assert.AreEqual(RecentFiles.Most, read.Files.Count);
+                Assert.AreEqual(@"M C:\m.asn", Listed(read).Split(" | ")[0]);
+            }
+            finally
+            {
+                if (Directory.Exists(folder)) Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        [TestMethod]
+        public void RecentFiles_WithNowhereToKeepThem_LastAsLongAsTheProgram()
+        {
+            var recent = new RecentFiles(null);
+            recent.Add("a", module: false);
+            recent.Remove("a");
+            recent.Add("b", module: true);
+            Assert.AreEqual("M b", Listed(recent));
+            recent.Clear();
+            Assert.AreEqual(0, recent.Files.Count);
+
+            // A place that can't be written or read: a folder where the file should be.
+            string folder = Path.Combine(Path.GetTempPath(), "MiniBer.Explorer.Tests." + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(folder);
+            try
+            {
+                var blocked = new RecentFiles(folder);
+                Assert.AreEqual(0, blocked.Files.Count);
+                blocked.Add("a", module: false);
+                Assert.AreEqual("D a", Listed(blocked));
+            }
+            finally
+            {
+                Directory.Delete(folder, recursive: true);
+            }
+        }
+
+        // ---------------------------------------------------------------
         // The colors of JSON, XML and C#.
         // ---------------------------------------------------------------
 
