@@ -143,19 +143,16 @@
                         </Grid>
                     </TabItem>
                     <TabItem Header="JSON">
-                        <TextBox x:Name="JsonText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
-                                 FontFamily="Cascadia Mono, Consolas, Courier New"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                        <RichTextBox x:Name="JsonText" IsReadOnly="True" BorderThickness="0" IsVisibleChanged="OnCodeVisible"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
                     </TabItem>
                     <TabItem Header="XML">
-                        <TextBox x:Name="XmlText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
-                                 FontFamily="Cascadia Mono, Consolas, Courier New"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                        <RichTextBox x:Name="XmlText" IsReadOnly="True" BorderThickness="0" IsVisibleChanged="OnCodeVisible"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
                     </TabItem>
                     <TabItem Header="C#">
-                        <TextBox x:Name="CSharpText" IsReadOnly="True" BorderThickness="0" TextWrapping="NoWrap"
-                                 FontFamily="Cascadia Mono, Consolas, Courier New"
-                                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
+                        <RichTextBox x:Name="CSharpText" IsReadOnly="True" BorderThickness="0" IsVisibleChanged="OnCodeVisible"
+                                     VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" />
                     </TabItem>
                 </TabControl>
 

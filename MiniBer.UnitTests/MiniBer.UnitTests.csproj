@@ -53,6 +53,7 @@
     <Compile Include="..\MiniBer.Explorer\ExplorerDocument.cs" Link="Explorer\ExplorerDocument.cs" />
     <Compile Include="..\MiniBer.Explorer\TreeItem.cs" Link="Explorer\TreeItem.cs" />
     <Compile Include="..\MiniBer.Explorer\Sample.cs" Link="Explorer\Sample.cs" />
+    <Compile Include="..\MiniBer.Explorer\SyntaxColors.cs" Link="Explorer\SyntaxColors.cs" />
     <!-- What writes the C# classes, as MiniBer.Explorer compiles it in for its C# tab. -->
     <Compile Include="..\MiniBer.Generator\Emitter.cs" Link="Explorer\Emitter.cs" />
     <Compile Include="..\MiniBer.Generator\Names.cs" Link="Explorer\Names.cs" />

@@ -29,6 +29,7 @@ namespace MiniBer.Explorer
         private bool updating;
         private DecodeResult? decoded;
         private string? csharp;
+        private readonly Dictionary<RichTextBox, (string Text, CodeLanguage? Language)> code = [];
         private TreeItem? selected;
 
         public MainWindow()
@@ -233,12 +234,13 @@ namespace MiniBer.Explorer
             Tree.ItemsSource = decoded.Roots;
             ChecksList.ItemsSource = empty ? null : decoded.Checks;
             const string needsType = "Choose a type to see the value written this way.";
-            JsonText.Text = decoded.Json ?? needsType;
-            XmlText.Text = decoded.Xml ?? needsType;
+            SetCode(JsonText, decoded.Json ?? needsType, decoded.Json == null ? null : CodeLanguage.Json);
+            SetCode(XmlText, decoded.Xml ?? needsType, decoded.Xml == null ? null : CodeLanguage.Xml);
             SaveJsonItem.IsEnabled = decoded.Json != null;
             SaveXmlItem.IsEnabled = decoded.Xml != null;
             csharp = document.CSharp(type == NoType ? null : type);
-            CSharpText.Text = csharp ?? "Add ASN.1 modules to see the C# classes that MiniBer.Generator writes for them.";
+            SetCode(CSharpText, csharp ?? "Add ASN.1 modules to see the C# classes that MiniBer.Generator writes for them.",
+                csharp == null ? null : CodeLanguage.CSharp);
             SaveCSharpItem.IsEnabled = csharp != null;
             BytesTitle.Text = document.Data.Length > MostBytesShown
                 ? $"BYTES (THE FIRST {MostBytesShown} OF {document.Data.Length})"
@@ -250,6 +252,23 @@ namespace MiniBer.Explorer
 
             if (decoded.Roots.FirstOrDefault() is TreeItem root) SelectRow(root);
             else Select(null);
+        }
+
+        // A text is written in its box when the box is seen: the tabs that are not open cost nothing.
+        private void SetCode(RichTextBox box, string text, CodeLanguage? language)
+        {
+            code[box] = (text, language);
+            if (box.IsVisible) WriteCode(box);
+        }
+
+        private void OnCodeVisible(object sender, DependencyPropertyChangedEventArgs e)
+        {
+            if (sender is RichTextBox { IsVisible: true } box) WriteCode(box);
+        }
+
+        private void WriteCode(RichTextBox box)
+        {
+            if (code.Remove(box, out var waiting)) CodeDocument.Show(box, waiting.Text, waiting.Language);
         }
 
         private void OnSelected(object sender, RoutedPropertyChangedEventArgs<object> e)

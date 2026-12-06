@@ -82,6 +82,93 @@ namespace MiniBer.UnitTests
         }
 
         // ---------------------------------------------------------------
+        // The colors of JSON, XML and C#.
+        // ---------------------------------------------------------------
+
+        // Each part with a color as kind:text, in the order of the text.
+        private static string Colors(string text, CodeLanguage language)
+        {
+            var parts = SyntaxColors.Parts(text, language);
+            int end = 0;
+            foreach (var part in parts)
+            {
+                Assert.IsTrue(part.Start >= end && part.Length > 0 && part.Start + part.Length <= text.Length, "parts in order, none over another");
+                end = part.Start + part.Length;
+            }
+            return string.Join(" ", parts.Select(p => $"{p.Kind}:{text.Substring(p.Start, p.Length)}"));
+        }
+
+        [TestMethod]
+        public void Colors_OfJson()
+        {
+            Assert.AreEqual(
+                "Name:\"id\" Number:-12.5e+3 Name:\"name\" String:\"a \\\"b\\\": c\" Name:\"on\" Keyword:true Name:\"off\" Keyword:false Name:\"none\" Keyword:null Name:\"list\" Number:1 String:\"x\"",
+                Colors("{ \"id\": -12.5e+3, \"name\" : \"a \\\"b\\\": c\", \"on\": true, \"off\": false, \"none\": null, \"list\": [1, \"x\"] }", CodeLanguage.Json));
+
+            // What is not JSON has no color, and nothing fails: a word, a string that is not closed.
+            Assert.AreEqual("String:\"open", Colors("word - \"open", CodeLanguage.Json));
+            Assert.AreEqual("", Colors("", CodeLanguage.Json));
+        }
+
+        [TestMethod]
+        public void Colors_OfXml()
+        {
+            Assert.AreEqual(
+                "Name:xml Keyword:version String:\"1.0\" Comment:<!-- a <b> --> Name:Order Keyword:id String:\"7\" Keyword:xml:lang String:'en' Name:item-1 Name:item-1 Name:empty Name:Order",
+                Colors("<?xml version=\"1.0\"?><!-- a <b> --><Order id=\"7\" xml:lang='en'><item-1>text 12 \"q\"</item-1><empty/></Order>", CodeLanguage.Xml));
+
+            // Not closed: to the end of the text.
+            Assert.AreEqual("Comment:<!-- open", Colors("<!-- open", CodeLanguage.Xml));
+            Assert.AreEqual("Name:a Keyword:b String:\"open", Colors("<a b=\"open", CodeLanguage.Xml));
+        }
+
+        [TestMethod]
+        public void Colors_OfCSharp()
+        {
+            string text =
+                "#nullable enable\n" +
+                "// a \"comment\"\n" +
+                "namespace A.B\n" +
+                "{\n" +
+                "    /* over\n       lines */\n" +
+                "    public sealed partial class Signed\n" +
+                "    {\n" +
+                "        public const string Oid = \"1.2 \\\" // not a comment\";\n" +
+                "        public const long Big = 0x1FL; char c = '\\''; var v = @\"a \"\"b\"\"\nc\";\n" +
+                "        public @class Other => $\"{Oid}\";\n" +
+                "    }\n" +
+                "    enum Color { Red = 1 }\n" +
+                "}\n";
+            Assert.AreEqual(
+                "Keyword:#nullable enable Comment:// a \"comment\" Keyword:namespace " +
+                "Comment:/* over\n       lines */ " +
+                "Keyword:public Keyword:sealed Keyword:partial Keyword:class Name:Signed " +
+                "Keyword:public Keyword:const Keyword:string String:\"1.2 \\\" // not a comment\" " +
+                "Keyword:public Keyword:const Keyword:long Number:0x1FL Keyword:char String:'\\'' Keyword:var String:@\"a \"\"b\"\"\nc\" " +
+                "Keyword:public String:$\"{Oid}\" " +
+                "Keyword:enum Name:Color Number:1",
+                Colors(text, CodeLanguage.CSharp));
+
+            // Not closed: to the end of the line or of the text.
+            Assert.AreEqual("String:\"open Keyword:int", Colors("\"open\nint x", CodeLanguage.CSharp));
+            Assert.AreEqual("Comment:/* open", Colors("/* open", CodeLanguage.CSharp));
+            Assert.AreEqual("String:@\"open", Colors("@\"open", CodeLanguage.CSharp));
+            Assert.AreEqual("Comment:// last", Colors("// last", CodeLanguage.CSharp));
+            Assert.AreEqual("Keyword:#pragma x", Colors("  #pragma x", CodeLanguage.CSharp));
+            Assert.AreEqual("", Colors("a # b", CodeLanguage.CSharp));
+        }
+
+        [TestMethod]
+        public void Colors_OfWhatTheProgramWrites()
+        {
+            var document = SampleDocument();
+            var result = document.Decode(Sample.TypeName, EncodingRules.Der);
+            StringAssert.Contains(Colors(result.Json!, CodeLanguage.Json), "Name:\"version\"");
+            StringAssert.Contains(Colors(result.Xml!, CodeLanguage.Xml), "Name:Signed");
+            StringAssert.Contains(Colors(document.CSharp(Sample.TypeName)!, CodeLanguage.CSharp), "Keyword:class Name:Signed");
+        }
+
+        // ---------------------------------------------------------------
         // The C# classes of the modules.
         // ---------------------------------------------------------------
 
