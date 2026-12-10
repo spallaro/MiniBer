@@ -26,7 +26,7 @@
   },
   "scripts": {
     "build": "tsc -p tsconfig.json",
-    "test": "tsc -p tsconfig.json && node --test test/"
+    "test": "tsc -p tsconfig.json && node --test"
   },
   "devDependencies": {
     "typescript": "^5.6.0"
