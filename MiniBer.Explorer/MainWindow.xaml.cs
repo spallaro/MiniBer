@@ -423,6 +423,27 @@ namespace MiniBer.Explorer
 
         private void OnExpandAll(object sender, RoutedEventArgs e) => SetExpanded(true);
 
+        // The narrowest and the widest a column of the structure is dragged to.
+        private const double NarrowestColumn = 90, WidestColumn = 900;
+
+        private void OnTreeHeaderSized(object sender, SizeChangedEventArgs e) => PlaceColumns();
+
+        private void OnColumnDragged(object sender, System.Windows.Controls.Primitives.DragDeltaEventArgs e)
+        {
+            var column = TreeHeader.ColumnDefinitions[int.Parse((string)((FrameworkElement)sender).Tag, CultureInfo.InvariantCulture)];
+            column.Width = new GridLength(Math.Clamp(column.Width.Value + e.HorizontalChange, NarrowestColumn, WidestColumn));
+            PlaceColumns();
+        }
+
+        // Tells the rows of the structure where the columns under the titles are. The values end
+        // before the place of the bar that scrolls the rows.
+        private void PlaceColumns()
+        {
+            var widths = TreeHeader.ColumnDefinitions;
+            TreeRow.SetColumns(Tree, new TreeColumns(widths[0].Width.Value, widths[1].Width.Value, widths[2].Width.Value, widths[3].Width.Value,
+                Math.Max(0, TreeHeader.ActualWidth - SystemParameters.VerticalScrollBarWidth - 8)));
+        }
+
         private void OnCollapseAll(object sender, RoutedEventArgs e)
         {
             SetExpanded(false);

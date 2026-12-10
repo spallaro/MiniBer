@@ -81,6 +81,18 @@ namespace MiniBer.UnitTests
             Assert.ThrowsException<ArgumentNullException>(() => InputReader.FromFile(null!, out _));
         }
 
+        [TestMethod]
+        public void TreeItem_ShowsWhereItsBytesAreOnlyIfItHasBytes()
+        {
+            var inData = new TreeItem { Offset = 1234, Length = 0 };
+            Assert.AreEqual("1234", inData.OffsetText);
+            Assert.AreEqual("0", inData.LengthText);
+
+            var notInData = new TreeItem { Length = 5 };    // a default value, say: it is not written in the data
+            Assert.AreEqual("", notInData.OffsetText);
+            Assert.AreEqual("", notInData.LengthText);
+        }
+
         // ---------------------------------------------------------------
         // The C# program that uses the classes.
         // ---------------------------------------------------------------

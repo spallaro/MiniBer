@@ -33,6 +33,12 @@ namespace MiniBer.Explorer
         /// <summary>Contents octets.</summary>
         public int Length { get; init; }
 
+        /// <summary>The offset as its column shows it: empty if the value is not in the data.</summary>
+        public string OffsetText => Offset < 0 ? "" : Offset.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>The number of contents octets as its column shows it: empty if the value is not in the data.</summary>
+        public string LengthText => Offset < 0 ? "" : Length.ToString(System.Globalization.CultureInfo.InvariantCulture);
+
         public List<TreeItem> Children { get; } = [];
 
         /// <summary>What is shown of the value when its row is selected.</summary>
