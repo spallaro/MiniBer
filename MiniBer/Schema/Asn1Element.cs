@@ -366,6 +366,12 @@ namespace MiniBer.Schema
 
         public bool Equals(Asn1Null other) => true;
 
+        /// <summary>Always true: NULL has one value.</summary>
+        public static bool operator ==(Asn1Null left, Asn1Null right) => left.Equals(right);
+
+        /// <summary>Always false: NULL has one value.</summary>
+        public static bool operator !=(Asn1Null left, Asn1Null right) => !left.Equals(right);
+
         public override bool Equals(object? obj) => obj is Asn1Null;
 
         public override int GetHashCode() => 0;

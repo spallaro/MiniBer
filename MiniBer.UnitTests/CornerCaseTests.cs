@@ -418,6 +418,9 @@ namespace MiniBer.UnitTests
             Assert.AreEqual("NULL", Module("N ::= NULL").Decode(Hex("05 00"), "N").ToString().Trim());
             Assert.AreEqual("NULL", Asn1Null.Value.ToString());
             Assert.IsTrue(Asn1Null.Value.Equals(default(Asn1Null)));
+            Asn1Null one = Asn1Null.Value, other = default;
+            Assert.IsTrue(one == other);
+            Assert.IsFalse(one != other);
             Assert.IsFalse(Asn1Null.Value.Equals(5));
             Assert.AreEqual(0, Asn1Null.Value.GetHashCode());
             StringAssert.Contains(schema.Decode(Hex("31 03 02 01 05"), "Bag").ToString(), "a 5");
