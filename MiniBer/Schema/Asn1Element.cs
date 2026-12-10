@@ -153,10 +153,7 @@ namespace MiniBer.Schema
         /// </summary>
         public Asn1Element? Get(string path)
         {
-            if (path == null)
-            {
-                throw new ArgumentNullException(nameof(path));
-            }
+            Ensure.NotNull(path, nameof(path));
             Asn1Element? current = this;
             foreach (var part in path.Split('.'))
             {
@@ -282,7 +279,7 @@ namespace MiniBer.Schema
             {
                 case Asn1TypeKind.Sequence:
                 case Asn1TypeKind.Set:
-                    sb.Append("{");
+                    sb.Append('{');
                     for (int i = 0; i < Fields.Count; i++)
                     {
                         sb.Append(i == 0 ? "\n" : ",\n").Append(' ', (indent + 1) * 2).Append(Fields[i].Name).Append(' ');
@@ -292,7 +289,7 @@ namespace MiniBer.Schema
                     break;
                 case Asn1TypeKind.SequenceOf:
                 case Asn1TypeKind.SetOf:
-                    sb.Append("{");
+                    sb.Append('{');
                     for (int i = 0; i < Items.Count; i++)
                     {
                         sb.Append(i == 0 ? " " : ", ");
@@ -316,7 +313,7 @@ namespace MiniBer.Schema
                         BigInteger n => NamedValue != null ? $"{NamedValue}({n})" : n.ToString(CultureInfo.InvariantCulture),
                         string s when Kind is Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid => s,
                         string s => $"\"{s}\"",
-                        byte[] bytes => $"'{BitConverter.ToString(bytes).Replace("-", "")}'H",
+                        byte[] bytes => $"'{HexOf(bytes)}'H",
                         BitString bits => $"'{bits}'B",
                         DateTimeOffset => $"\"{TimeText}\"",
                         Node node => $"<{node.Tag}, {node.Length} bytes>",
@@ -330,6 +327,14 @@ namespace MiniBer.Schema
                     break;
             }
         }
+
+        // The bytes in hexadecimal, two digits each, with nothing between them.
+        private static string HexOf(byte[] bytes) =>
+#if NET6_0_OR_GREATER
+            Convert.ToHexString(bytes);
+#else
+            BitConverter.ToString(bytes).Replace("-", "");
+#endif
     }
 
     /// <summary>

@@ -35,10 +35,7 @@ namespace MiniBer
         /// </summary>
         public static byte[] Encode(Node node, EncodingRules rules = EncodingRules.Der)
         {
-            if (node == null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
+            Ensure.NotNull(node, nameof(node));
             var output = new List<byte>();
             Write(node, rules, output, depth: 1);
             return [.. output];
@@ -49,10 +46,7 @@ namespace MiniBer
         /// </summary>
         public static byte[] Encode(IEnumerable<Node> nodes, EncodingRules rules = EncodingRules.Der)
         {
-            if (nodes == null)
-            {
-                throw new ArgumentNullException(nameof(nodes));
-            }
+            Ensure.NotNull(nodes, nameof(nodes));
             var output = new List<byte>();
             foreach (var node in nodes)
             {

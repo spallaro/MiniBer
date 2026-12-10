@@ -73,10 +73,7 @@ namespace MiniBer.Schema
         /// <exception cref="Asn1SchemaException">Syntax error, unknown reference, invalid value.</exception>
         public static Asn1Schema Parse(IEnumerable<string> texts)
         {
-            if (texts == null)
-            {
-                throw new ArgumentNullException(nameof(texts));
-            }
+            Ensure.NotNull(texts, nameof(texts));
             var diagnostics = new List<Asn1Diagnostic>();
             var modules = new List<Asn1Module>();
             foreach (var text in texts)
@@ -178,10 +175,7 @@ namespace MiniBer.Schema
             where T : class
         {
             found = null;
-            if (name == null)
-            {
-                throw new ArgumentNullException(nameof(name));
-            }
+            Ensure.NotNull(name, nameof(name));
             int dot = name.IndexOf('.');
             if (dot > 0)
             {
@@ -1511,7 +1505,7 @@ namespace MiniBer.Schema
             /// <summary>
             /// Visits a type and the types inside it (not through references), once per pass.
             /// </summary>
-            private void Walk(Asn1Type root, Action<Asn1Type> action)
+            private static void Walk(Asn1Type root, Action<Asn1Type> action)
             {
                 var stack = new Stack<Asn1Type>();
                 stack.Push(root);

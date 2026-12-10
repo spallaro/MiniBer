@@ -69,7 +69,7 @@ namespace MiniBer.UnitTests
             var keyUsage = extensions.Single(e => e["extnID"]!.ObjectIdentifier == "2.5.29.15");
             Assert.IsTrue(keyUsage["critical"]!.Boolean);
             var bits = Rfc.Value.Decode(keyUsage["extnValue"]!.Bytes, "KeyUsage", DecodeOptions.RequireDer);
-            CollectionAssert.AreEqual(new[] { "digitalSignature", "keyCertSign" }, bits.NamedBits.ToArray());
+            CollectionAssert.AreEqual(new List<string> { "digitalSignature", "keyCertSign" }, bits.NamedBits.ToArray());
 
             var basicConstraints = extensions.Single(e => e["extnID"]!.ObjectIdentifier == "2.5.29.19");
             var bc = Rfc.Value.Decode(basicConstraints["extnValue"]!.Bytes, "BasicConstraints");
@@ -96,7 +96,8 @@ namespace MiniBer.UnitTests
             using var cert = NewCertificate();
             var expected = cert.Extensions.OfType<X509KeyUsageExtension>().Single().RawData;
 
-            var encoded = Rfc.Value.Encode("KeyUsage", new[] { "digitalSignature", "keyCertSign" });
+            string[] usage = ["digitalSignature", "keyCertSign"];
+            var encoded = Rfc.Value.Encode("KeyUsage", usage);
 
             Assert.AreEqual(Hex(expected), Hex(encoded));
             Assert.AreEqual("03 02 02 84", Hex(encoded)); // 6 bits, no trailing zero bits (X.690 11.2.2)
@@ -314,7 +315,8 @@ namespace MiniBer.UnitTests
             Decoder.Decode(unsorted, DecodeOptions.RequireDer);
             Rejected(() => schema.Decode(unsorted, "A", DecodeOptions.RequireDer), "A.attrs[1]: Not valid DER: SET OF components must be in the order of their encodings");
 
-            var encoded = schema.Encode("A", Fields(("attrs", new[] { 2, 1 })));
+            int[] attrs = [2, 1];
+            var encoded = schema.Encode("A", Fields(("attrs", attrs)));
             Assert.AreEqual("30 08 A0 06 02 01 01 02 01 02", Hex(encoded));
             schema.Decode(encoded, "A", DecodeOptions.RequireDer);
         }
@@ -327,7 +329,7 @@ namespace MiniBer.UnitTests
             // KeyUsage-like: bits a and b, written with 7 bits instead of 2 (X.690 11.2.2).
             Rejected(() => schema.Decode(Hex("03 02 01 C0"), "Flags", DecodeOptions.RequireDer), "must not end with zero bits (11.2.2)");
             Assert.AreEqual("11", schema.Decode(Hex("03 02 01 C0"), "Flags").Bits.ToString().Substring(0, 2));
-            CollectionAssert.AreEqual(new[] { "a", "b" }, schema.Decode(Hex("03 02 06 C0"), "Flags", DecodeOptions.RequireDer).NamedBits.ToArray());
+            CollectionAssert.AreEqual(new List<string> { "a", "b" }, schema.Decode(Hex("03 02 06 C0"), "Flags", DecodeOptions.RequireDer).NamedBits.ToArray());
             schema.Decode(Hex("03 01 00"), "Flags", DecodeOptions.RequireDer);
 
             // With a SIZE constraint, trailing zero bits can be needed: not checked.
@@ -397,7 +399,8 @@ namespace MiniBer.UnitTests
         {
             var schema = Small.Value;
 
-            Assert.AreEqual("30 06 02 01 01 02 01 02", Hex(schema.Encode("Ints", new[] { 1, 2 })));
+            int[] ints = [1, 2];
+            Assert.AreEqual("30 06 02 01 01 02 01 02", Hex(schema.Encode("Ints", ints)));
             var strings = schema.Decode(schema.Encode("Strings", Fields(("p", "Hi"), ("u", "città"))), "Strings");
             Assert.AreEqual("Hi", strings["p"]!.Text);
             Assert.AreEqual("città", strings["u"]!.Text);

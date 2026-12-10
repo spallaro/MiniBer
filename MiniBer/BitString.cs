@@ -13,10 +13,7 @@ namespace MiniBer
     {
         public BitString(byte[] bytes, int unusedBits)
         {
-            if (bytes == null)
-            {
-                throw new ArgumentNullException(nameof(bytes));
-            }
+            Ensure.NotNull(bytes, nameof(bytes));
             if (unusedBits < 0 || unusedBits > 7 || (bytes.Length == 0 && unusedBits != 0))
             {
                 throw new ArgumentOutOfRangeException(nameof(unusedBits));

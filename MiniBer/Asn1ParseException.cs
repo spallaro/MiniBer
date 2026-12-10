@@ -23,7 +23,7 @@ namespace MiniBer
                 innerException: inner) { }
 
 #if NET8_0_OR_GREATER
-        [Obsolete(DiagnosticId = "SYSLIB0051")]
+        [Obsolete("Serialization with a formatter is obsolete.", DiagnosticId = "SYSLIB0051")]
 #endif
         protected Asn1ParseException(
           System.Runtime.Serialization.SerializationInfo info,

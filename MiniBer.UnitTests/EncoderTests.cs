@@ -175,7 +175,7 @@ namespace MiniBer.UnitTests
             CollectionAssert.AreEqual(Hex("02 01 01"), node.Contents);
             CollectionAssert.AreEqual(Hex("30"), node.IdentifierOctets!.ToArray());
             CollectionAssert.AreEqual(Hex("03"), node.LengthOctets!.ToArray());
-            Assert.AreEqual(1, node.Nodes?.Count);
+            Assert.AreEqual(1, node.Nodes!.Count);
         }
 
         // ---------------------------------------------------------------
@@ -209,8 +209,8 @@ namespace MiniBer.UnitTests
             var outer = Decode(e);
             Assert.IsTrue(outer.IsConstructed);
             Assert.IsTrue(outer.IndefiniteLength);
-            Assert.AreEqual(3, outer.Nodes?.Count);
-            CollectionAssert.AreEqual(new[] { 1000, 1000, 500 }, outer.Nodes!.Select(n => n.Length).ToArray());
+            Assert.AreEqual(3, outer.Nodes!.Count);
+            CollectionAssert.AreEqual(new List<int> { 1000, 1000, 500 }, outer.Nodes!.Select(n => n.Length).ToArray());
             Assert.IsTrue(outer.Nodes!.All(n => !n.IsConstructed && n.LengthOctets!.Count == 3));
             CollectionAssert.AreEqual(data, outer.ReadOctetString());
         }
@@ -223,8 +223,8 @@ namespace MiniBer.UnitTests
             var e = Encoder.Encode(Node.BitString(data, unusedBits: 3), EncodingRules.Cer);
 
             var outer = Decode(e);
-            Assert.AreEqual(3, outer.Nodes?.Count);
-            CollectionAssert.AreEqual(new[] { 1000, 1000, 3 }, outer.Nodes!.Select(n => n.Length).ToArray());
+            Assert.AreEqual(3, outer.Nodes!.Count);
+            CollectionAssert.AreEqual(new List<int> { 1000, 1000, 3 }, outer.Nodes!.Select(n => n.Length).ToArray());
             Assert.AreEqual(0, outer.Nodes![0].Contents![0]);
             Assert.AreEqual(0, outer.Nodes![1].Contents![0]);
             Assert.AreEqual(3, outer.Nodes![2].Contents![0]);
@@ -383,7 +383,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(time, s[10].ReadGeneralizedTime());
             // DER and CER sort SET OF components; BER keeps the given order.
             CollectionAssert.AreEqual(
-                rules == EncodingRules.Ber ? new[] { 3, 1 } : new[] { 1, 3 },
+                rules == EncodingRules.Ber ? new List<int> { 3, 1 } : new List<int> { 1, 3 },
                 s[11].Nodes!.Select(n => n.ReadInt32()).ToArray());
             Assert.AreEqual(Tag.Context(0), s[12].Tag);
             Assert.AreEqual(42, s[12].ReadInt32());

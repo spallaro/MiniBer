@@ -30,6 +30,7 @@
 
   <ItemGroup>
     <Compile Include="..\MiniBer\Classes.cs" Link="Linked\Classes.cs" />
+    <Compile Include="..\MiniBer\Ensure.cs" Link="Linked\Ensure.cs" />
     <Compile Include="..\MiniBer\Tag.cs" Link="Linked\Tag.cs" />
     <Compile Include="..\MiniBer\UniversalTypes.cs" Link="Linked\UniversalTypes.cs" />
     <Compile Include="..\MiniBer\Schema\Asn1Lexer.cs" Link="Linked\Asn1Lexer.cs" />

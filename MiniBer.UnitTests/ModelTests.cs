@@ -41,8 +41,8 @@
 
             Assert.AreEqual(Tag.Sequence, nodes[0].Tag);
             Assert.IsTrue(nodes[0].IsConstructed);
-            Assert.AreEqual(Tag.Context(0), nodes[0].Nodes?[1].Tag);
-            Assert.IsFalse(nodes[0].Nodes?[0].IsConstructed);
+            Assert.AreEqual(Tag.Context(0), nodes[0].Nodes![1].Tag);
+            Assert.IsFalse(nodes[0].Nodes![0].IsConstructed);
         }
 
         [TestMethod]
@@ -95,7 +95,7 @@
         {
             var nodes = Decoder.Decode(Sample);
 
-            Assert.AreEqual((byte)0x03, nodes.First(Tag.Context(1), recursive: true)?.Contents?[0]);
+            Assert.AreEqual((byte)0x03, nodes.First(Tag.Context(1), recursive: true)!.Contents![0]);
             Assert.IsNull(nodes.First(Tag.Context(1)));
             Assert.IsNull(nodes.First(Tag.Boolean, recursive: true));
         }
@@ -155,7 +155,7 @@
 
             var inner = nodes[0].Nodes![0];
             data[4] = 0xBB; // changing the caller's buffer after decoding has no effect
-            Assert.AreEqual((byte)0xAA, inner.Contents?[0]);
+            Assert.AreEqual((byte)0xAA, inner.Contents![0]);
 
             inner.Contents![0] = 0xCC; // and changing Contents doesn't touch the parent
             Assert.AreEqual((byte)0xCC, inner.Contents[0]);
@@ -179,7 +179,7 @@
         {
             var nodes = Decoder.Decode(Sample);
 
-            Assert.AreEqual(16, nodes[0].Nodes?[3].Offset);
+            Assert.AreEqual(16, nodes[0].Nodes![3].Offset);
         }
     }
 }

@@ -67,10 +67,7 @@ namespace MiniBer.Schema
         public Asn1Element Decode(byte[] data, int offset, int count, Asn1Type type, DecodeOptions options, int maxDepth, int maxNodes,
             IReadOnlyDictionary<string, Asn1Type>? definedBy = null)
         {
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
+            Ensure.NotNull(type, nameof(type));
             var nodes = Decoder.Decode(data, offset, count, options, maxDepth, maxNodes);
             if (nodes.Count != 1)
             {
@@ -105,10 +102,7 @@ namespace MiniBer.Schema
         private Asn1Element Decode(Node node, Asn1Type type, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy,
             bool checkConstraints = false)
         {
-            if (node == null)
-            {
-                throw new ArgumentNullException(nameof(node));
-            }
+            Ensure.NotNull(node, nameof(node));
             var name = type.Name ?? type.ToString();
             return new SchemaDecoder(this, strict, definedBy, checkConstraints).Decode(type, node, name, name);
         }
@@ -179,12 +173,11 @@ namespace MiniBer.Schema
         /// <summary>
         /// Builds the node of a value of the given type (see Encode), to be encoded later or nested.
         /// </summary>
+#pragma warning disable CA1822 // Public: a static method would not be called on a schema any more.
         public Node ToNode(Asn1Type type, object? value)
+#pragma warning restore CA1822
         {
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
+            Ensure.NotNull(type, nameof(type));
             var name = type.Name ?? type.ToString();
             return new SchemaEncoder().Build(type, value, name);
         }
@@ -463,6 +456,14 @@ namespace MiniBer.Schema
             }
         }
 
+        // The byte written by two hexadecimal digits of a text.
+        private static byte HexByte(string hex, int index) =>
+#if NET6_0_OR_GREATER
+            byte.Parse(hex.AsSpan(index, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+#else
+            byte.Parse(hex.Substring(index, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+#endif
+
         /// <summary>
         /// The type of a contents constraint that needs nothing else to be known: OCTET STRING
         /// (CONTAINING Type), with a type that is not open.
@@ -575,7 +576,7 @@ namespace MiniBer.Schema
                 {
                     var hex = value.Text.Length % 2 == 0 ? value.Text : value.Text + "0";
                     return Enumerable.Range(0, hex.Length / 2)
-                        .Select(i => byte.Parse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture))
+                        .Select(i => HexByte(hex, i * 2))
                         .ToArray();
                 }
                 default:
@@ -1057,9 +1058,12 @@ namespace MiniBer.Schema
                 }
             }
 
+            // What a node without nodes inside is read as: never changed.
+            private static readonly Nodes NoNodes = new();
+
             private void DecodeSequence(Asn1Element element, Asn1Type t, Node n, string path, List<Asn1Element> fields)
             {
-                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
+                var children = n.Nodes ?? NoNodes;
                 var unknown = new List<Node>();
                 int i = 0;
                 var components = t.Components;
@@ -1121,7 +1125,7 @@ namespace MiniBer.Schema
 
             private void DecodeSet(Asn1Element element, Asn1Type t, Node n, string path, List<Asn1Element> decoded)
             {
-                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
+                var children = n.Nodes ?? NoNodes;
                 var found = new Dictionary<Asn1Component, Asn1Element>();
                 var unknown = new List<Node>();
                 foreach (var child in children)
@@ -1168,7 +1172,7 @@ namespace MiniBer.Schema
 
             private void DecodeOf(Asn1Element element, Asn1Type t, Node n, string path)
             {
-                var children = (IReadOnlyList<Node>?)n.Nodes ?? [];
+                var children = n.Nodes ?? NoNodes;
                 string itemName = t.ElementName ?? t.ElementType?.Name ?? t.ElementType?.ReferenceName ?? "item";
                 var items = new List<Asn1Element>(children.Count);
                 for (int i = 0; i < children.Count; i++)

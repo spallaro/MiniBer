@@ -80,8 +80,10 @@ namespace MiniBer.UnitTests
 
             // critical has DEFAULT FALSE: left out.
             Assert.AreEqual("30 0B 06 03 55 1D 0F 04 04 03 02 02 84", Hex(extension.Encode()));
-            Assert.AreEqual("2.5.29.15", PKIX1Implicit88Module.IdCeKeyUsage);
-            Assert.AreEqual("1.3.6.1.5.5.7", PKIX1Explicit88Module.IdPkix);
+            // The identifiers are constants of the classes: read, so that they are compared when the test runs.
+            string keyUsage = PKIX1Implicit88Module.IdCeKeyUsage, pkix = PKIX1Explicit88Module.IdPkix;
+            Assert.AreEqual("2.5.29.15", keyUsage);
+            Assert.AreEqual("1.3.6.1.5.5.7", pkix);
 
             var decoded = X509Extension.Decode(extension.Encode(), DecodeOptions.RequireDer);
             Assert.IsFalse(decoded.Critical);

@@ -47,7 +47,7 @@
 
             Assert.IsNotNull(searchResult[0].Contents);
 
-            Assert.IsTrue(searchResult[0].Contents?.Length == 1);
+            Assert.IsTrue(searchResult[0].Contents!.Length == 1);
 
             Assert.IsTrue(searchResult[0].Contents?[0] == 0xFF);
 
@@ -79,9 +79,9 @@
 
             Assert.IsNotNull(searchResult[0].Contents);
 
-            Assert.IsTrue(searchResult[0].Contents?.Length == 2);
+            Assert.IsTrue(searchResult[0].Contents!.Length == 2);
 
-            Assert.IsTrue(searchResult[0].Contents?.SequenceEqual<byte>([0x12, 0x34]));
+            Assert.IsTrue(searchResult[0].Contents!.SequenceEqual<byte>([0x12, 0x34]));
 
             Assert.IsTrue(searchResult[0].Class == MiniBer.Classes.ContextSpecific);
 
@@ -111,9 +111,9 @@
 
             Assert.IsNotNull(searchResult[0].Contents);
 
-            Assert.IsTrue(searchResult[0].Contents?.Length == 3);
+            Assert.IsTrue(searchResult[0].Contents!.Length == 3);
 
-            Assert.IsTrue(searchResult[0].Contents?.SequenceEqual<byte>([0xAB, 0xCD, 0xEF]));
+            Assert.IsTrue(searchResult[0].Contents!.SequenceEqual<byte>([0xAB, 0xCD, 0xEF]));
 
             Assert.IsTrue(searchResult[0].Class == MiniBer.Classes.Private);
 
@@ -143,9 +143,9 @@
 
             Assert.IsNotNull(searchResult[0].Contents);
 
-            Assert.IsTrue(searchResult[0].Contents?.Length == 3);
+            Assert.IsTrue(searchResult[0].Contents!.Length == 3);
 
-            Assert.IsTrue(searchResult[0].Contents?.SequenceEqual<byte>([0x01, 0x02, 0x03]));
+            Assert.IsTrue(searchResult[0].Contents!.SequenceEqual<byte>([0x01, 0x02, 0x03]));
 
             Assert.IsTrue(searchResult[0].Class == MiniBer.Classes.Application);
 
@@ -175,7 +175,7 @@
 
             Assert.IsNotNull(searchResult[0].Contents);
 
-            Assert.IsTrue(searchResult[0].Contents?.Length == 0);
+            Assert.IsTrue(searchResult[0].Contents!.Length == 0);
 
             Assert.IsTrue(searchResult[0].Class == MiniBer.Classes.Application);
 
@@ -218,7 +218,6 @@
 
             searchResult = nodes.Search([0x01]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -230,9 +229,9 @@
 
             Assert.IsNotNull(node.Contents);
 
-            Assert.IsTrue(node.Contents?.Length == 1);
+            Assert.IsTrue(node.Contents!.Length == 1);
 
-            Assert.IsTrue(node.Contents?.SequenceEqual<byte>([0xFF]));
+            Assert.IsTrue(node.Contents!.SequenceEqual<byte>([0xFF]));
 
             Assert.IsTrue(node.Class == MiniBer.Classes.Universal);
 
@@ -242,7 +241,6 @@
 
             searchResult = nodes.Search([0x9F, 0x1A]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -254,9 +252,9 @@
 
             Assert.IsNotNull(node.Contents);
 
-            Assert.IsTrue(node.Contents?.Length == 2);
+            Assert.IsTrue(node.Contents!.Length == 2);
 
-            Assert.IsTrue(node.Contents?.SequenceEqual<byte>([0x12, 0x34]));
+            Assert.IsTrue(node.Contents!.SequenceEqual<byte>([0x12, 0x34]));
 
             Assert.IsTrue(node.Class == MiniBer.Classes.ContextSpecific);
 
@@ -266,7 +264,6 @@
 
             searchResult = nodes.Search([0x5C]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -278,7 +275,7 @@
 
             Assert.IsNotNull(node.Contents);
 
-            Assert.IsTrue(node.Contents?.Length == 0);
+            Assert.IsTrue(node.Contents!.Length == 0);
 
             Assert.IsTrue(node.Class == MiniBer.Classes.Application);
 
@@ -288,7 +285,6 @@
 
             searchResult = nodes.Search([0xDF, 0x02]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -300,9 +296,9 @@
 
             Assert.IsNotNull(node.Contents);
 
-            Assert.IsTrue(node.Contents?.Length == 2);
+            Assert.IsTrue(node.Contents!.Length == 2);
 
-            Assert.IsTrue(node.Contents?.SequenceEqual<byte>([0xAB, 0xCD]));
+            Assert.IsTrue(node.Contents!.SequenceEqual<byte>([0xAB, 0xCD]));
 
             Assert.IsTrue(node.Class == MiniBer.Classes.Private);
 
@@ -316,7 +312,6 @@
 
             searchResult = nodes.Search([0xE1]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -328,9 +323,9 @@
 
             Assert.IsNotNull(node.Contents);
 
-            Assert.IsTrue(node.Contents?.Length == 5);
+            Assert.IsTrue(node.Contents!.Length == 5);
 
-            Assert.IsTrue(node.Contents?.SequenceEqual<byte>([0x30, 0x03, 0x02, 0x01, 0x01]));
+            Assert.IsTrue(node.Contents!.SequenceEqual<byte>([0x30, 0x03, 0x02, 0x01, 0x01]));
 
             Assert.IsTrue(node.Class == MiniBer.Classes.Private);
 
@@ -344,7 +339,6 @@
 
             searchResult = node.Nodes.Search([0x30]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -356,9 +350,9 @@
 
             Assert.IsNotNull(node2.Contents);
 
-            Assert.IsTrue(node2.Contents?.Length == 3);
+            Assert.IsTrue(node2.Contents!.Length == 3);
 
-            Assert.IsTrue(node2.Contents?.SequenceEqual<byte>([0x02, 0x01, 0x01]));
+            Assert.IsTrue(node2.Contents!.SequenceEqual<byte>([0x02, 0x01, 0x01]));
 
             Assert.IsTrue(node2.Class == MiniBer.Classes.Universal);
 
@@ -372,7 +366,6 @@
 
             searchResult = node2.Nodes.Search([0x02]);
 
-            Assert.IsNotNull(searchResult);
 
             Assert.IsTrue(searchResult.Count == 1);
 
@@ -384,9 +377,9 @@
 
             Assert.IsNotNull(node3.Contents);
 
-            Assert.IsTrue(node3.Contents?.Length == 1);
+            Assert.IsTrue(node3.Contents!.Length == 1);
 
-            Assert.IsTrue(node3.Contents?.SequenceEqual<byte>([0x01]));
+            Assert.IsTrue(node3.Contents!.SequenceEqual<byte>([0x01]));
 
             Assert.IsTrue(node3.Class == MiniBer.Classes.Universal);
 
@@ -423,7 +416,7 @@
             Test01_Check(nodes[9], 0x1B, 2);
         }
 
-        private void Test01_Check(
+        private static void Test01_Check(
             MiniBer.Node node,
             int tagNumber,
             int length)
@@ -433,7 +426,7 @@
             Assert.IsTrue(node.ContentType == MiniBer.ContentTypes.Primitive);
             Assert.IsTrue(node.Length == length);
             Assert.IsTrue(node.Contents != null);
-            Assert.IsTrue(node.Contents?.Length == 0);
+            Assert.IsTrue(node.Contents!.Length == 0);
         }
 
         [TestMethod]

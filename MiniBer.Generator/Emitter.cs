@@ -466,11 +466,14 @@ namespace MiniBer.Generator
         /// "int" or "long" for an INTEGER constraint "(lo..hi)" that fits, else null. Bounds can be
         /// numbers or INTEGER value references (e.g. "(0..maxInt)").
         /// </summary>
+        // Between the two ends of a range.
+        private static readonly string[] RangeSign = [".."];
+
         private string? RangeOf(string constraint, Asn1Module module)
         {
             var text = constraint.Trim();
-            if (!text.StartsWith("(") || !text.EndsWith(")")) return null;
-            var parts = text.Substring(1, text.Length - 2).Split(new[] { ".." }, StringSplitOptions.None);
+            if (text.Length < 2 || text[0] != '(' || text[text.Length - 1] != ')') return null;
+            var parts = text.Substring(1, text.Length - 2).Split(RangeSign, StringSplitOptions.None);
             if (parts.Length != 2) return null;
             if (Bound(parts[0].Trim(), module) is not BigInteger lo || Bound(parts[1].Trim(), module) is not BigInteger hi)
             {
@@ -562,7 +565,7 @@ namespace MiniBer.Generator
         };
 
         private static string BitsHelper(Decl flags) =>
-            flags.FullName.Substring(0, flags.FullName.Length - flags.Name.Length) + flags.Name + "Bits";
+            flags.FullName.Remove(flags.FullName.Length - flags.Name.Length) + flags.Name + "Bits";
 
         private string Fix(string code) => code.Replace("global::{ns}.", $"global::{rootNamespace}.");
 
@@ -654,7 +657,7 @@ namespace MiniBer.Generator
 
         private static string Summary(string text)
         {
-            if (text.Length > 300) text = text.Substring(0, 300) + "...";
+            if (text.Length > 300) text = text.Remove(300) + "...";
             return text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
         }
 

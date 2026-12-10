@@ -50,10 +50,7 @@ namespace MiniBer
         /// </summary>
         public static Node Create(Tag tag, byte[] contents)
         {
-            if (contents == null)
-            {
-                throw new ArgumentNullException(nameof(contents));
-            }
+            Ensure.NotNull(contents, nameof(contents));
             var node = new Node
             {
                 Class = tag.Class,
@@ -82,10 +79,7 @@ namespace MiniBer
 
         private static Node CreateConstructed(Tag tag, IEnumerable<Node> nodes, bool isSetOf)
         {
-            if (nodes == null)
-            {
-                throw new ArgumentNullException(nameof(nodes));
-            }
+            Ensure.NotNull(nodes, nameof(nodes));
             var children = new Nodes(nodes);
             if (children.Any(n => n == null))
             {
@@ -231,10 +225,7 @@ namespace MiniBer
         /// </summary>
         public static Node BitString(BitString value)
         {
-            if (value == null)
-            {
-                throw new ArgumentNullException(nameof(value));
-            }
+            Ensure.NotNull(value, nameof(value));
             var contents = new byte[value.Bytes.Length + 1];
             contents[0] = (byte)value.UnusedBits;
             Array.Copy(value.Bytes, 0, contents, 1, value.Bytes.Length);
@@ -295,10 +286,7 @@ namespace MiniBer
         /// </remarks>
         public static Node String(UniversalTypes stringType, string value)
         {
-            if (value == null)
-            {
-                throw new ArgumentNullException(nameof(value));
-            }
+            Ensure.NotNull(value, nameof(value));
             return Create(Tag.Universal(stringType), StringContents(stringType, value));
         }
 
@@ -345,10 +333,7 @@ namespace MiniBer
 
         private static byte[] OidContents(string value, bool relative)
         {
-            if (value == null)
-            {
-                throw new ArgumentNullException(nameof(value));
-            }
+            Ensure.NotNull(value, nameof(value));
             string typeName = relative ? "RELATIVE-OID" : "OBJECT IDENTIFIER";
             var parts = value.Split('.');
             var arcs = new BigInteger[parts.Length];
@@ -457,7 +442,7 @@ namespace MiniBer
             (ch >= 'A' && ch <= 'Z') ||
             (ch >= 'a' && ch <= 'z') ||
             (ch >= '0' && ch <= '9') ||
-            " '()+,-./:=?".IndexOf(ch) >= 0;
+            " '()+,-./:=?".Contains(ch);
 
         private static byte[] OneOctet(UniversalTypes stringType, string value, Func<char, bool> allowed)
         {

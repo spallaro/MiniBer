@@ -66,7 +66,7 @@
             Assert.AreEqual(1, nodes.Count);
             Assert.IsFalse(nodes[0].IndefiniteLength);
             Assert.AreEqual(128, nodes[0].Length);
-            Assert.AreEqual(128, nodes[0].Contents?.Length);
+            Assert.AreEqual(128, nodes[0].Contents!.Length);
         }
 
         [TestMethod]
@@ -147,9 +147,9 @@
                 0x01, 0x01, 0xFF]);
 
             Assert.AreEqual(2, nodes.Count);
-            Assert.AreEqual(2, nodes[0].Nodes?.Count);
-            CollectionAssert.AreEqual(new byte[] { 0x01, 0x00 }, nodes[0].Nodes?[0].Contents);
-            CollectionAssert.AreEqual(new byte[] { 0x00 }, nodes[0].Nodes?[1].Contents);
+            Assert.AreEqual(2, nodes[0].Nodes!.Count);
+            CollectionAssert.AreEqual(new byte[] { 0x01, 0x00 }, nodes[0].Nodes![0].Contents);
+            CollectionAssert.AreEqual(new byte[] { 0x00 }, nodes[0].Nodes![1].Contents);
             Assert.AreEqual(0x01, nodes[1].TagNumber);
         }
 
@@ -171,15 +171,15 @@
 
             Assert.AreEqual(1, nodes.Count);
             var outer = nodes[0];
-            Assert.AreEqual(2, outer.Nodes?.Count);
+            Assert.AreEqual(2, outer.Nodes!.Count);
 
             var octetString = outer.SearchPathFrom(0, 0);
             Assert.IsNotNull(octetString);
             Assert.IsTrue(octetString.IndefiniteLength);
-            Assert.AreEqual(2, octetString.Nodes?.Count);
-            CollectionAssert.AreEqual(new byte[] { 0x63, 0x64 }, octetString.Nodes?[1].Contents);
+            Assert.AreEqual(2, octetString.Nodes!.Count);
+            CollectionAssert.AreEqual(new byte[] { 0x63, 0x64 }, octetString.Nodes![1].Contents);
 
-            Assert.AreEqual(0x02, outer.Nodes?[1].TagNumber);
+            Assert.AreEqual(0x02, outer.Nodes![1].TagNumber);
         }
 
         [TestMethod]
@@ -190,7 +190,7 @@
             Assert.AreEqual(1, nodes.Count);
             Assert.IsTrue(nodes[0].IndefiniteLength);
             Assert.AreEqual(0, nodes[0].Length);
-            Assert.AreEqual(0, nodes[0].Contents?.Length);
+            Assert.AreEqual(0, nodes[0].Contents!.Length);
         }
 
         [TestMethod]
@@ -231,7 +231,7 @@
             var nodes = Decoder.Decode(data);
 
             Assert.AreEqual(1, nodes.Count);
-            Assert.AreEqual(expectedChildren, nodes[0].Nodes?.Count);
+            Assert.AreEqual(expectedChildren, nodes[0].Nodes!.Count);
         }
 
         [TestMethod]
@@ -272,8 +272,8 @@
 
             Assert.AreEqual(0, nodes[0].Offset);
             Assert.AreEqual(3, nodes[1].Offset);
-            Assert.AreEqual(5, nodes[1].Nodes?[0].Offset);
-            Assert.AreEqual(8, nodes[1].Nodes?[1].Offset);
+            Assert.AreEqual(5, nodes[1].Nodes![0].Offset);
+            Assert.AreEqual(8, nodes[1].Nodes![1].Offset);
             Assert.AreEqual(11, nodes[2].Offset);
         }
 

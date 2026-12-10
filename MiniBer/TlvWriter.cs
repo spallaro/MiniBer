@@ -39,10 +39,7 @@ namespace MiniBer
         /// </summary>
         internal static byte[] Length(int length)
         {
-            if (length < 0)
-            {
-                throw new ArgumentOutOfRangeException(nameof(length));
-            }
+            Ensure.NotNegative(length, nameof(length));
             if (length < 0x80)
             {
                 return [(byte)length];

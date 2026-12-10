@@ -44,7 +44,7 @@ namespace MiniBer.UnitTests
             var schema = Rfc.Value;
 
             CollectionAssert.AreEquivalent(
-                new[]
+                new List<string>
                 {
                     "PKIX1Explicit88", "PKIX1Implicit88", "CryptographicMessageSyntax2004", "AttributeCertificateVersion1",
                     "Lightweight-Directory-Access-Protocol-V3", "KerberosV5Spec2", "SNMPv2-PDU"
@@ -93,7 +93,7 @@ namespace MiniBer.UnitTests
 
             Assert.AreEqual(Asn1TypeKind.Sequence, certificate.Kind);
             CollectionAssert.AreEqual(
-                new[] { "tbsCertificate", "signatureAlgorithm", "signature" },
+                new List<string> { "tbsCertificate", "signatureAlgorithm", "signature" },
                 certificate.Components.Select(c => c.Name).ToArray());
 
             var tbs = Component(certificate, "tbsCertificate").Type.Resolve()!;
@@ -102,9 +102,9 @@ namespace MiniBer.UnitTests
             var version = Component(tbs, "version");
             Assert.AreEqual(Tag.Context(0), version.Type.Tag);
             Assert.AreEqual(Asn1TagMode.Explicit, version.Type.TagMode);
-            Assert.AreEqual("v1", version.DefaultValue?.Text);
-            Assert.AreEqual(BigInteger.Zero, version.DefaultValue?.Number);
-            CollectionAssert.AreEqual(new[] { "v1", "v2", "v3" }, version.Type.Resolve()!.NamedNumbers.Select(n => n.Name).ToArray());
+            Assert.AreEqual("v1", version.DefaultValue!.Text);
+            Assert.AreEqual(BigInteger.Zero, version.DefaultValue!.Number);
+            CollectionAssert.AreEqual(new List<string> { "v1", "v2", "v3" }, version.Type.Resolve()!.NamedNumbers.Select(n => n.Name).ToArray());
 
             var issuerUniqueId = Component(tbs, "issuerUniqueID");
             Assert.AreEqual(Asn1TagMode.Implicit, issuerUniqueId.Type.TagMode); // written IMPLICIT in an EXPLICIT module
@@ -115,7 +115,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(Tag.Context(3), extensions.Type.Tag);
             Assert.AreEqual(Asn1TagMode.Explicit, extensions.Type.TagMode);
             var extension = extensions.Type.Resolve()!.ElementType!.Resolve()!;
-            Assert.AreEqual("FALSE", Component(extension, "critical").DefaultValue?.Text);
+            Assert.AreEqual("FALSE", Component(extension, "critical").DefaultValue!.Text);
         }
 
         [TestMethod]
@@ -195,7 +195,7 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(Asn1TagMode.Implicit, bindResponse.TagMode);
             Assert.IsTrue(bindResponse.IsExtensible);
             CollectionAssert.AreEqual(
-                new[] { "resultCode", "matchedDN", "diagnosticMessage", "referral", "serverSaslCreds" },
+                new List<string> { "resultCode", "matchedDN", "diagnosticMessage", "referral", "serverSaslCreds" },
                 bindResponse.Components.Select(c => c.Name).ToArray());
 
             var resultCode = Component(bindResponse, "resultCode").Type;
@@ -260,7 +260,7 @@ namespace MiniBer.UnitTests
                 END");
 
             var s = schema.GetType("S");
-            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3 }, s.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
+            CollectionAssert.AreEqual(new List<int> { 0, 1, 2, 3 }, s.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
             Assert.AreEqual(Asn1TagMode.Implicit, Component(s, "a").Type.TagMode);
             Assert.AreEqual(Asn1TagMode.Explicit, Component(s, "b").Type.TagMode); // untagged CHOICE
             Assert.AreEqual(Asn1TagMode.Explicit, Component(s, "c").Type.TagMode); // reference to an untagged CHOICE
@@ -268,7 +268,7 @@ namespace MiniBer.UnitTests
 
             // The CHOICE inside is tagged too.
             var b = Component(s, "b").Type;
-            CollectionAssert.AreEqual(new[] { 0, 1 }, b.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
+            CollectionAssert.AreEqual(new List<int> { 0, 1 }, b.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
 
             // A tag written on a root component disables automatic tagging.
             var t = schema.GetType("T");
@@ -286,12 +286,12 @@ namespace MiniBer.UnitTests
                 END");
 
             var derived = schema.GetType("Derived");
-            CollectionAssert.AreEqual(new[] { "first", "a", "b", "last" }, derived.Components.Select(c => c.Name).ToArray());
-            CollectionAssert.AreEqual(new[] { 0, 1, 2, 3 }, derived.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
+            CollectionAssert.AreEqual(new List<string> { "first", "a", "b", "last" }, derived.Components.Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(new List<int> { 0, 1, 2, 3 }, derived.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
 
             // Base keeps its own tags.
             var b = schema.GetType("Base");
-            CollectionAssert.AreEqual(new[] { 0, 1, 2 }, b.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
+            CollectionAssert.AreEqual(new List<int> { 0, 1, 2 }, b.Components.Select(c => c.Type.Tag!.Value.Number).ToArray());
         }
 
         [TestMethod]
@@ -303,7 +303,7 @@ namespace MiniBer.UnitTests
                 END").GetType("E");
 
             CollectionAssert.AreEqual(
-                new[] { "a(0)", "b(5)", "c(1)", "d(6)" },
+                new List<string> { "a(0)", "b(5)", "c(1)", "d(6)" },
                 e.NamedNumbers.Select(n => n.ToString()).ToArray());
             Assert.IsTrue(e.NamedNumbers.Single(n => n.Name == "d").IsExtensionAddition);
         }
@@ -357,7 +357,7 @@ namespace MiniBer.UnitTests
                 }
                 END");
 
-            CollectionAssert.AreEqual(new[] { "a", "b" }, schema.GetType("S").Components.Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(new List<string> { "a", "b" }, schema.GetType("S").Components.Select(c => c.Name).ToArray());
         }
 
         [TestMethod]
