@@ -40,7 +40,7 @@
     <PackageId>MiniBer</PackageId>
     <Description>Versatile ASN.1 parser and encoder for .NET (BER/DER/CER/TLV).</Description>
     <PackageLicenseExpression>MIT</PackageLicenseExpression>
-    <Version>4.3.1</Version>
+    <Version>4.4.0</Version>
     <PackageProjectUrl>https://github.com/spallaro/MiniBer</PackageProjectUrl>
     <RepositoryUrl>https://github.com/spallaro/MiniBer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
