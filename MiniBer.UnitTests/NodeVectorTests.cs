@@ -52,7 +52,7 @@ namespace MiniBer.UnitTests
             var output = new List<string>();
             foreach (string line in lines)
             {
-                if (line.StartsWith("#", StringComparison.Ordinal))
+                if (line.Length > 0 && line[0] == '#')
                 {
                     output.Add(line);
                 }
@@ -344,17 +344,38 @@ namespace MiniBer.UnitTests
                 int star = token.IndexOf('*');
                 if (star >= 0)
                 {
-                    byte value = byte.Parse(token.Substring(0, star), NumberStyles.HexNumber, CultureInfo.InvariantCulture);
-                    int count = int.Parse(token.Substring(star + 1), CultureInfo.InvariantCulture);
+                    byte value = (byte)Number(token, 0, star, 16);
+                    int count = Number(token, star + 1, token.Length - star - 1, 10);
                     for (int i = 0; i < count; i++) bytes.Add(value);
                     continue;
                 }
                 for (int i = 0; i < token.Length; i += 2)
                 {
-                    bytes.Add(byte.Parse(token.Substring(i, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+                    bytes.Add((byte)Number(token, i, 2, 16));
                 }
             }
             return [.. bytes];
+        }
+
+        /// <summary>The number written in a part of a text, in base 10 or 16.</summary>
+        private static int Number(string text, int start, int length, int radix)
+        {
+            if (length <= 0 || start + length > text.Length)
+            {
+                throw new FormatException("A number was expected.");
+            }
+            int value = 0;
+            for (int i = start; i < start + length; i++)
+            {
+                char ch = text[i];
+                int digit = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : radix;
+                if (digit >= radix)
+                {
+                    throw new FormatException("A number was expected.");
+                }
+                value = checked(value * radix + digit);
+            }
+            return value;
         }
 
         private static byte[] Hex(object item) => Hex(((string)item).Split('.'));
@@ -391,7 +412,7 @@ namespace MiniBer.UnitTests
                 {
                     if (text[pos] == '\\')
                     {
-                        sb.Append((char)int.Parse(text.Substring(pos + 2, 4), NumberStyles.HexNumber, CultureInfo.InvariantCulture));
+                        sb.Append((char)Number(text, pos + 2, 4, 16));
                         pos += 6;
                     }
                     else
@@ -410,7 +431,7 @@ namespace MiniBer.UnitTests
         private static Tag TagOf(object item)
         {
             string text = (string)item;
-            int number = int.Parse(text.Substring(1), CultureInfo.InvariantCulture);
+            int number = Number(text, 1, text.Length - 1, 10);
             switch (text[0])
             {
                 case 'U': return new Tag(Classes.Universal, number);

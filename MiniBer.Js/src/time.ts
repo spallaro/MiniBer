@@ -66,13 +66,24 @@ export class Asn1Time {
         const text = `${pad(whole.getUTCFullYear(), 4)}-${pad(whole.getUTCMonth() + 1, 2)}-${pad(whole.getUTCDate(), 2)}` +
             `T${pad(whole.getUTCHours(), 2)}:${pad(whole.getUTCMinutes(), 2)}:${pad(whole.getUTCSeconds(), 2)}`;
         const fraction = this.fractionTicks;
-        return text + (fraction === 0 ? "" : "." + pad(fraction, 7).replace(/0+$/, "")) + "Z";
+        return text + (fraction === 0 ? "" : "." + fractionDigits(fraction)) + "Z";
     }
 }
 
 function floorDiv(a: bigint, b: bigint): bigint {
     const q = a / b;
     return a % b !== 0n && a < 0n ? q - 1n : q;
+}
+
+/**
+ * The fraction of a second, given in ticks, as its digits without the zeros at the end.
+ * @internal
+ */
+export function fractionDigits(fractionTicks: number): string {
+    const digits = pad(fractionTicks, 7);
+    let end = digits.length;
+    while (end > 0 && digits[end - 1] === "0") end--;
+    return digits.substring(0, end);
 }
 
 /** @internal */

@@ -1365,12 +1365,14 @@ Release builds are deterministic and carry Source Link (`Directory.Build.props`)
 The repository is analyzed with a local SonarQube (project key `MiniBer`), including test coverage. From PowerShell, with an analysis token in `$token`:
 
 ```powershell
-dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml" /d:sonar.coverage.exclusions="MiniBer.Examples/**,MiniBer.Explorer/**"
+dotnet-sonarscanner begin /k:"MiniBer" /n:"MiniBer" /d:sonar.host.url="http://localhost:9000" /d:sonar.token="$token" /d:sonar.cs.vscoveragexml.reportsPaths="MiniBer.UnitTests/bin/**/TestResults/coverage.xml" /d:sonar.javascript.lcov.reportPaths="MiniBer.Js/lcov.info" /d:sonar.coverage.exclusions="MiniBer.Examples/**,MiniBer.Explorer/**,MiniBer.Js/test/**"
 dotnet build MiniBer.sln --no-incremental
 dotnet test MiniBer.sln --no-build -- --coverage --coverage-output-format xml --coverage-output coverage.xml
 dotnet-sonarscanner end /d:sonar.token="$token"
 ```
 
 `MiniBer.Examples` is left out of the coverage: it is a demo program, run by hand, not code under test. So is `MiniBer.Explorer`: what it does without a window is tested (`ExplorerTests.cs`), but those sources are compiled into the test assembly, which the coverage does not measure.
+
+The coverage of `MiniBer.Js` comes from its own tests: run `npm run coverage` in that folder first, which writes `MiniBer.Js/lcov.info` (it needs Node.js 22).
 
 From Git Bash, set `MSYS_NO_PATHCONV=1` first: otherwise arguments like `/k:` are turned into paths.

@@ -8,7 +8,7 @@ import { constructedContents } from "./encoder.js";
 import { Asn1ParseError } from "./errors.js";
 import { ByteWriter, DEFAULT_MAX_DEPTH, forMessage, hex2, hexOf, noBytes, sameBytes } from "./internal.js";
 import { Tag } from "./tag.js";
-import { Asn1Time, buildTime, pad } from "./time.js";
+import { Asn1Time, buildTime, fractionDigits, pad } from "./time.js";
 import { identifierOctets, lengthOctets } from "./tlvWriter.js";
 import { readNodes } from "./tlvReader.js";
 import { Classes, ContentTypes, DecodeOptions, EncodingRules, UniversalTypes, enumName, isStringType } from "./types.js";
@@ -929,7 +929,7 @@ export class Node {
         let text = pad(utc.getUTCFullYear(), 4) + monthToSecond(utc);
         const fraction = time.fractionTicks;
         if (fraction !== 0) {
-            text += "." + pad(fraction, 7).replace(/0+$/, "");
+            text += "." + fractionDigits(fraction);
         }
         return Node.string(UniversalTypes.GeneralizedTime, text + "Z");
     }
@@ -1330,7 +1330,7 @@ function trimWhiteSpace(text: string): string {
 
 // A decimal number: a sign, digits with a point somewhere, an exponent. Null if the text is not one.
 function parseDecimal(text: string): number | null {
-    if (/^[+-]?([0-9]+\.?[0-9]*|\.[0-9]+)([eE][+-]?[0-9]+)?$/.test(text)) {
+    if (isDecimal(text)) {
         return Number(text);
     }
     // The names .NET takes for the values that are not numbers.
@@ -1340,6 +1340,32 @@ function parseDecimal(text: string): number | null {
         case "nan": case "+nan": case "-nan": return Number.NaN;
         default: return null;
     }
+}
+
+// Whether the text is a sign, digits with a point somewhere among them, and an exponent; the
+// digits are the only part that must be there.
+function isDecimal(text: string): boolean {
+    const isDigit = (index: number) => {
+        const ch = text.charCodeAt(index);
+        return ch >= 0x30 && ch <= 0x39;
+    };
+    const isSign = (index: number) => text[index] === "+" || text[index] === "-";
+    let pos = 0;
+    if (isSign(pos)) pos++;
+    let digits = 0;
+    while (isDigit(pos)) { pos++; digits++; }
+    if (text[pos] === ".") {
+        pos++;
+        while (isDigit(pos)) { pos++; digits++; }
+    }
+    if (digits === 0) return false;
+    if (text[pos] === "e" || text[pos] === "E") {
+        pos++;
+        if (isSign(pos)) pos++;
+        if (!isDigit(pos)) return false;
+        while (isDigit(pos)) pos++;
+    }
+    return pos === text.length;
 }
 
 function scaleByPowerOfTwo(value: number, power: number): number {
