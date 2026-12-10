@@ -77,6 +77,8 @@
     <None Update="Asn1Modules\Rfc5911\*.asn" CopyToOutputDirectory="PreserveNewest" />
     <None Update="Asn1Modules\Rfc5083\*.asn" CopyToOutputDirectory="PreserveNewest" />
     <None Include="TestData\*" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Read by SchemaVectorTests as a file, too. -->
+    <None Include="TestModules\*.asn" CopyToOutputDirectory="PreserveNewest" />
     <!-- The two changelogs, for ChangelogTests. -->
     <None Include="..\CHANGELOG.md" Link="Changelogs\CHANGELOG.md" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\CHANGELOG-NUGET.md" Link="Changelogs\CHANGELOG-NUGET.md" CopyToOutputDirectory="PreserveNewest" />

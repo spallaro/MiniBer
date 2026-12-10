@@ -2,7 +2,7 @@
 
 ASN.1 parser and encoder (BER/DER/CER, and any TLV made the same way), written in TypeScript and published as JavaScript with its type declarations. It is the same library as [MiniBer for .NET](https://github.com/spallaro/MiniBer#readme), and it is tested on the same data: what one makes of some bytes, the other does too.
 
-**In development.** This first part has the nodes: decoding, reading values, building, encoding, the strict DER and CER rules. ASN.1 modules, decoding with a schema, JSON and XML are in the .NET library and not here yet.
+**In development.** It has the nodes (decoding, reading values, building, encoding, the strict DER and CER rules) and the ASN.1 modules: reading them, decoding and encoding by type and component name, constraints, classes and open types. JSON, XML and the generated types are in the .NET library and not here yet.
 
 * No dependencies.
 * ES modules only.
@@ -96,9 +96,74 @@ Nodes don't change once made. To change a tree, build the new one from the old: 
 
 DER and CER sort the components of a SET by tag and those of a SET OF by encoding, write strings in the primitive form (CER: in segments of 1000 octets when longer) and lengths as each requires. BER keeps decoded nodes in the form they had.
 
+## ASN.1 modules
+
+```ts
+import { Asn1Schema, DecodeOptions } from "miniber";
+
+const schema = Asn1Schema.parse(`
+    Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+        Order ::= SEQUENCE {
+            number   INTEGER (1..99999),
+            customer UTF8String,
+            ship-to  UTF8String OPTIONAL,
+            urgent   BOOLEAN DEFAULT FALSE,
+            lines    SEQUENCE OF Line
+        }
+        Line ::= SEQUENCE { item UTF8String, quantity INTEGER { one(1), dozen(12) } }
+    END`);
+
+const data = schema.encode("Order", {
+    number: 1042,
+    customer: "Ada",
+    shipTo: "Via Roma 1",                 // ship-to: hyphens and case don't count in the names of members
+    lines: [{ item: "pen", quantity: "dozen" }],
+});                                       // DER; urgent is left out, as its DEFAULT
+
+const order = schema.decode(data, "Order", DecodeOptions.RequireDer);
+order.field("number")!.integer;           // 1042n
+order.field("number")!.number;            // 1042
+order.get("ship-to")!.text;               // "Via Roma 1"
+order.field("urgent")!.isDefault;         // true: not in the data
+order.get("lines")!.items[0]!.field("quantity")!.namedValue;   // "dozen"
+order.toString();                         // the value in ASN.1 notation, for debugging
+```
+
+`Asn1Schema.parse` takes the text of one or more modules, which can import from each other, and throws `Asn1SchemaError` (with `moduleName`, `line` and `column`) for one that is not valid. What it can't use is not an error: `schema.diagnostics` lists it. The schema gives what it read: `modules`, and `getType`, `getValue`, `getClass`, `getObject`, `getObjectSet` by `"Name"` or `"Module.Name"` (the `tryGet` ones return `null` instead of throwing).
+
+`schema.decode(data, type, options)` gives an `Asn1Element`: `kind`, `value`, `fields` (SEQUENCE and SET, with the DEFAULT values of absent components), `items` (SEQUENCE OF and SET OF), `choice` and `chosen` (CHOICE), `namedValue` and `namedBits`, `unknownExtensions`, and the `node` it came from. `field(name)` gives a component and `get("a.b.c")` one further down; `boolean`, `integer`, `number`, `text`, `bytes`, `bits`, `real`, `objectIdentifier`, `time` and `timeOfDay` read the value, and throw `TypeError` when the element is of another kind. With `RequireDer` or `RequireCer` the rules that need the schema are checked too: DEFAULT values not encoded, SET in tag order, the contents of implicitly tagged values. `CheckConstraints` checks the constraints: value ranges, sizes, permitted alphabets, `WITH COMPONENTS`, contained subtypes.
+
+`schema.encode(type, value, rules, checkConstraints)` takes plain values:
+
+| ASN.1 | Value |
+|-------|-------|
+| BOOLEAN | `boolean` |
+| INTEGER, ENUMERATED | `bigint`, a `number` that is a safe integer, or the name of a named number or item |
+| The character strings, OBJECT IDENTIFIER, RELATIVE-OID | `string` |
+| OCTET STRING | `Uint8Array` |
+| BIT STRING | `BitString`, `Uint8Array`, or an array with the names of the bits set |
+| UTCTime, GeneralizedTime | `Asn1Time` or `Date` |
+| REAL | `number` |
+| NULL | `null` |
+| SEQUENCE, SET | an object or a `Map` of names and values; `Asn1Fields` to carry unknown extensions too |
+| SEQUENCE OF, SET OF | an array, or any iterable |
+| CHOICE | `new Asn1Choice("alternative", value)`, or an object with that one member |
+| ANY, open types | a `Node`, or its encoding as `Uint8Array` |
+
+A decoded `Asn1Element` can stand for any value, so a decoded value is changed by giving `encode` an object with the elements to keep and the new values. `schema.encodeElement(element)` encodes one again, `schema.toNode(type, value)` gives the node instead of the bytes, and `schema.decodeNode(node, type)` decodes a node already read.
+
+Information object classes, objects and object sets (X.681), parameterized types (X.683) and table constraints (X.682) are read: a value whose type depends on another component, like the value of an X.509 extension, is decoded with the type its object set gives for it, and found in `definedValue`; so is the value inside an `OCTET STRING (CONTAINING Type)`. For the older `ANY DEFINED BY`, give the types in `definedBy`:
+
+```ts
+const element = schema.decode(data, "AlgorithmIdentifier", {
+    definedBy: { "1.2.840.113549.1.1.10": schema.getType("RSASSA-PSS-params") },
+});
+element.field("parameters")!.definedValue;
+```
+
 ## Names, compared with .NET
 
-The library is the .NET one, with the names JavaScript expects: `Decoder.Decode` is `decode`, `Encoder.Encode` is `encode`, methods and properties begin with a lower-case letter. `Node.Class` is `tagClass`, `nodes[0]` is `nodes.get(0)`, `nodes.Count` is `nodes.length`, `TryParseSubNodes(out nodes)` returns the nodes or `null`, `byte[]` is `Uint8Array`, `BigInteger` is `bigint`, `DateTimeOffset` is `Asn1Time`, and `Asn1ParseException` is `Asn1ParseError`. Error messages are the same, word for word.
+The library is the .NET one, with the names JavaScript expects: `Decoder.Decode` is `decode`, `Encoder.Encode` is `encode`, methods and properties begin with a lower-case letter. `Node.Class` is `tagClass`, `nodes[0]` is `nodes.get(0)`, `nodes.Count` is `nodes.length`, `TryParseSubNodes(out nodes)` returns the nodes or `null`, `byte[]` is `Uint8Array`, `BigInteger` is `bigint`, `DateTimeOffset` is `Asn1Time`, and `Asn1ParseException` is `Asn1ParseError`. With a schema, `element["name"]` is `element.field("name")`, `Int32` and `Int64` are `number`, `ObjectIdentifier` values are strings, a dictionary is an object or a `Map`, `Asn1SchemaException` is `Asn1SchemaError`, and a value that doesn't fit its type throws `TypeError` or `RangeError` where .NET throws `ArgumentException`. Error messages about the data and the modules are the same, word for word.
 
 ## Building and testing
 
@@ -107,7 +172,7 @@ npm install
 npm test
 ```
 
-`npm install` gets the TypeScript compiler, the only thing needed to build. `npm test` compiles the sources to `dist` and runs the tests, which read `../MiniBer.UnitTests/TestData/NodeVectors.txt`: about 1,300 cases, data to decode and nodes to build, each with what the .NET library makes of it. The .NET tests check that file against the .NET library, these against this one.
+`npm install` gets the TypeScript compiler, the only thing needed to build. `npm test` compiles the sources to `dist` and runs the tests, which read two files of `../MiniBer.UnitTests/TestData`. `NodeVectors.txt` has about 1,300 cases, data to decode and nodes to build, each with what the .NET library makes of it. `SchemaVectors.txt` has ASN.1 modules (those of the RFCs in `../MiniBer.UnitTests/Asn1Modules`, and some written for the purpose) with what is read in them, and 165 values to decode with them, a certificate and a CMS message among them, with the decoded value or the error and its encodings. The .NET tests check those files against the .NET library, these against this one.
 
 ## License
 
