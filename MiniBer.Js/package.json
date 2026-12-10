@@ -1,0 +1,34 @@
+{
+  "name": "miniber",
+  "version": "0.1.0",
+  "description": "ASN.1 parser and encoder for JavaScript and TypeScript (BER/DER/CER/TLV).",
+  "license": "MIT",
+  "author": "Sebastiano Pallaro",
+  "homepage": "https://github.com/spallaro/MiniBer",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/spallaro/MiniBer.git",
+    "directory": "MiniBer.Js"
+  },
+  "keywords": ["asn1", "asn.1", "ber", "der", "cer", "tlv", "x690"],
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "types": "./dist/index.d.ts",
+  "files": ["dist", "README.md", "LICENSE"],
+  "sideEffects": false,
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "tsc -p tsconfig.json && node --test test/"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

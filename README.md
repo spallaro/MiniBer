@@ -1326,6 +1326,12 @@ Other changes of behavior:
 
 It starts empty; Help has a sample to open, a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--sample` opens the sample, and `--select 7` selects the value that starts at that offset of the data, `--tab C#` shows one of the tabs. `--about` opens the About window. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
 
+## MiniBer for JavaScript and TypeScript
+
+`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is in development: for now it has the nodes (chapters 1 to 10 of the guide: decoding, reading values, strict DER and CER, building and encoding), not yet the ASN.1 modules. Its guide is in [MiniBer.Js/README.md](MiniBer.Js/README.md).
+
+The two libraries are tested on the same data. `MiniBer.UnitTests/TestData/NodeVectors.txt` holds about 1,300 cases, data to decode and nodes to build, each followed by what comes of it: nodes, values, encodings in BER, DER and CER, errors with their messages. `NodeVectorTests.cs` checks the file against the .NET library, and the tests of `MiniBer.Js` (`npm test`, in its folder) against the JavaScript one. After adding cases, the .NET tests write the results again when they run with the environment variable `MINIBER_WRITE_VECTORS` set to the path of the file.
+
 ## Examples and tests
 
 `MiniBer.Examples` is a console program with one example per chapter of the guide (`dotnet run --project MiniBer.Examples -f net8.0`). Its output is in `MiniBer.Examples/expected-output.txt`: run it with `-- --verify expected-output.txt` to compare, and with `-- --write expected-output.txt` after changing the examples.
