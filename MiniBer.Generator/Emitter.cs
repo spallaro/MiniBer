@@ -64,6 +64,8 @@ namespace MiniBer.Generator
         public CsType Type = null!;
         public bool Optional;
         public string? DefaultLiteral;
+        /// <summary>The component has a DEFAULT, with or without a C# literal for it.</summary>
+        public bool HasDefault;
 
         // A value whose type is found when decoding (in an object set, or in a contents constraint):
         // the property that gives it decoded, its type (null: object, the type depends on the data),
@@ -223,6 +225,7 @@ namespace MiniBer.Generator
                             Type = type,
                             Optional = c.IsOptional || c.IsExtensionAddition || (c.DefaultValue != null && DefaultLiteral(type, c) == null),
                             DefaultLiteral = c.DefaultValue != null ? DefaultLiteral(type, c) : null,
+                            HasDefault = c.DefaultValue != null,
                         };
                         decl.Members.Add(member);
                         if (c.Name.Length > 0)
@@ -808,7 +811,10 @@ namespace MiniBer.Generator
             int i = 0;
             foreach (var m in decl.Members)
             {
-                w.Line($"if (e[{Names.Literal(m.Asn1Name)}] is {{ }} f{i}) r.{m.CsName} = {FromElement($"f{i}", m.Type)};");
+                // An absent component with a DEFAULT that the library can't give as a value (one of a REAL, of a NULL,
+                // of a SEQUENCE) has an element without a value: the property is left as it is.
+                string given = m.HasDefault ? $" && (!f{i}.IsDefault || f{i}.Value != null)" : "";
+                w.Line($"if (e[{Names.Literal(m.Asn1Name)}] is {{ }} f{i}{given}) r.{m.CsName} = {FromElement($"f{i}", m.Type)};");
                 if (m.DecodedName != null)
                 {
                     string holder = $"global::{rootNamespace}.{Holder}";

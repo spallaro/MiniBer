@@ -371,6 +371,24 @@ function defaultValueOf(type: Asn1Type | null, value: Asn1Value): { value: Defau
         case Asn1TypeKind.ObjectIdentifier:
             return plain(value.objectIdentifier);
         case Asn1TypeKind.BitString: {
+            if (value.kind === Asn1ValueKind.HexString) {
+                return plain(new BitString(hexBytes(value.text), value.text.length % 2 * 4));
+            }
+            if (value.kind === Asn1ValueKind.Braces) {
+                // { read, write }: the bits with those names (X.680 22.13), up to the last one.
+                const positions: number[] = [];
+                for (const item of value.elements) {
+                    const bit = item.kind === Asn1ValueKind.Identifier ? type.namedNumbers.find(x => x.name === item.text) : undefined;
+                    if (bit === undefined || bit.number < 0n || bit.number > maxDefaultBit) return plain(null);
+                    positions.push(Number(bit.number));
+                }
+                const last = Math.max(...positions);
+                const named = new Uint8Array(positions.length === 0 ? 0 : (last >> 3) + 1);
+                for (const position of positions) {
+                    named[position >> 3]! |= 0x80 >> (position % 8);
+                }
+                return plain(new BitString(named, positions.length === 0 ? 0 : 7 - last % 8));
+            }
             if (value.kind !== Asn1ValueKind.BinaryString) {
                 return plain(null);
             }
@@ -385,16 +403,33 @@ function defaultValueOf(type: Asn1Type | null, value: Asn1Value): { value: Defau
             if (value.kind !== Asn1ValueKind.HexString) {
                 return plain(null);
             }
-            const hex = value.text.length % 2 === 0 ? value.text : value.text + "0";
-            const bytes = new Uint8Array(hex.length / 2);
-            for (let i = 0; i < bytes.length; i++) {
-                bytes[i] = Number.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
-            }
-            return plain(bytes);
+            return plain(hexBytes(value.text));
         }
+        case Asn1TypeKind.CharacterString:
+            return plain(value.kind === Asn1ValueKind.String ? value.text : null);
         default:
             return plain(null);
     }
+}
+
+// A named bit of a DEFAULT written by names is not looked for further than this.
+const maxDefaultBit = 65535n;
+
+/** The bytes of 'hex digits'H: an odd digit at the end is the high half of a byte. */
+function hexBytes(digits: string): Uint8Array {
+    const hex = digits.length % 2 === 0 ? digits : digits + "0";
+    const bytes = new Uint8Array(hex.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = Number.parseInt(hex.substring(i * 2, i * 2 + 2), 16);
+    }
+    return bytes;
+}
+
+/** The names of the bits that are set, among those the type names. */
+function namedBitsOf(type: Asn1Type, bits: BitString): string[] {
+    return type.namedNumbers
+        .filter(x => x.number >= 0n && x.number < BigInt(bits.length) && bits.get(Number(x.number)))
+        .map(x => x.name);
 }
 
 function withoutZerosAtEnd(bits: string): string {
@@ -954,9 +989,7 @@ function readPrimitive(target: Asn1Element, t: Asn1Type, n: Node): void {
         case Asn1TypeKind.BitString: {
             const bits = n.readBitString();
             element.value = bits;
-            element.namedBits = t.namedNumbers
-                .filter(x => x.number >= 0n && x.number < BigInt(bits.length) && bits.get(Number(x.number)))
-                .map(x => x.name);
+            element.namedBits = namedBitsOf(t, bits);
             break;
         }
         case Asn1TypeKind.OctetString:
@@ -1007,6 +1040,9 @@ function defaultElement(c: Asn1Component): Asn1Element {
     const found = defaultValueOf(definition, c.defaultValue!);
     element.value = found.value;
     element.namedValue = found.named;
+    if (definition !== null && found.value instanceof BitString) {
+        element.namedBits = namedBitsOf(definition, found.value);
+    }
     return made;
 }
 

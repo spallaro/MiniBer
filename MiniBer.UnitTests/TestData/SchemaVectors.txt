@@ -8847,6 +8847,7 @@ module Demo oid=- tags=Explicit extensible=no
     flags '1'B
   }
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 3003020105
 ber: 3003020105
@@ -8866,6 +8867,7 @@ xml.der: 3003020105
     ok FALSE,
     flags '1'B
   }
+bits Rec.flags: read
 default Rec.flags
 der: 3003020105
 ber: 3003020105
@@ -8889,6 +8891,7 @@ error: Rec.ok: Not valid DER: a value equal to the DEFAULT must not be encoded (
     ok TRUE,
     flags '1'B
   }
+bits Rec.flags: read
 default Rec.flags
 der: 30060201050101FF
 ber: 30060201050101FF
@@ -8966,6 +8969,7 @@ error: Rec.flags: Not valid DER: a BIT STRING with named bits must not end with 
     name "abc"
   }
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 300A020105A0050C03616263
 ber: 300A020105A0050C03616263
@@ -8989,6 +8993,7 @@ xml.der: 300A020105A0050C03616263
     when "20261211083000Z"
   }
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 3014020105810F32303236313231313038333030305A
 ber: 3014020105810F32303236313231313038333030305A
@@ -9013,6 +9018,7 @@ xml.der: 3014020105810F32303236313231313038333030305A
   }
 unknown Rec: [7]
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 300B020105A503020107870100
 ber: 300B020105A503020107870100
@@ -9036,6 +9042,7 @@ xml.der: 3008020105A503020107
   }
 unknown Rec: [7]
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 3006020105870100
 ber: 3006020105870100
@@ -9062,6 +9069,7 @@ error: Rec.name: the explicit tag [0] must hold exactly one value (offset 5).
     flags '1'B
   }
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 3003020105
 ber: 3003020105
@@ -9084,6 +9092,7 @@ error: Not valid DER: lengths must use the definite form (10.1) (offset 0).
     flags '1'B
   }
 default Rec.ok
+bits Rec.flags: read
 default Rec.flags
 der: 3003020105
 ber: 3003020105
@@ -9530,6 +9539,7 @@ error: Any.e: the value is not an item of ENUMERATED { x(1), y(2) } (offset 0).
     flags '1'B
   }
 default Any.t.ok
+bits Any.t.flags: read
 default Any.t.flags
 der: A0053003020101
 ber: A0053003020101
@@ -11832,3 +11842,257 @@ xml: <S>xy</S>
 xml.der: 0C027879
 > xml none NoSuchType <a/>
 error: no such type
+#
+# Components with a DEFAULT, absent: the value of the DEFAULT, in the ways it can be written.
+> text
+| Def DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+|   Rights ::= BIT STRING { read(0), write(1), run(2) }
+|   Entry ::= SEQUENCE { id INTEGER, rights Rights DEFAULT '1'B, others Rights DEFAULT { read, run }, none Rights DEFAULT { },
+|     bad Rights DEFAULT { fly }, mask BIT STRING DEFAULT 'A'H, key OCTET STRING DEFAULT '0AF'H, note UTF8String DEFAULT "none",
+|     weight REAL DEFAULT 0, inner Inner DEFAULT { flag TRUE }, nothing NULL DEFAULT NULL }
+|   Inner ::= SEQUENCE { flag BOOLEAN }
+| END
+diagnostics: 0
+module Def oid=- tags=Automatic extensible=no
+  type Entry ::= SEQUENCE { id [0] IMPLICIT INTEGER, rights [1] IMPLICIT Rights DEFAULT '1'B, others [2] IMPLICIT Rights DEFAULT { read run }, none [3] IMPLICIT Rights DEFAULT {  }, bad [4] IMPLICIT Rights DEFAULT { fly }, mask [5] IMPLICIT BIT STRING DEFAULT 'A'H, key [6] IMPLICIT OCTET STRING DEFAULT '0AF'H, note [7] IMPLICIT UTF8String DEFAULT "none", weight [8] IMPLICIT REAL DEFAULT 0, inner [9] IMPLICIT Inner DEFAULT { flag TRUE }, nothing [10] IMPLICIT NULL DEFAULT NULL } | Sequence universal=Sequence
+    id: [0] IMPLICIT INTEGER | Integer universal=Integer tag=[0] Implicit
+    rights: [1] IMPLICIT Rights | Reference tag=[1] Implicit reference=-.Rights target=Rights DEFAULT '1'B
+    others: [2] IMPLICIT Rights | Reference tag=[2] Implicit reference=-.Rights target=Rights DEFAULT { read run }
+    none: [3] IMPLICIT Rights | Reference tag=[3] Implicit reference=-.Rights target=Rights DEFAULT {  }
+    bad: [4] IMPLICIT Rights | Reference tag=[4] Implicit reference=-.Rights target=Rights DEFAULT { fly }
+    mask: [5] IMPLICIT BIT STRING | BitString universal=BitString tag=[5] Implicit DEFAULT 'A'H
+    key: [6] IMPLICIT OCTET STRING | OctetString universal=OctetString tag=[6] Implicit DEFAULT '0AF'H
+    note: [7] IMPLICIT UTF8String | Reference tag=[7] Implicit reference=-.UTF8String target=UTF8String DEFAULT "none"
+    weight: [8] IMPLICIT REAL | Real universal=Real tag=[8] Implicit DEFAULT 0
+    inner: [9] IMPLICIT Inner | Reference tag=[9] Implicit reference=-.Inner target=Inner DEFAULT { flag TRUE }
+    nothing: [10] IMPLICIT NULL | Null universal=Null tag=[10] Implicit DEFAULT NULL
+  type Inner ::= SEQUENCE { flag [0] IMPLICIT BOOLEAN } | Sequence universal=Sequence
+    flag: [0] IMPLICIT BOOLEAN | Boolean universal=Boolean tag=[0] Implicit
+  type Rights ::= BIT STRING { read(0), write(1), run(2) } | BitString universal=BitString named=read(0),write(1),run(2)
+> decode none Entry 30 03 80 01 05
+  {
+    id 5,
+    rights '1'B,
+    others '101'B,
+    none ''B,
+    bad (default),
+    mask '1010'B,
+    key '0AF0'H,
+    note "none",
+    weight (default),
+    inner {
+    },
+    nothing NULL
+  }
+bits Entry.rights: read
+default Entry.rights
+bits Entry.others: read run
+default Entry.others
+default Entry.none
+default Entry.bad
+default Entry.mask
+default Entry.key
+default Entry.note
+default Entry.weight
+default Entry.inner
+default Entry.nothing
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+  {
+    "id": 5
+  }
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+  <Entry>
+    <id>5</id>
+  </Entry>
+xml.der: 3003800105
+> decode der Entry 30 03 80 01 05
+  {
+    id 5,
+    rights '1'B,
+    others '101'B,
+    none ''B,
+    bad (default),
+    mask '1010'B,
+    key '0AF0'H,
+    note "none",
+    weight (default),
+    inner {
+    },
+    nothing NULL
+  }
+bits Entry.rights: read
+default Entry.rights
+bits Entry.others: read run
+default Entry.others
+default Entry.none
+default Entry.bad
+default Entry.mask
+default Entry.key
+default Entry.note
+default Entry.weight
+default Entry.inner
+default Entry.nothing
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+  {
+    "id": 5
+  }
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+  <Entry>
+    <id>5</id>
+  </Entry>
+xml.der: 3003800105
+> decode none Entry 30 09 80 01 05 87 04 6E 6F 6E 65
+  {
+    id 5,
+    rights '1'B,
+    others '101'B,
+    none ''B,
+    bad (default),
+    mask '1010'B,
+    key '0AF0'H,
+    note "none",
+    weight (default),
+    inner {
+    },
+    nothing NULL
+  }
+bits Entry.rights: read
+default Entry.rights
+bits Entry.others: read run
+default Entry.others
+default Entry.none
+default Entry.bad
+default Entry.mask
+default Entry.key
+default Entry.weight
+default Entry.inner
+default Entry.nothing
+der: 3003800105
+ber: 3003800105
+json: {"id":5,"note":"none"}
+  {
+    "id": 5,
+    "note": "none"
+  }
+json.der: 3003800105
+xml: <Entry><id>5</id><note>none</note></Entry>
+  <Entry>
+    <id>5</id>
+    <note>none</note>
+  </Entry>
+xml.der: 3003800105
+> decode der Entry 30 09 80 01 05 87 04 6E 6F 6E 65
+error: Entry.note: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 07 80 01 05 82 02 05 A0
+error: Entry.others: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 07 80 01 05 82 02 04 A0
+error: Entry.others: Not valid DER: a BIT STRING with named bits must not end with zero bits (11.2.2) (offset 5).
+> decode der Entry 30 07 80 01 05 85 02 04 A0
+error: Entry.mask: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 07 80 01 05 86 02 0A F0
+error: Entry.key: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> json none Entry {"id":5}
+  {
+    id 5,
+    rights '1'B,
+    others '101'B,
+    none ''B,
+    bad (default),
+    mask '1010'B,
+    key '0AF0'H,
+    note "none",
+    weight (default),
+    inner {
+    },
+    nothing NULL
+  }
+bits Entry.rights: read
+default Entry.rights
+bits Entry.others: read run
+default Entry.others
+default Entry.none
+default Entry.bad
+default Entry.mask
+default Entry.key
+default Entry.note
+default Entry.weight
+default Entry.inner
+default Entry.nothing
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+xml.der: 3003800105
+> json none Entry {"id":5,"note":"none","others":{"value":"A0","length":3}}
+  {
+    id 5,
+    rights '1'B,
+    others '101'B,
+    none ''B,
+    bad (default),
+    mask '1010'B,
+    key '0AF0'H,
+    note "none",
+    weight (default),
+    inner {
+    },
+    nothing NULL
+  }
+bits Entry.rights: read
+default Entry.rights
+bits Entry.others: read run
+default Entry.others
+default Entry.none
+default Entry.bad
+default Entry.mask
+default Entry.key
+default Entry.note
+default Entry.weight
+default Entry.inner
+default Entry.nothing
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+xml.der: 3003800105
+> xml none Entry <Entry><id>5</id><note>none</note></Entry>
+  {
+    id 5,
+    rights '1'B,
+    others '101'B,
+    none ''B,
+    bad (default),
+    mask '1010'B,
+    key '0AF0'H,
+    note "none",
+    weight (default),
+    inner {
+    },
+    nothing NULL
+  }
+bits Entry.rights: read
+default Entry.rights
+bits Entry.others: read run
+default Entry.others
+default Entry.none
+default Entry.bad
+default Entry.mask
+default Entry.key
+default Entry.note
+default Entry.weight
+default Entry.inner
+default Entry.nothing
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+xml.der: 3003800105

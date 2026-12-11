@@ -572,17 +572,52 @@ namespace MiniBer.Schema
                     }
                     return new BitString(bytes, (8 - bits.Length % 8) % 8);
                 }
-                case Asn1TypeKind.OctetString when value.Kind == Asn1ValueKind.HexString:
+                case Asn1TypeKind.BitString when value.Kind == Asn1ValueKind.HexString:
+                    return new BitString(HexBytes(value.Text), value.Text.Length % 2 * 4);
+                case Asn1TypeKind.BitString when value.Kind == Asn1ValueKind.Braces:
                 {
-                    var hex = value.Text.Length % 2 == 0 ? value.Text : value.Text + "0";
-                    return Enumerable.Range(0, hex.Length / 2)
-                        .Select(i => HexByte(hex, i * 2))
-                        .ToArray();
+                    // { read, write }: the bits with those names (X.680 22.13), up to the last one.
+                    var positions = new List<int>();
+                    foreach (var item in value.Elements)
+                    {
+                        var bit = item.Kind == Asn1ValueKind.Identifier ? type.NamedNumbers.FirstOrDefault(x => x.Name == item.Text) : null;
+                        if (bit == null || bit.Number < 0 || bit.Number > MaxDefaultBit) return null;
+                        positions.Add((int)bit.Number);
+                    }
+                    var bytes = new byte[positions.Count == 0 ? 0 : positions.Max() / 8 + 1];
+                    foreach (int position in positions)
+                    {
+                        bytes[position / 8] |= (byte)(0x80 >> (position % 8));
+                    }
+                    return new BitString(bytes, positions.Count == 0 ? 0 : 7 - positions.Max() % 8);
                 }
+                case Asn1TypeKind.OctetString when value.Kind == Asn1ValueKind.HexString:
+                    return HexBytes(value.Text);
+                case Asn1TypeKind.CharacterString when value.Kind == Asn1ValueKind.String:
+                    return value.Text;
                 default:
                     return null;
             }
         }
+
+        // A named bit of a DEFAULT written by names is not looked for further than this.
+        private const int MaxDefaultBit = 65535;
+
+        /// <summary>The bytes of 'hex digits'H: an odd digit at the end is the high half of a byte.</summary>
+        private static byte[] HexBytes(string digits)
+        {
+            var hex = digits.Length % 2 == 0 ? digits : digits + "0";
+            return Enumerable.Range(0, hex.Length / 2)
+                .Select(i => HexByte(hex, i * 2))
+                .ToArray();
+        }
+
+        /// <summary>The names of the bits that are set, among those the type names.</summary>
+        private static List<string> NamedBitsOf(Asn1Type type, BitString bits) =>
+            type.NamedNumbers
+                .Where(x => x.Number >= 0 && x.Number < bits.Length && bits[(int)x.Number])
+                .Select(x => x.Name)
+                .ToList();
 
         /// <param name="namedBits">The type is a BIT STRING with named bits: trailing zero bits don't
         /// change its value (X.680 22.7). Without named bits, they do.</param>
@@ -907,10 +942,7 @@ namespace MiniBer.Schema
                     case Asn1TypeKind.BitString:
                         var bits = n.ReadBitString();
                         element.Value = bits;
-                        element.NamedBits = t.NamedNumbers
-                            .Where(x => x.Number >= 0 && x.Number < bits.Length && bits[(int)x.Number])
-                            .Select(x => x.Name)
-                            .ToList();
+                        element.NamedBits = NamedBitsOf(t, bits);
                         break;
                     case Asn1TypeKind.OctetString:
                         element.Value = n.ReadOctetString();
@@ -1214,6 +1246,10 @@ namespace MiniBer.Schema
                 var element = new Asn1Element(c.Name, c.Type, definition, null) { IsDefault = true };
                 element.Value = DefaultValueOf(definition, c.DefaultValue!, out var named);
                 element.NamedValue = named;
+                if (definition != null && element.Value is BitString bits)
+                {
+                    element.NamedBits = NamedBitsOf(definition, bits);
+                }
                 return element;
             }
 

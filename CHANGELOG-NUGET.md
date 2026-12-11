@@ -3,6 +3,16 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Fixed
+
+- Absent components with a DEFAULT, in `Asn1Element` and in generated classes:
+  - a BIT STRING with named bits had no `NamedBits`, so the property of a generated class was `None` instead of the DEFAULT, and encoding the object again wrote an empty BIT STRING;
+  - a DEFAULT of a character string (`note UTF8String DEFAULT "none"`) had no value: `Decode` of a generated class threw `InvalidOperationException`. The element now has the string, and with `RequireDer` a string equal to the DEFAULT is refused when encoded, as for the other types;
+  - a BIT STRING DEFAULT written by the names of its bits (`{ read, run }`) or in hexadecimal (`'A0'H`) had no value: it has now;
+  - a DEFAULT that can't be given as a value (of a REAL, of a SEQUENCE) made `Decode` of a generated class throw: the property is left as it is.
+
 ## 4.4.0
 
 ### Added

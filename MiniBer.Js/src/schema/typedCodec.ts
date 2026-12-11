@@ -9,7 +9,7 @@ import { Tag } from "../tag.js";
 import { DecodeOptions, EncodingRules } from "../types.js";
 import type { SchemaDecodeSettings } from "./codec.js";
 import { Asn1Choice, Asn1Element, Asn1Fields } from "./element.js";
-import { Asn1Type, Asn1TypeKind } from "./model.js";
+import { Asn1Type } from "./model.js";
 import { Asn1Schema } from "./schema.js";
 import { shapeOf, unknownAlternativeKey, unknownExtensionsKey } from "./shape.js";
 import type { Member, Shape } from "./shape.js";
@@ -136,13 +136,8 @@ function toPlain(e: Asn1Element, shape: Shape): unknown {
         case "enum":
             // The name of the item; the number of one of a later version, which only an extensible type lets through.
             return e.namedValue ?? e.integer;
-        case "flags": {
-            // From the bits, not from namedBits: a DEFAULT has its bits and not their names.
-            const bits = e.bits;
-            return shape.type!.namedNumbers
-                .filter(x => x.number >= 0n && x.number < BigInt(bits.length) && bits.get(Number(x.number)))
-                .map(x => x.name);
-        }
+        case "flags":
+            return [...e.namedBits];
         case "list": {
             const item = shape.item;
             return e.items.map(x => toPlain(x, item));
@@ -152,8 +147,8 @@ function toPlain(e: Asn1Element, shape: Shape): unknown {
             for (const m of shape.members) {
                 const field = e.field(m.name);
                 if (field === null) continue;
-                // A DEFAULT the library can't give as a value (one of a string, of a REAL, of a SEQUENCE): left out.
-                if (field.isDefault && field.value === null && field.kind !== Asn1TypeKind.Null) continue;
+                // A DEFAULT the library can't give as a value (one of a REAL, of a NULL, of a SEQUENCE): left out.
+                if (field.isDefault && field.value === null) continue;
                 setOwn(result, m.key, toPlain(field, shapeOf(m.type)));
                 if (m.decodedKey === null) continue;
                 if (m.decodedKind === "list") {

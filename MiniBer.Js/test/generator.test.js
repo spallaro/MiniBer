@@ -83,9 +83,9 @@ test("the generated types compile, and work as they say",
         const result = miniber("generate", modules, modules + "/Rfc5912", modules + "/Rfc6268", modules + "/Rfc5911", modules + "/Rfc5083",
             fileURLToPath(new URL("TestModules", tests)), fileURLToPath(new URL("Schemas/Shop.asn", examples)), "--out", generated);
         assert.equal(result.code, 0, result.err);
-        assert.equal(result.out, `45 files written in ${generated}.\n`);
+        assert.equal(result.out, `46 files written in ${generated}.\n`);
         assert.match(result.err, /^(warning: .*Module PKIXAttributeCertificate is not given.*\n)+$/);
-        assert.equal(readdirSync(generated).length, 45);
+        assert.equal(readdirSync(generated).length, 46);
 
         const code = generateTypeScript(odd);
         mkdirSync(generated + "/odd");
@@ -293,9 +293,10 @@ test("a codec without generated types", () => {
     const file = new Asn1Codec(shop, "File");
     assert.deepEqual(file.decode(file.encode({ name: "a" })), { name: "a", rights: ["read"] });
     assert.equal(hex(file.encode({ name: "a", rights: ["read"] })), "30 03 80 01 61");
-    // A DEFAULT that the library can't give as a value is left out.
-    const note = new Asn1Codec(Asn1Schema.parse("N DEFINITIONS ::= BEGIN A ::= SEQUENCE { text UTF8String DEFAULT \"none\", bits BIT STRING { a(0) } DEFAULT { a }, nothing NULL DEFAULT NULL } END"), "A");
-    assert.deepEqual(note.decode(Uint8Array.of(0x30, 0x00)), { nothing: null });
+    // A DEFAULT written as a string or by the names of the bits; one that the library can't give as a value is left out.
+    const note = new Asn1Codec(Asn1Schema.parse("N DEFINITIONS ::= BEGIN A ::= SEQUENCE { text UTF8String DEFAULT \"none\", bits BIT STRING { a(0) } DEFAULT { a }, nothing NULL DEFAULT NULL, real REAL DEFAULT 0 } END"), "A");
+    assert.deepEqual(note.decode(Uint8Array.of(0x30, 0x00)), { text: "none", bits: ["a"] });
+    assert.equal(hex(note.encode({ text: "none", bits: ["a"] })), "30 00");
     const when = new Date(Date.UTC(2026, 11, 11, 8, 30));
     const read = file.decode(file.encode({ name: "a", rights: ["write", "run"], when }));
     assert.deepEqual(read.rights, ["write", "run"]);
