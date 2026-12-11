@@ -25,6 +25,8 @@ With a schema parsed at run time, values can also be read with the C# `dynamic` 
 
 **JavaScript and TypeScript.** The same library is on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. This guide is about .NET; the JavaScript one is in [MiniBer.Js](MiniBer.Js/README.md), and [a chapter below](#miniber-for-javascript-and-typescript) says how the two are kept the same.
 
+**MiniBer Explorer.** The repository also has a program to look into encoded data with the library: the structure, the bytes, the checks, JSON and XML. It is a Windows program and a web page that reads everything in the browser; see [MiniBer Explorer](#miniber-explorer).
+
 ## Features
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
