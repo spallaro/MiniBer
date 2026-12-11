@@ -1336,6 +1336,12 @@ Other changes of behavior:
 
 It starts empty; Help has a sample to open, a small module and a value of it. On the command line it takes the files to open (`.asn` and `.asn1` files as modules, another file as data) and `--type Module.Type`. `--sample` opens the sample, and `--select 7` selects the value that starts at that offset of the data, `--tab C#` shows one of the tabs. `--about` opens the About window. `--screenshot picture.png` saves the window as a picture and ends, and `--theme light` or `--theme dark` chooses the colors: the picture above is made this way.
 
+### MiniBer Explorer for the web
+
+`MiniBer.Explorer.Web` is the same program as a web page, made with MiniBer for JavaScript: it runs in the browser, on any system, and what is opened in it is read there and sent nowhere. It has the data (a file, a drop, or pasted text in hexadecimal, Base64 or PEM), the ASN.1 modules and the choice of the type, the structure, the bytes, the checks, JSON and XML; in place of the C# classes, the TypeScript types that `miniber generate` writes for the modules. It has no menu, no list of recent files and no colors of the syntax.
+
+It is a page, a style sheet and two scripts, without dependencies and with nothing to build. To see it from the repository, compile the library (`npm install` and `npm run build` in `MiniBer.Js`), serve the folder of the repository with any web server, and open `MiniBer.Explorer.Web/index.html`; `?sample` after the address opens the sample. To put it on a web server, `node MiniBer.Explorer.Web/publish.mjs <folder>` writes the page and the library in a folder that is complete in itself. What the page shows is made by `document.js`, which the tests of `MiniBer.Js` check (`test/explorer.test.js`).
+
 ## MiniBer for JavaScript and TypeScript
 
 `MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as `miniber`; from 4.4.2 it has the version number of the NuGet package, and the two are released together. It is in development: it has the nodes (chapters 1 to 10 of the guide: decoding, reading values, strict DER and CER, building and encoding) the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types), JSON and XML (JER and BASIC-XER), and TypeScript types generated from the modules, the counterpart of the generated C# classes of chapter 14. Its guide is in [MiniBer.Js/README.md](MiniBer.Js/README.md).

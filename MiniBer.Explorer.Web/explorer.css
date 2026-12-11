@@ -1,0 +1,455 @@
+/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+
+:root {
+    color-scheme: light dark;
+    --back: #fafafa;
+    --panel: #ffffff;
+    --line: #e2e2e2;
+    --text: #1b1b1b;
+    --quiet: #6b6b6b;
+    --hover: #f0f0f0;
+    --selected: #e6eefb;
+    --accent: #0f5fc7;
+    --ok: #1d8a3f;
+    --bad: #c4291c;
+    --head: #f8d9a8;
+    --body: #b9d2f8;
+    --mono: "Cascadia Mono", Consolas, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+}
+
+@media (prefers-color-scheme: dark) {
+    :root {
+        --back: #1c1c1c;
+        --panel: #242424;
+        --line: #3a3a3a;
+        --text: #ececec;
+        --quiet: #a2a2a2;
+        --hover: #2e2e2e;
+        --selected: #263a57;
+        --accent: #7fb2ff;
+        --ok: #5fcf80;
+        --bad: #ff8274;
+        --head: #7a5520;
+        --body: #2c4f86;
+    }
+}
+
+* {
+    box-sizing: border-box;
+}
+
+html, body {
+    height: 100%;
+    margin: 0;
+}
+
+body {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    background: var(--back);
+    color: var(--text);
+    font: 14px/1.4 "Segoe UI", system-ui, -apple-system, sans-serif;
+}
+
+body.dropping {
+    outline: 3px dashed var(--accent);
+    outline-offset: -6px;
+}
+
+h1, h2 {
+    margin: 0;
+    font-weight: 600;
+}
+
+h1 {
+    font-size: 15px;
+    margin-right: 8px;
+}
+
+h2 {
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--quiet);
+}
+
+code, pre, #tree, #hex, dd {
+    font-family: var(--mono);
+    font-size: 13px;
+}
+
+a {
+    color: var(--accent);
+}
+
+.quiet {
+    color: var(--quiet);
+}
+
+.bad {
+    color: var(--bad);
+}
+
+.spacer {
+    flex: 1;
+}
+
+button, select, textarea {
+    font: inherit;
+    color: inherit;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+}
+
+button {
+    padding: 4px 10px;
+    cursor: pointer;
+}
+
+button:hover {
+    background: var(--hover);
+}
+
+button:focus-visible, select:focus-visible, textarea:focus-visible, #tree:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 1px;
+}
+
+select {
+    padding: 4px 6px;
+    max-width: 320px;
+}
+
+/* The bar at the top. */
+
+.toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+}
+
+.toolbar label {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--quiet);
+}
+
+/* The value, and what is said of the selected one. */
+
+main {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 340px;
+    min-height: 0;
+}
+
+.values {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+}
+
+.tabs {
+    display: flex;
+    align-items: center;
+    gap: 2px;
+    padding: 6px 12px 0;
+    border-bottom: 1px solid var(--line);
+}
+
+.tabs [role="tab"] {
+    border: 1px solid transparent;
+    border-bottom: none;
+    border-radius: 4px 4px 0 0;
+    background: none;
+    padding: 5px 10px;
+}
+
+.tabs [role="tab"][aria-selected="true"] {
+    background: var(--panel);
+    border-color: var(--line);
+    margin-bottom: -1px;
+}
+
+.tabs #copy-text, .tabs #save-text {
+    margin-bottom: 4px;
+    padding: 2px 8px;
+}
+
+.pane {
+    overflow: auto;
+    margin: 0;
+    background: var(--panel);
+}
+
+pre.pane {
+    padding: 10px 14px;
+    tab-size: 4;
+}
+
+#tree {
+    border-collapse: collapse;
+    width: 100%;
+    outline-offset: -2px;
+}
+
+#tree th {
+    position: sticky;
+    top: 0;
+    background: var(--panel);
+    border-bottom: 1px solid var(--line);
+    padding: 5px 10px;
+    text-align: left;
+    font: 600 11px/1.4 "Segoe UI", system-ui, sans-serif;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+    color: var(--quiet);
+}
+
+#tree td {
+    padding: 3px 10px;
+    white-space: nowrap;
+    cursor: default;
+}
+
+#tree .number {
+    text-align: right;
+}
+
+#tree td:nth-child(2) {
+    color: var(--quiet);
+}
+
+#tree td:last-child {
+    width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+
+#tree tbody tr:hover {
+    background: var(--hover);
+}
+
+#tree tbody tr[aria-selected="true"] {
+    background: var(--selected);
+    box-shadow: inset 3px 0 0 var(--accent);
+}
+
+#tree .name {
+    font-weight: 600;
+}
+
+#tree .toggle {
+    display: inline-block;
+    width: 16px;
+    color: var(--quiet);
+    cursor: pointer;
+    user-select: none;
+}
+
+.empty {
+    max-width: 560px;
+    margin: 48px auto;
+    padding: 0 16px;
+    text-align: center;
+    color: var(--quiet);
+}
+
+aside {
+    overflow: auto;
+    padding: 12px 14px;
+    border-left: 1px solid var(--line);
+    background: var(--back);
+}
+
+aside h2 + * {
+    margin-top: 8px;
+}
+
+dl {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 4px 12px;
+    margin: 0 0 20px;
+}
+
+dt {
+    color: var(--quiet);
+}
+
+dd {
+    margin: 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    max-height: 12em;
+    overflow: auto;
+}
+
+#checks {
+    list-style: none;
+    margin: 8px 0 0;
+    padding: 0;
+}
+
+#checks li {
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr);
+    gap: 8px;
+    margin-bottom: 6px;
+    overflow-wrap: anywhere;
+}
+
+#checks .mark {
+    font-weight: 700;
+}
+
+#checks .ok .mark, .all-ok {
+    color: var(--ok);
+}
+
+#checks .failed .mark, .some-failed {
+    color: var(--bad);
+}
+
+/* The bytes. */
+
+.bytes {
+    border-top: 1px solid var(--line);
+    padding: 8px 12px 6px;
+    background: var(--back);
+}
+
+.bytes h2 {
+    margin-bottom: 6px;
+}
+
+.legend {
+    padding: 1px 6px;
+    border-radius: 3px;
+    font: 11px/1.4 "Segoe UI", system-ui, sans-serif;
+    letter-spacing: 0;
+    text-transform: none;
+    color: var(--text);
+}
+
+.bytes .quiet {
+    letter-spacing: 0;
+    text-transform: none;
+    font-weight: 400;
+}
+
+#hex {
+    height: 150px;
+    overflow: auto;
+    white-space: pre;
+    line-height: 1.5;
+}
+
+#hex .row {
+    display: flex;
+}
+
+#hex .offset {
+    color: var(--quiet);
+    margin-right: 16px;
+}
+
+#hex .hexes {
+    margin-right: 16px;
+}
+
+#hex b {
+    font-weight: 400;
+    cursor: pointer;
+}
+
+#hex .hexes b {
+    padding: 0 0.5ch 0 0;
+}
+
+#hex .hexes b:nth-child(8) {
+    padding-right: 1.5ch;
+}
+
+.head {
+    background: var(--head);
+}
+
+.body {
+    background: var(--body);
+}
+
+footer {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 18px;
+    padding: 5px 12px;
+    border-top: 1px solid var(--line);
+    background: var(--panel);
+    font-size: 12px;
+}
+
+/* Pasting. */
+
+dialog {
+    width: min(640px, 92vw);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--panel);
+    color: var(--text);
+    padding: 16px;
+}
+
+dialog::backdrop {
+    background: rgb(0 0 0 / 40%);
+}
+
+dialog textarea {
+    width: 100%;
+    font-family: var(--mono);
+    font-size: 13px;
+    padding: 8px;
+    resize: vertical;
+}
+
+dialog .buttons {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+    margin-top: 12px;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+@media (max-width: 860px) {
+    body {
+        height: auto;
+        min-height: 100%;
+        grid-template-rows: auto auto auto auto;
+    }
+
+    main {
+        grid-template-columns: minmax(0, 1fr);
+    }
+
+    aside {
+        border-left: none;
+        border-top: 1px solid var(--line);
+    }
+
+    .pane {
+        max-height: 60vh;
+    }
+}

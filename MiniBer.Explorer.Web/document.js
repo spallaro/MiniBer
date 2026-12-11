@@ -1,0 +1,664 @@
+/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+
+// The data and the ASN.1 modules that are open, and what the library reads in them: what the page
+// shows, without the page. The library is given, not imported: the page and the tests each have
+// their own way to it.
+
+// Longer values are shortened in a row; the details show more of them.
+const rowLength = 60;
+const detailLength = 2000;
+
+/** Data and a module to begin with: a value with an open type, named numbers and named bits. */
+export const sample = Object.freeze({
+    moduleName: "Demo.asn",
+    typeName: "Demo.Signed",
+    module: `Demo DEFINITIONS ::= BEGIN
+
+    ALGORITHM ::= CLASS {
+        &id    OBJECT IDENTIFIER UNIQUE,
+        &Type  OPTIONAL
+    } WITH SYNTAX { [PARAMS &Type] ID &id }
+
+    sha256WithRSAEncryption ALGORITHM ::= { PARAMS NULL ID { 1 2 840 113549 1 1 11 } }
+    Algorithms ALGORITHM ::= { sha256WithRSAEncryption, ... }
+
+    Signed ::= SEQUENCE {
+        version    INTEGER { v1(0), v3(2) },
+        algorithm  SEQUENCE {
+            id          ALGORITHM.&id({Algorithms}),
+            parameters  ALGORITHM.&Type({Algorithms}{@.id}) OPTIONAL
+        },
+        issued     UTCTime,
+        subject    UTF8String (SIZE (1..64)),
+        flags      BIT STRING { digitalSignature(0), keyEncipherment(2) }
+    }
+END`,
+    // DER: version v3, sha256WithRSAEncryption with NULL parameters, 2026-12-06 12:00:00Z,
+    // "MiniBer demo", digitalSignature and keyEncipherment.
+    hex: "30 33 02 01 02 30 0D 06 09 2A 86 48 86 F7 0D 01 01 0B 05 00 " +
+        "17 0D 32 36 31 32 30 36 31 32 30 30 30 30 5A " +
+        "0C 0C 4D 69 6E 69 42 65 72 20 64 65 6D 6F 03 02 05 A0",
+});
+
+// ---------------------------------------------------------------
+// Bytes from what is opened, dropped or pasted.
+// ---------------------------------------------------------------
+
+const pem = /-----BEGIN ([^-]+)-----([^-]*)-----END \1-----/;
+const isHexDigit = c => /^[0-9A-Fa-f]$/.test(c);
+
+/**
+ * The bytes of a file: the file itself, or what its text says if it is text in hexadecimal, Base64 or PEM.
+ * @param {Uint8Array} file
+ * @returns {{ bytes: Uint8Array, format: string }}
+ */
+export function fromFile(file) {
+    const text = asText(file);
+    return (text !== null && tryFromText(text)) || { bytes: file, format: "binary" };
+}
+
+/**
+ * The bytes a text says: hexadecimal, Base64 or PEM.
+ * @param {string} text
+ * @returns {{ bytes: Uint8Array, format: string } | null} null if the text is none of them.
+ */
+export function tryFromText(text) {
+    if (text.trim() === "") {
+        return null;
+    }
+    const found = pem.exec(text);
+    if (found !== null) {
+        const bytes = tryBase64(found[2]);
+        if (bytes !== null) {
+            return { bytes, format: `PEM (${found[1].trim()})` };
+        }
+    }
+    const hex = tryHex(text);
+    if (hex !== null) {
+        return { bytes: hex, format: "hexadecimal" };
+    }
+    const base64 = tryBase64(text);
+    return base64 === null ? null : { bytes: base64, format: "Base64" };
+}
+
+// 30 0D 06, 30:0D:06, 300D06, 0x30, 0x0D: digits in pairs, with what usually separates them.
+function tryHex(text) {
+    let digits = "";
+    for (let i = 0; i < text.length; i++) {
+        const c = text[i];
+        if (c === "0" && (text[i + 1] === "x" || text[i + 1] === "X") && (i === 0 || !isHexDigit(text[i - 1]))) {
+            i++;
+        } else if (isHexDigit(c)) {
+            digits += c;
+        } else if (!/\s/.test(c) && c !== ":" && c !== "," && c !== "-") {
+            return null;
+        }
+    }
+    if (digits.length === 0 || digits.length % 2 !== 0) {
+        return null;
+    }
+    const bytes = new Uint8Array(digits.length / 2);
+    for (let i = 0; i < bytes.length; i++) {
+        bytes[i] = Number.parseInt(digits.substring(i * 2, i * 2 + 2), 16);
+    }
+    return bytes;
+}
+
+function tryBase64(text) {
+    const compact = text.replace(/\s/g, "");
+    if (compact.length < 4 || compact.length % 4 !== 0 || !/^[A-Za-z0-9+/]+={0,2}$/.test(compact)) {
+        return null;
+    }
+    const binary = atob(compact);
+    return binary.length === 0 ? null : Uint8Array.from(binary, c => c.charCodeAt(0));
+}
+
+// Text if every byte is a printable ASCII character or white space (after a UTF-8 mark, if any).
+function asText(file) {
+    const start = file.length >= 3 && file[0] === 0xEF && file[1] === 0xBB && file[2] === 0xBF ? 3 : 0;
+    let text = "";
+    for (let i = start; i < file.length; i++) {
+        const b = file[i];
+        if (b !== 0x09 && b !== 0x0D && b !== 0x0A && (b < 0x20 || b > 0x7E)) {
+            return null;
+        }
+        text += String.fromCharCode(b);
+    }
+    return text;
+}
+
+// ---------------------------------------------------------------
+// The document.
+// ---------------------------------------------------------------
+
+/**
+ * A row of the structure: a value, and the values inside it.
+ * @typedef {object} TreeItem
+ * @property {string} name
+ * @property {string} typeText
+ * @property {string} valueText
+ * @property {number} offset Where the value starts in the data; -1 if it is not in the data.
+ * @property {number} headerLength The bytes of tag and length.
+ * @property {number} length The bytes of the contents.
+ * @property {[string, string][]} details
+ * @property {TreeItem[]} children
+ */
+
+/** The data and the ASN.1 modules that are open, and what the library reads in them. */
+export class ExplorerDocument {
+    #lib;
+    #modules = [];
+
+    /** The encoded bytes. */
+    data = new Uint8Array(0);
+    /** How the bytes were written where they were read: binary, hexadecimal, Base64, PEM. */
+    format = "";
+    /** The modules read; null if there are none, or if they can't be read. */
+    schema = null;
+    /** Why the modules can't be read. */
+    schemaError = null;
+
+    /** @param {typeof import("../MiniBer.Js/dist/index.js")} miniber The library. */
+    constructor(miniber) {
+        this.#lib = miniber;
+    }
+
+    /** Names of the modules, as they were opened. */
+    get moduleNames() {
+        return this.#modules.map(m => m.name);
+    }
+
+    /** Module.Type for every type that has a name, in the order of the modules. */
+    get typeNames() {
+        return this.schema === null ? [] : this.schema.modules.flatMap(
+            m => [...m.types.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).map(n => `${m.name}.${n}`));
+    }
+
+    setData(data, format) {
+        this.data = data;
+        this.format = format;
+    }
+
+    addModule(name, text) {
+        this.#modules = this.#modules.filter(m => m.name !== name);
+        this.#modules.push({ name, text });
+        this.#readModules();
+    }
+
+    clearModules() {
+        this.#modules = [];
+        this.#readModules();
+    }
+
+    #readModules() {
+        this.schema = null;
+        this.schemaError = null;
+        if (this.#modules.length === 0) {
+            return;
+        }
+        try {
+            this.schema = this.#lib.Asn1Schema.parse(this.#modules.map(m => m.text));
+        } catch (ex) {
+            if (!(ex instanceof this.#lib.Asn1SchemaError)) throw ex;
+            this.schemaError = ex.message;
+        }
+    }
+
+    /**
+     * The TypeScript that `miniber generate` writes for the modules: the file of the module of a
+     * type, or those of all the modules.
+     * @param {string | null} typeName Module.Type, or null for all the modules.
+     * @returns {string | null} null if there are no modules, or if they can't be read.
+     */
+    typeScript(typeName) {
+        if (this.schema === null) {
+            return null;
+        }
+        const code = this.#lib.generateTypeScript(this.#modules.map(m => m.text));
+        const plain = name => name.replace(/\.ts$/, "").replace(/-/g, "").toLowerCase();
+        const module = typeName === null ? null : plain(typeName.split(".")[0]);
+        // The file of the schema holds the texts of the modules, for the types to read: not shown.
+        let files = code.files.filter(f => f.name !== "asn1Schema.ts");
+        if (module !== null && files.some(f => plain(f.name) === module)) {
+            files = files.filter(f => plain(f.name) === module);
+        }
+        let text = code.warnings.map(w => `// Warning: ${oneLine(w)}\n`).join("");
+        for (const file of files) {
+            text += `${text.length > 0 ? "\n" : ""}// ${file.name}: written by "miniber generate".\n\n${file.text}`;
+        }
+        return text;
+    }
+
+    /**
+     * Decodes the data: as nodes, and with the type if one is given.
+     * @param {string | null} typeName Module.Type, or null to see the nodes alone.
+     * @param {number} rules The encoding rules the data is checked against (EncodingRules).
+     * @returns {{ checks: { ok: boolean, text: string }[], roots: TreeItem[], json: string | null, xml: string | null }}
+     */
+    decode(typeName, rules) {
+        const lib = this.#lib;
+        const result = { checks: [], roots: [], json: null, xml: null };
+        if (this.schemaError !== null) {
+            result.checks.push({ ok: false, text: "Modules: " + this.schemaError });
+        } else if (this.schema !== null) {
+            for (const diagnostic of this.schema.diagnostics.slice(0, 20)) {
+                result.checks.push({ ok: false, text: "Modules: " + diagnostic });
+            }
+        }
+        if (this.data.length === 0) {
+            return result;
+        }
+        let nodes;
+        try {
+            nodes = lib.decode(this.data);
+        } catch (ex) {
+            if (!(ex instanceof lib.Asn1ParseError)) throw ex;
+            result.checks.push({ ok: false, text: "Not BER data: " + ex.message });
+            return result;
+        }
+        this.#checkRules(rules, result);
+
+        const element = typeName !== null && this.schema !== null ? this.#decodeWithType(typeName, result) : null;
+        if (element !== null) {
+            result.roots.push(this.#itemOfElement(element));
+            try {
+                result.json = this.schema.toJson(element, true);
+                result.xml = this.schema.toXml(element, true);
+            } catch (ex) {
+                // A value that is read as its type but can't be written: a REAL that is not a number.
+                if (!(ex instanceof lib.Asn1ParseError)) throw ex;
+                result.json = null;
+                result.checks.push({ ok: false, text: "JSON and XML can't be written: " + ex.message });
+            }
+        } else {
+            result.roots.push(...nodes.toArray().map(node => this.#itemOfNode(node)));
+        }
+        return result;
+    }
+
+    /**
+     * The type of the modules that the data is a value of; null if there is none, or no data, or
+     * no modules. Data can be a value of more than one type: a loose type, like a sequence of an
+     * identifier and anything, takes what was written as another. So a type that no other type of
+     * the modules uses comes before one that is a part of other types: a file holds a whole value
+     * more often than a part of one. Among equals, the order of typeNames.
+     * @returns {string | null}
+     */
+    matchingType() {
+        if (this.schema === null || this.data.length === 0) {
+            return null;
+        }
+        let part = null;
+        let used = null;
+        for (const name of this.typeNames) {
+            try {
+                this.schema.decode(this.data, name);
+            } catch (ex) {
+                if (!(ex instanceof Error)) throw ex;
+                continue;    // not a value of this type: the next one
+            }
+            used ??= this.#usedTypes();
+            if (!used.has(name.substring(name.indexOf(".") + 1))) {
+                return name;
+            }
+            part ??= name;
+        }
+        return part;
+    }
+
+    // The names of the types that the modules use somewhere besides where they are defined: the
+    // words that are written more than once, comments apart.
+    #usedTypes() {
+        const seen = new Set();
+        const used = new Set();
+        for (const line of this.#modules.flatMap(m => m.text.split("\n"))) {
+            const comment = line.indexOf("--");
+            for (const word of (comment < 0 ? line : line.substring(0, comment)).match(/[\p{L}\p{N}-]+/gu) ?? []) {
+                if (seen.has(word)) used.add(word);
+                seen.add(word);
+            }
+        }
+        return used;
+    }
+
+    #checkRules(rules, result) {
+        const lib = this.#lib;
+        if (rules === lib.EncodingRules.Ber) {
+            result.checks.push({ ok: true, text: "Valid BER" });
+            return;
+        }
+        const der = rules === lib.EncodingRules.Der;
+        try {
+            lib.decode(this.data, der ? lib.DecodeOptions.RequireDer : lib.DecodeOptions.RequireCer);
+            result.checks.push({ ok: true, text: `Valid ${der ? "DER" : "CER"}` });
+        } catch (ex) {
+            if (!(ex instanceof lib.Asn1ParseError)) throw ex;
+            result.checks.push({ ok: false, text: ex.message });
+        }
+    }
+
+    #decodeWithType(typeName, result) {
+        const lib = this.#lib;
+        if (this.schema.tryGetType(typeName) === null) {
+            result.checks.push({ ok: false, text: `${typeName} is not a type of the modules.` });
+            return null;
+        }
+        try {
+            const element = this.schema.decode(this.data, typeName, lib.DecodeOptions.CheckConstraints);
+            result.checks.push({ ok: true, text: `A value of ${typeName}, all constraints met` });
+            return element;
+        } catch (first) {
+            if (!(first instanceof lib.Asn1ParseError)) throw first;
+            try {
+                // Without the constraints: a value of the type that breaks one of them is still shown.
+                const element = this.schema.decode(this.data, typeName);
+                result.checks.push({ ok: false, text: "Constraint not met: " + first.message });
+                return element;
+            } catch (second) {
+                if (!(second instanceof lib.Asn1ParseError)) throw second;
+                result.checks.push({ ok: false, text: `Not a value of ${typeName}: ${second.message}` });
+                return null;
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------
+    // Rows from the values decoded with a type.
+    // ---------------------------------------------------------------
+
+    #itemOfElement(element) {
+        const node = element.node;
+        const value = this.#valueOfElement(element, detailLength);
+        const type = this.#typeOf(element);
+        const name = element.name.length > 0 ? element.name : type;
+        const item = {
+            name,
+            typeText: type === element.name ? "" : type,
+            valueText: oneLine(this.#valueOfElement(element, rowLength)),
+            offset: node === null ? -1 : node.offset,
+            headerLength: node === null ? 0 : headerLength(node),
+            length: node === null ? 0 : node.length,
+            details: [["Name", name], ["Type", shorten(element.type.toString(), 200)]],
+            children: [],
+        };
+        if (value.length > 0) item.details.push(["Value", value]);
+        if (node !== null) {
+            addNodeDetails(item, node);
+        } else {
+            item.details.push(["In the data", element.isDefault ? "No: the default value" : "No"]);
+        }
+        for (const field of element.fields) item.children.push(this.#itemOfElement(field));
+        for (const one of element.items) item.children.push(this.#itemOfElement(one));
+        if (element.chosen !== null) item.children.push(this.#itemOfElement(element.chosen));
+        if (element.definedValue !== null) item.children.push(this.#itemOfElement(element.definedValue));
+        for (const unknown of element.unknownExtensions) item.children.push(this.#itemOfNode(unknown));
+        return item;
+    }
+
+    #typeOf(element) {
+        const kinds = this.#lib.Asn1TypeKind;
+        const type = element.type;
+        if (type.name !== null) return type.name;
+        if (type.referenceName !== null) return type.referenceName;
+        switch (element.kind) {
+            case kinds.Sequence: return "SEQUENCE";
+            case kinds.Set: return "SET";
+            case kinds.SequenceOf: return "SEQUENCE OF";
+            case kinds.SetOf: return "SET OF";
+            case kinds.Choice: return "CHOICE";
+            default: return typeKeyword(type.toString());
+        }
+    }
+
+    #valueOfElement(element, length) {
+        const lib = this.#lib;
+        const kinds = lib.Asn1TypeKind;
+        switch (element.kind) {
+            case kinds.Sequence:
+            case kinds.Set:
+                return "";
+            case kinds.SequenceOf:
+            case kinds.SetOf:
+                return element.items.length === 1 ? "1 item" : `${element.items.length} items`;
+            case kinds.Choice:
+                return element.choice ?? "";
+        }
+        if (element.definedValue !== null) {
+            return ""; // an open type whose type was found: the value is the row below
+        }
+        const value = element.value;
+        if (value === null) {
+            return element.kind === kinds.Null ? "NULL" : "";
+        }
+        if (typeof value === "boolean") {
+            return value ? "TRUE" : "FALSE";
+        }
+        if (typeof value === "bigint") {
+            return element.namedValue === null ? number(value) : `${element.namedValue} (${number(value)})`;
+        }
+        if (typeof value === "string") {
+            return element.kind === kinds.ObjectIdentifier || element.kind === kinds.RelativeOid
+                ? value : `"${shorten(value, length)}"`;
+        }
+        if (value instanceof Uint8Array) {
+            return hex(value, Math.floor(length / 3));
+        }
+        if (value instanceof lib.BitString) {
+            return element.namedBits.length > 0
+                ? element.namedBits.join(", ")
+                : `${value.length} bits: ${hex(value.bytes, Math.floor(length / 3))}`;
+        }
+        if (value instanceof lib.Asn1Time) {
+            return timeText(value);
+        }
+        if (element.kind === kinds.Real) {
+            try {
+                return realText(value.readReal());
+            } catch (ex) {
+                if (!(ex instanceof lib.Asn1ParseError)) throw ex;
+            }
+        }
+        return value instanceof lib.Node ? `${bytesText(value.length)}, not decoded` : shorten(String(value), length);
+    }
+
+    // ---------------------------------------------------------------
+    // Rows from the nodes alone, without a type.
+    // ---------------------------------------------------------------
+
+    #itemOfNode(node) {
+        const lib = this.#lib;
+        const universal = node.tagClass === lib.Classes.Universal;
+        const type = universal ? this.#universalKeyword(node.tagNumber) : node.tag.toString();
+        const value = this.#valueOfNode(node, detailLength);
+        const item = {
+            name: type,
+            typeText: universal ? "" : (node.isConstructed ? "constructed" : "primitive"),
+            valueText: oneLine(this.#valueOfNode(node, rowLength)),
+            offset: node.offset,
+            headerLength: headerLength(node),
+            length: node.length,
+            details: [["Type", type]],
+            children: [],
+        };
+        if (value.length > 0) item.details.push(["Value", value]);
+        addNodeDetails(item, node);
+        if (node.nodes !== null) {
+            for (const inner of node.nodes.toArray()) item.children.push(this.#itemOfNode(inner));
+        }
+        return item;
+    }
+
+    #valueOfNode(node, length) {
+        const lib = this.#lib;
+        const types = lib.UniversalTypes;
+        if (node.isConstructed) {
+            const count = node.nodes === null ? 0 : node.nodes.length;
+            return count === 1 ? "1 value" : `${count} values`;
+        }
+        const contents = node.contents ?? new Uint8Array(0);
+        if (node.tagClass !== lib.Classes.Universal) {
+            return hex(contents, Math.floor(length / 3));
+        }
+        try {
+            switch (node.tagNumber) {
+                case types.Boolean: return node.readBoolean() ? "TRUE" : "FALSE";
+                case types.Integer:
+                case types.Enumerated: return number(node.readInteger());
+                case types.Null: return "NULL";
+                case types.ObjectIdentifier: return node.readObjectIdentifier();
+                case types.RelativeOid: return node.readRelativeObjectIdentifier();
+                case types.Real: return realText(node.readReal());
+                case types.UtcTime: return timeText(node.readUtcTime());
+                case types.GeneralizedTime: return timeText(node.readGeneralizedTime());
+                case types.BitString: {
+                    const bits = node.readBitString();
+                    return `${bits.length} bits: ${hex(bits.bytes, Math.floor(length / 3))}`;
+                }
+                case types.Utf8String: case types.PrintableString: case types.IA5String: case types.BmpString:
+                case types.NumericString: case types.VisibleString: case types.T61String:
+                case types.UniversalString: case types.GeneralString:
+                    return `"${shorten(node.readString(), length)}"`;
+            }
+        } catch (ex) {
+            // Contents that are not a value of the type the tag says: shown as bytes.
+            if (!(ex instanceof Error)) throw ex;
+        }
+        return hex(contents, Math.floor(length / 3));
+    }
+
+    #universalKeyword(tagNumber) {
+        return universalKeywords.get(tagNumber) ?? this.#lib.UniversalTypes[tagNumber] ?? `[UNIVERSAL ${tagNumber}]`;
+    }
+}
+
+const universalKeywords = new Map([
+    [1, "BOOLEAN"], [2, "INTEGER"], [3, "BIT STRING"], [4, "OCTET STRING"], [5, "NULL"], [6, "OBJECT IDENTIFIER"],
+    [9, "REAL"], [10, "ENUMERATED"], [12, "UTF8String"], [13, "RELATIVE-OID"], [16, "SEQUENCE"], [17, "SET"],
+    [23, "UTCTime"], [30, "BMPString"],
+]);
+
+// ---------------------------------------------------------------
+// What is shown of any node.
+// ---------------------------------------------------------------
+
+function headerLength(node) {
+    return (node.identifierOctets?.length ?? 0) + (node.lengthOctets?.length ?? 0);
+}
+
+function addNodeDetails(item, node) {
+    const header = Uint8Array.of(...(node.identifierOctets ?? []), ...(node.lengthOctets ?? []));
+    item.details.push(
+        ["Tag", `${node.tag}, ${node.isConstructed ? "constructed" : "primitive"}`],
+        ["Offset", String(node.offset)],
+        ["Header", hex(header, 16)],
+        ["Length", node.indefiniteLength
+            ? `${node.length} bytes, indefinite form`
+            : bytesText(node.length)]);
+}
+
+function bytesText(count) {
+    return count === 1 ? "1 byte" : `${count} bytes`;
+}
+
+// INTEGER { v1(0), v3(2) } (0..2): the type alone, without its names and constraints.
+function typeKeyword(type) {
+    const end = type.search(/[{(]/);
+    return shorten(end > 0 ? type.substring(0, end).trimEnd() : type, 40);
+}
+
+// Writing a number in decimal takes time quadratic in its size: beyond 64 bytes, only the size.
+function number(value) {
+    const size = Math.ceil((value < 0n ? -value : value).toString(16).length / 2);
+    return size > 64 ? `${size} bytes` : value.toString();
+}
+
+function realText(value) {
+    if (Number.isNaN(value)) return "NaN";
+    if (!Number.isFinite(value)) return value > 0 ? "PLUS-INFINITY" : "MINUS-INFINITY";
+    return Object.is(value, -0) ? "-0" : String(value);
+}
+
+// 2026-12-06 12:00:00 +00:00: the time as it was written, with its distance from UTC.
+function timeText(time) {
+    const two = n => String(n).padStart(2, "0");
+    const local = new Date(time.date.getTime() + time.offsetMinutes * 60000);
+    const distance = Math.abs(time.offsetMinutes);
+    return `${String(local.getUTCFullYear()).padStart(4, "0")}-${two(local.getUTCMonth() + 1)}-${two(local.getUTCDate())} ` +
+        `${two(local.getUTCHours())}:${two(local.getUTCMinutes())}:${two(local.getUTCSeconds())} ` +
+        `${time.offsetMinutes < 0 ? "-" : "+"}${two(Math.floor(distance / 60))}:${two(distance % 60)}`;
+}
+
+/**
+ * Bytes in hexadecimal, with spaces: the first ones, and how many there are if there are more.
+ * @param {Uint8Array} bytes
+ * @param {number} most
+ */
+export function hex(bytes, most) {
+    const shown = Math.min(bytes.length, Math.max(most, 1));
+    const text = Array.from(bytes.subarray(0, shown), b => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+    return shown < bytes.length ? `${text} ... (${bytes.length} bytes)` : text;
+}
+
+function oneLine(text) {
+    return text.replace(/[\r\n]/g, " ");
+}
+
+function shorten(text, length) {
+    text = oneLine(text);
+    return text.length <= length ? text : text.substring(0, length) + "...";
+}
+
+// ---------------------------------------------------------------
+// Looking for rows.
+// ---------------------------------------------------------------
+
+/**
+ * The rows and the rows inside them, in the order they are shown.
+ * @param {TreeItem[]} items
+ * @returns {Generator<TreeItem>}
+ */
+export function* all(items) {
+    for (const item of items) {
+        yield item;
+        yield* all(item.children);
+    }
+}
+
+/**
+ * The innermost value a byte of the data belongs to; null if none.
+ * @param {TreeItem[]} items
+ * @param {number} index
+ * @returns {TreeItem | null}
+ */
+export function findAt(items, index) {
+    for (const item of items) {
+        const inner = findAt(item.children, index);
+        if (inner !== null) return inner;
+        if (item.offset >= 0 && index >= item.offset && index < item.offset + item.headerLength + item.length) return item;
+    }
+    return null;
+}
+
+/**
+ * The rows a row is inside of, from the outermost; empty if it is not among the rows.
+ * @param {TreeItem[]} items
+ * @param {TreeItem} target
+ * @returns {TreeItem[]}
+ */
+export function pathTo(items, target) {
+    const path = [];
+    const walk = rows => {
+        for (const item of rows) {
+            if (item === target) return true;
+            path.push(item);
+            if (walk(item.children)) return true;
+            path.pop();
+        }
+        return false;
+    };
+    return walk(items) ? path : [];
+}

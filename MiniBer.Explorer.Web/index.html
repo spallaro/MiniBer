@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>MiniBer Explorer</title>
+    <meta name="description" content="Look into ASN.1 data encoded with BER, DER or CER: structure, bytes, checks, JSON and XML. Everything is read in the browser.">
+    <link rel="stylesheet" href="explorer.css">
+    <!-- Where the library is: in the repository, the compiled package beside this folder. publish.mjs changes this line. -->
+    <script type="importmap">{ "imports": { "miniber": "../MiniBer.Js/dist/index.js" } }</script>
+    <script type="module" src="app.js"></script>
+</head>
+<body>
+    <header class="toolbar">
+        <h1>MiniBer Explorer</h1>
+        <button type="button" id="open-data" title="Open a file of encoded data: binary, or text in hexadecimal, Base64 or PEM">Open data…</button>
+        <button type="button" id="paste-data" title="Paste the data as text: hexadecimal, Base64 or PEM">Paste…</button>
+        <button type="button" id="open-modules" title="Add files of ASN.1 modules">Add modules…</button>
+        <button type="button" id="clear-modules" title="Remove the ASN.1 modules">Clear modules</button>
+        <button type="button" id="open-sample" title="Open a value and its module, to see what the page shows">Sample</button>
+        <label>Type
+            <select id="type"></select>
+        </label>
+        <label>Rules
+            <select id="rules">
+                <option value="ber">BER</option>
+                <option value="der">DER</option>
+                <option value="cer">CER</option>
+            </select>
+        </label>
+        <span id="modules" class="quiet"></span>
+        <input type="file" id="data-file" aria-label="File of encoded data" hidden>
+        <input type="file" id="module-files" aria-label="Files of ASN.1 modules" multiple hidden>
+    </header>
+
+    <main>
+        <section class="values">
+            <div class="tabs" role="tablist">
+                <button type="button" role="tab" data-tab="structure" aria-selected="true">Structure</button>
+                <button type="button" role="tab" data-tab="json" aria-selected="false">JSON</button>
+                <button type="button" role="tab" data-tab="xml" aria-selected="false">XML</button>
+                <button type="button" role="tab" data-tab="typescript" aria-selected="false">TypeScript</button>
+                <span class="spacer"></span>
+                <button type="button" id="copy-text" hidden>Copy</button>
+                <button type="button" id="save-text" hidden>Save…</button>
+            </div>
+            <div id="structure" class="pane" role="tabpanel">
+                <table id="tree" role="grid" tabindex="0" aria-label="Structure of the data">
+                    <thead>
+                        <tr><th>Name</th><th>Type</th><th class="number">Offset</th><th class="number">Length</th><th>Value</th></tr>
+                    </thead>
+                    <tbody></tbody>
+                </table>
+                <div id="empty" class="empty">
+                    <p><strong>No data yet.</strong></p>
+                    <p>Open a file, drop it on the page, or paste its text: the bytes as they are, or in hexadecimal, Base64 or PEM.
+                        Add ASN.1 modules (<code>.asn</code>) to see the names and the values their types give.</p>
+                    <p><button type="button" id="empty-sample">Open the sample</button></p>
+                </div>
+            </div>
+            <pre id="text" class="pane" role="tabpanel" hidden></pre>
+        </section>
+
+        <aside>
+            <h2>Selected value</h2>
+            <dl id="details"></dl>
+            <h2>Checks</h2>
+            <ul id="checks"></ul>
+        </aside>
+    </main>
+
+    <section class="bytes">
+        <h2>Bytes <span class="legend head">tag and length</span> <span class="legend body">contents</span> <span id="bytes-note" class="quiet"></span></h2>
+        <div id="hex" aria-label="The bytes of the data"></div>
+    </section>
+
+    <footer>
+        <span id="status-data"></span>
+        <span class="spacer"></span>
+        <span id="status-selection"></span>
+        <span id="status-checks"></span>
+        <span class="quiet">Everything is read in this page: nothing is sent anywhere. Made with <a href="https://github.com/spallaro/MiniBer">MiniBer</a>.</span>
+    </footer>
+
+    <dialog id="paste-dialog">
+        <form method="dialog">
+            <h2>Paste the data</h2>
+            <p class="quiet">Hexadecimal (<code>30 0D 06…</code>, <code>300D06…</code>, <code>0x30, 0x0D</code>), Base64 or PEM.</p>
+            <textarea id="paste-text" aria-label="The data, as text" rows="10" spellcheck="false" autocomplete="off"></textarea>
+            <p id="paste-error" class="bad" hidden>This is not hexadecimal, Base64 or PEM.</p>
+            <div class="buttons">
+                <button type="submit" value="cancel">Cancel</button>
+                <button type="submit" value="ok" id="paste-ok">Read</button>
+            </div>
+        </form>
+    </dialog>
+</body>
+</html>

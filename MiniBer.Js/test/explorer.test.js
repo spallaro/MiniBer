@@ -1,0 +1,292 @@
+/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+import assert from "node:assert/strict";
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+import * as miniber from "../dist/index.js";
+
+// The page of MiniBer Explorer for the web is in the repository, beside the package: what it shows
+// is made by a module without the page, tested here.
+const web = new URL("../../MiniBer.Explorer.Web/", import.meta.url);
+const inRepository = existsSync(web);
+const skip = !inRepository && "the page is in the repository, not in the package";
+const explorer = inRepository ? await import(new URL("document.js", web).href) : null;
+
+const bytes = text => Uint8Array.from(text.split(" ").filter(h => h.length > 0), h => Number.parseInt(h, 16));
+const rules = miniber.EncodingRules;
+const rows = items => [...explorer.all(items)].map(i => `${i.name}|${i.typeText}|${i.offset}|${i.length}|${i.valueText}`);
+
+function opened(module, data) {
+    const document = new explorer.ExplorerDocument(miniber);
+    if (module !== null) document.addModule("M.asn", module);
+    if (data !== null) document.setData(bytes(data), "hexadecimal");
+    return document;
+}
+
+function sampleDocument() {
+    return opened(explorer.sample.module, explorer.sample.hex);
+}
+
+test("bytes are read from text in hexadecimal, Base64 and PEM", { skip }, () => {
+    const { tryFromText, fromFile } = explorer;
+    for (const text of ["30 03 02 01 05", "30:03:02:01:05", "3003020105", "0x30, 0x03, 0x02, 0x01, 0x05", "30-03-02-01-05\r\n"]) {
+        assert.deepEqual(tryFromText(text), { bytes: bytes("30 03 02 01 05"), format: "hexadecimal" });
+    }
+    assert.deepEqual(tryFromText("MAMCAQU="), { bytes: bytes("30 03 02 01 05"), format: "Base64" });
+    assert.deepEqual(tryFromText("MAMC\nAQU=\n"), { bytes: bytes("30 03 02 01 05"), format: "Base64" });
+    assert.deepEqual(tryFromText("Some text\n-----BEGIN THING -----\nMAMCAQU=\n-----END THING -----\n"),
+        { bytes: bytes("30 03 02 01 05"), format: "PEM (THING)" });
+    // Hexadecimal digits that are Base64 too are hexadecimal.
+    assert.equal(tryFromText("ABCDEF12").format, "hexadecimal");
+    for (const text of ["", "  \n", "3", "30 0", "hello world", "MAMCAQU", "MAM=AQU=", "====", "-----BEGIN A-----\n!!\n-----END A-----"]) {
+        assert.equal(tryFromText(text), null, text);
+    }
+
+    const ascii = text => Uint8Array.from(text, c => c.charCodeAt(0));
+    assert.deepEqual(fromFile(ascii("30 03 02 01 05\n")), { bytes: bytes("30 03 02 01 05"), format: "hexadecimal" });
+    assert.deepEqual(fromFile(Uint8Array.of(0xEF, 0xBB, 0xBF, ...ascii("MAMCAQU="))), { bytes: bytes("30 03 02 01 05"), format: "Base64" });
+    assert.deepEqual(fromFile(bytes("30 03 02 01 05")), { bytes: bytes("30 03 02 01 05"), format: "binary" });
+    // Text that says no bytes is the bytes of the file.
+    assert.equal(fromFile(ascii("hello")).format, "binary");
+    assert.equal(fromFile(new Uint8Array(0)).format, "binary");
+});
+
+test("the sample is shown with the names of its type", { skip }, () => {
+    const document = sampleDocument();
+    assert.deepEqual(document.moduleNames, ["M.asn"]);
+    assert.deepEqual(document.typeNames, ["Demo.Signed"]);
+    assert.equal(document.matchingType(), explorer.sample.typeName);
+
+    const result = document.decode("Demo.Signed", rules.Der);
+    assert.deepEqual(result.checks, [
+        { ok: true, text: "Valid DER" },
+        { ok: true, text: "A value of Demo.Signed, all constraints met" },
+    ]);
+    assert.deepEqual(rows(result.roots), [
+        "Signed||0|51|",
+        "version|INTEGER|2|1|v3 (2)",
+        "algorithm|SEQUENCE|5|13|",
+        "id|ALGORITHM.&id|7|9|1.2.840.113549.1.1.11",
+        "parameters|ALGORITHM.&Type|18|0|",
+        "parameters|NULL|18|0|NULL",
+        "issued|UTCTime|20|13|2026-12-06 12:00:00 +00:00",
+        "subject|UTF8String|35|12|\"MiniBer demo\"",
+        "flags|BIT STRING|49|2|digitalSignature, keyEncipherment",
+    ]);
+    const id = [...explorer.all(result.roots)][3];
+    assert.deepEqual(id.details, [
+        ["Name", "id"], ["Type", "ALGORITHM.&id"], ["Value", "1.2.840.113549.1.1.11"],
+        ["Tag", "[UNIVERSAL 6], primitive"], ["Offset", "7"], ["Header", "06 09"], ["Length", "9 bytes"],
+    ]);
+    assert.equal(id.headerLength, 2);
+    assert.equal(JSON.parse(result.json).subject, "MiniBer demo");
+    assert.match(result.xml, /^<Signed>\n {2}<version><v3\/><\/version>/);
+
+    // Looking for rows.
+    const at = index => explorer.findAt(result.roots, index)?.name ?? null;
+    assert.deepEqual([at(7), at(17), at(6), at(1), at(40), at(51), at(52), at(53)],
+        ["id", "id", "algorithm", "Signed", "subject", "flags", "flags", null]);
+    assert.deepEqual(explorer.pathTo(result.roots, id).map(i => i.name), ["Signed", "algorithm"]);
+    assert.deepEqual(explorer.pathTo(result.roots, { children: [] }), []);
+});
+
+test("without a type, the nodes", { skip }, () => {
+    const document = opened(null, explorer.sample.hex);
+    assert.equal(document.matchingType(), null);
+    assert.equal(document.typeScript(null), null);
+    const result = document.decode(null, rules.Ber);
+    assert.deepEqual(result.checks, [{ ok: true, text: "Valid BER" }]);
+    assert.equal(result.json, null);
+    assert.deepEqual(rows(result.roots), [
+        "SEQUENCE||0|51|5 values",
+        "INTEGER||2|1|2",
+        "SEQUENCE||5|13|2 values",
+        "OBJECT IDENTIFIER||7|9|1.2.840.113549.1.1.11",
+        "NULL||18|0|NULL",
+        "UTCTime||20|13|2026-12-06 12:00:00 +00:00",
+        "UTF8String||35|12|\"MiniBer demo\"",
+        "BIT STRING||49|2|3 bits: A0",
+    ]);
+
+    // The other values a node can have.
+    const nodes = data => rows(opened(null, data).decode(null, rules.Ber).roots);
+    assert.deepEqual(nodes("01 01 FF 01 01 00 0A 01 03 0D 02 2A 03 09 03 80 FF 03 09 01 40 09 01 41 09 01 42 09 01 43"), [
+        "BOOLEAN||0|1|TRUE", "BOOLEAN||3|1|FALSE", "ENUMERATED||6|1|3", "RELATIVE-OID||9|2|42.3", "REAL||13|3|1.5",
+        "REAL||18|1|PLUS-INFINITY", "REAL||21|1|MINUS-INFINITY", "REAL||24|1|NaN", "REAL||27|1|-0",
+    ]);
+    assert.deepEqual(nodes("18 0F 32 30 32 36 31 32 30 36 31 32 30 30 30 30 5A 17 11 32 36 31 32 30 36 31 32 30 30 30 30 2D 30 35 33 30"), [
+        "GeneralizedTime||0|15|2026-12-06 12:00:00 +00:00", "UTCTime||17|17|2026-12-06 12:00:00 -05:30",
+    ]);
+    assert.deepEqual(nodes("13 02 68 69 16 02 68 69 1E 02 00 68 04 03 01 02 03 80 02 AB CD A1 03 02 01 05 5F 81 48 00 7F 2A 00 1F 3C 00"), [
+        "PrintableString||0|2|\"hi\"", "IA5String||4|2|\"hi\"", "BMPString||8|2|\"h\"", "OCTET STRING||12|3|01 02 03",
+        "[0]|primitive|17|2|AB CD", "[1]|constructed|21|3|1 value", "INTEGER||23|1|5",
+        "[APPLICATION 200]|primitive|26|0|", "[APPLICATION 42]|constructed|30|0|0 values", "[UNIVERSAL 60]||33|0|",
+    ]);
+    // Contents that are not a value of the type the tag says are shown as bytes; long values are shortened.
+    assert.deepEqual(nodes("01 02 00 00 06 01 80"), ["BOOLEAN||0|2|00 00", "OBJECT IDENTIFIER||4|1|80"]);
+    const long = opened(null, "04 28 " + "AB ".repeat(40) + "0C 46 " + "61 ".repeat(70) + "02 41 01 " + "00 ".repeat(64)).decode(null, rules.Ber).roots;
+    assert.equal(long[0].valueText, "AB ".repeat(20) + "... (40 bytes)");
+    assert.equal(long[0].details[1][1], "AB ".repeat(40).trim());
+    assert.equal(long[1].valueText, `"${"a".repeat(60)}..."`);
+    assert.equal(long[2].valueText, "65 bytes");
+    // Indefinite length.
+    const indefinite = opened(null, "30 80 02 01 05 00 00").decode(null, rules.Ber).roots[0];
+    assert.deepEqual(indefinite.details.at(-1), ["Length", "3 bytes, indefinite form"]);
+    assert.deepEqual(opened(null, "02 01 05").decode(null, rules.Ber).roots[0].details.at(-1), ["Length", "1 byte"]);
+});
+
+test("the checks say what is wrong", { skip }, () => {
+    // No data.
+    assert.deepEqual(opened(null, null).decode(null, rules.Ber), { checks: [], roots: [], json: null, xml: null });
+    // Not BER.
+    assert.deepEqual(opened(null, "30 05 01").decode(null, rules.Ber).checks, [{ ok: false, text: "Not BER data: Unexpected end of stream." }]);
+    // BER that is not DER or CER.
+    const loose = opened(null, "30 80 01 01 01 00 00");
+    assert.deepEqual(loose.decode(null, rules.Ber).checks, [{ ok: true, text: "Valid BER" }]);
+    assert.match(loose.decode(null, rules.Der).checks[0].text, /^Not valid DER: /);
+    assert.equal(loose.decode(null, rules.Der).checks[0].ok, false);
+    assert.match(loose.decode(null, rules.Cer).checks[0].text, /^Not valid CER: /);
+    assert.deepEqual(opened(null, "30 80 01 01 FF 00 00").decode(null, rules.Cer).checks, [{ ok: true, text: "Valid CER" }]);
+
+    const module = "M DEFINITIONS ::= BEGIN A ::= SEQUENCE { n INTEGER (1..10), b BOOLEAN DEFAULT FALSE } END";
+    // A constraint that is not met: the value is still shown.
+    const broken = opened(module, "30 03 02 01 14").decode("M.A", rules.Ber);
+    assert.equal(broken.checks[1].ok, false);
+    assert.match(broken.checks[1].text, /^Constraint not met: /);
+    assert.deepEqual(rows(broken.roots), ["A||0|3|", "n|INTEGER|2|1|20", "b|BOOLEAN|-1|0|FALSE"]);
+    assert.deepEqual(broken.roots[0].children[1].details.at(-1), ["In the data", "No: the default value"]);
+    assert.notEqual(broken.json, null);
+    // Not a value of the type: the nodes.
+    const other = opened(module, "04 01 05").decode("M.A", rules.Ber);
+    assert.match(other.checks[1].text, /^Not a value of M\.A: /);
+    assert.deepEqual(rows(other.roots), ["OCTET STRING||0|1|05"]);
+    assert.equal(other.json, null);
+    // A type that is not there.
+    assert.deepEqual(opened(module, "04 01 05").decode("M.Z", rules.Ber).checks[1], { ok: false, text: "M.Z is not a type of the modules." });
+
+    // Modules that can't be read, and modules with something missing.
+    const wrong = opened("M DEFINITIONS ::= BEGIN A ::= END", "02 01 05");
+    assert.equal(wrong.schema, null);
+    assert.deepEqual(wrong.typeNames, []);
+    assert.match(wrong.decode(null, rules.Ber).checks[0].text, /^Modules: .*\(module M, line 1, column \d+\)$/);
+    assert.equal(wrong.matchingType(), null);
+    const partial = opened("M DEFINITIONS ::= BEGIN IMPORTS X FROM Other; A ::= INTEGER END", "02 01 05");
+    assert.match(partial.decode("M.A", rules.Ber).checks[0].text, /^Modules: Module Other is not given/);
+    partial.clearModules();
+    assert.deepEqual(partial.moduleNames, []);
+    assert.deepEqual(partial.decode(null, rules.Ber).checks, [{ ok: true, text: "Valid BER" }]);
+});
+
+test("the other values of a type", { skip }, () => {
+    const module = `M DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+        A ::= SEQUENCE { list SEQUENCE OF INTEGER, one SET OF BOOLEAN, pick CHOICE { a INTEGER, b NULL },
+            bytes OCTET STRING, bits BIT STRING, real REAL, when GeneralizedTime, oid RELATIVE-OID, any ANY OPTIONAL, ... }
+        B ::= SEQUENCE { e ENUMERATED { x(1) }, r REAL }
+    END`;
+    const data = "30 3B A0 06 02 01 01 02 01 02 A1 03 01 01 FF A2 02 81 00 83 02 AB CD 84 02 04 F0 85 03 80 FF 03 " +
+        "86 0F 32 30 32 36 31 32 30 36 31 32 30 30 30 30 5A 87 02 2A 03 A8 03 02 01 07 89 01 09";
+    const result = opened(module, data).decode("M.A", rules.Ber);
+    assert.deepEqual(result.checks.map(c => c.ok), [true, true]);
+    assert.deepEqual(rows(result.roots), [
+        "A||0|59|",
+        "list|SEQUENCE OF|2|6|2 items", "item|INTEGER|4|1|1", "item|INTEGER|7|1|2",
+        "one|SET OF|10|3|1 item", "item|BOOLEAN|12|1|TRUE",
+        "pick|CHOICE|15|2|b", "b|[1] IMPLICIT NULL|17|0|NULL",
+        "bytes|[3] IMPLICIT OCTET STRING|19|2|AB CD",
+        "bits|[4] IMPLICIT BIT STRING|23|2|4 bits: F0",
+        "real|[5] IMPLICIT REAL|27|3|1.5",
+        "when|GeneralizedTime|32|15|2026-12-06 12:00:00 +00:00",
+        "oid|[7] IMPLICIT RELATIVE-OID|49|2|42.3",
+        "any|[8] EXPLICIT ANY|53|3|1 byte, not decoded",
+        "[9]|primitive|58|1|09",
+    ]);
+    // A REAL that is not a number is shown as bytes, and the value can't be written.
+    const notReal = opened(module, "30 07 80 01 01 81 02 FF FF").decode("M.B", rules.Ber);
+    assert.deepEqual(rows(notReal.roots).slice(1), ["e|[0] IMPLICIT ENUMERATED|2|1|x (1)", "r|[1] IMPLICIT REAL|5|2|2 bytes, not decoded"]);
+    assert.equal(notReal.json, null);
+    assert.match(notReal.checks.at(-1).text, /^JSON and XML can't be written: /);
+});
+
+test("the type is chosen: a whole value before a part of one", { skip }, () => {
+    const parts = `Parts DEFINITIONS ::= BEGIN
+        Loose ::= SEQUENCE { id INTEGER, rest ANY OPTIONAL }   -- Whole is one of these too
+        Whole ::= SEQUENCE { id INTEGER, part Part }
+        Part ::= SEQUENCE { flag BOOLEAN }
+        Holder ::= SEQUENCE { loose Loose }
+    END`;
+    assert.equal(opened(parts, "30 08 02 01 05 30 03 01 01 FF").matchingType(), "Parts.Whole");
+    // A part alone is a value of the part.
+    assert.equal(opened(parts, "30 03 01 01 FF").matchingType(), "Parts.Part");
+    assert.equal(opened(parts, "04 00").matchingType(), null);
+    assert.equal(opened(parts, null).matchingType(), null);
+    // A module with the same name replaces the one before.
+    const document = opened(parts, "02 01 05");
+    document.addModule("M.asn", "Other DEFINITIONS ::= BEGIN N ::= INTEGER END");
+    assert.deepEqual(document.typeNames, ["Other.N"]);
+    document.addModule("More.asn", "More DEFINITIONS ::= BEGIN Z ::= BOOLEAN A ::= NULL END");
+    assert.deepEqual(document.moduleNames, ["M.asn", "More.asn"]);
+    assert.deepEqual(document.typeNames, ["Other.N", "More.A", "More.Z"]);
+    assert.equal(document.matchingType(), "Other.N");
+});
+
+test("the TypeScript of the modules", { skip }, () => {
+    const document = sampleDocument();
+    document.addModule("Other.asn", "Other-Things DEFINITIONS ::= BEGIN IMPORTS X FROM Nowhere; N ::= INTEGER END");
+    const one = document.typeScript("Demo.Signed");
+    assert.match(one, /^\/\/ Warning: .*Module Nowhere is not given.*\n\n\/\/ Demo\.ts: written by "miniber generate"\.\n\n/);
+    assert.match(one, /export interface Signed \{/);
+    assert.doesNotMatch(one, /export type N = /);
+    assert.match(document.typeScript("Other-Things.N"), /export type N = bigint;/);
+    assert.doesNotMatch(document.typeScript("Other-Things.N"), /interface Signed/);
+    for (const all of [document.typeScript(null), document.typeScript("Missing.Type")]) {
+        assert.match(all, /export interface Signed \{/);
+        assert.match(all, /export type N = bigint;/);
+        assert.doesNotMatch(all, /asn1Schema\.ts:/);
+    }
+});
+
+test("a certificate is read with the modules of its RFC", { skip }, () => {
+    const tests = new URL("../../MiniBer.UnitTests/", import.meta.url);
+    const document = new explorer.ExplorerDocument(miniber);
+    for (const name of ["PKIX1Explicit88.asn", "PKIX1Implicit88.asn"]) {
+        document.addModule(name, readFileSync(new URL("Asn1Modules/" + name, tests), "utf8"));
+    }
+    document.setData(new Uint8Array(readFileSync(new URL("TestData/SelfSigned.cer", tests))), "binary");
+    assert.equal(document.matchingType(), "PKIX1Explicit88.Certificate");
+    const result = document.decode("PKIX1Explicit88.Certificate", rules.Der);
+    assert.deepEqual(result.checks.map(c => c.ok), [true, true]);
+    const names = [...explorer.all(result.roots)].map(i => i.name);
+    assert.deepEqual(names.slice(0, 4), ["Certificate", "tbsCertificate", "version", "serialNumber"]);
+    // Every byte of the data belongs to a value.
+    for (let i = 0; i < document.data.length; i += 37) {
+        assert.notEqual(explorer.findAt(result.roots, i), null);
+    }
+});
+
+test("the page is published with the library beside it", { skip }, async () => {
+    const { publish } = await import(new URL("publish.mjs", web).href);
+    const folder = mkdtempSync(join(tmpdir(), "miniber-explorer-"));
+    try {
+        assert.deepEqual(publish(join(folder, "site")), ["index.html", "explorer.css", "app.js", "document.js"]);
+        const page = readFileSync(join(folder, "site", "index.html"), "utf8");
+        assert.match(page, /"miniber": "\.\/lib\/index\.js"/);
+        assert.doesNotMatch(page, /MiniBer\.Js/);
+        // Every file the page asks for is there, and the library is the one of the package.
+        for (const [, file] of page.matchAll(/(?:href|src)="([^":]+)"/g)) {
+            assert.equal(existsSync(join(folder, "site", file)), true, file);
+        }
+        const names = readdirSync(join(folder, "site", "lib"), { recursive: true }).map(String);
+        assert.equal(names.includes("index.js"), true);
+        assert.equal(names.some(name => name.endsWith(".d.ts")), false);
+        for (const name of ["index.js", "node.js", join("schema", "schema.js")]) {
+            assert.deepEqual(readFileSync(join(folder, "site", "lib", name)), readFileSync(new URL("../dist/" + name.replace("\\", "/"), import.meta.url)));
+        }
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
