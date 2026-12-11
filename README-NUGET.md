@@ -1,6 +1,6 @@
 # MiniBer
 
-Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
+Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV, JSON/JER, XML/XER).
 
 > **Please note:** this project is AI-assisted.
 

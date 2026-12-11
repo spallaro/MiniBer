@@ -1,6 +1,6 @@
 # MiniBer for JavaScript and TypeScript
 
-ASN.1 parser and encoder (BER/DER/CER, and any TLV made the same way), written in TypeScript and published as JavaScript with its type declarations. It is the same library as [MiniBer for .NET](https://github.com/spallaro/MiniBer#readme), and it is tested on the same data: what one makes of some bytes, the other does too.
+ASN.1 parser and encoder (BER/DER/CER and any TLV made the same way, JSON/JER, XML/XER), written in TypeScript and published as JavaScript with its type declarations. It is the same library as [MiniBer for .NET](https://github.com/spallaro/MiniBer#readme), and it is tested on the same data: what one makes of some bytes, the other does too.
 
 **In development.** It has the nodes (decoding, reading values, building, encoding, the strict DER and CER rules), the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types), JSON and XML, and TypeScript types generated from the modules.
 

@@ -1,6 +1,6 @@
 ﻿# MiniBer
 
-Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV), also available for JavaScript and TypeScript.
+Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV, JSON/JER, XML/XER), also available for JavaScript and TypeScript.
 
 [![NuGet version](https://img.shields.io/nuget/v/MiniBer.svg)](https://www.nuget.org/packages/MiniBer/)
 [![npm version](https://img.shields.io/npm/v/miniber.svg)](https://www.npmjs.com/package/miniber)
