@@ -1,6 +1,6 @@
 ﻿# MiniBer
 
-Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV).
+Versatile **ASN.1** parser and encoder for .NET (BER/DER/CER/TLV), also available for JavaScript and TypeScript.
 
 [![NuGet version](https://img.shields.io/nuget/v/MiniBer.svg)](https://www.nuget.org/packages/MiniBer/)
 [![npm version](https://img.shields.io/npm/v/miniber.svg)](https://www.npmjs.com/package/miniber)
@@ -23,6 +23,8 @@ It works at three levels, and each one can be used on its own:
 
 With a schema parsed at run time, values can also be read with the C# `dynamic` keyword (`order.customer`): see chapter 12.
 
+**JavaScript and TypeScript.** The same library is on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. This guide is about .NET; the JavaScript one is in [MiniBer.Js](MiniBer.Js/README.md), and [a chapter below](#miniber-for-javascript-and-typescript) says how the two are kept the same.
+
 ## Features
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
@@ -37,6 +39,7 @@ With a schema parsed at run time, values can also be read with the C# `dynamic` 
 * **Flexible Compatibility**: builds for `.NET 10`, `.NET 8`, `.NET 6`, `.NET Framework 4.7.2` and `.NET Framework 4.6.2`, with no dependencies.
 * **AOT Ready**: works with projects published using AOT (Ahead-Of-Time) on .NET 8 and 10, supports trimming on .NET 6 and later.
 * **Lightweight**: zero external dependencies.
+* **JavaScript and TypeScript**: the same library as an npm package, `miniber`, written in TypeScript.
 
 ## Installation
 
@@ -44,6 +47,12 @@ Install via NuGet:
 
 ```bash
 dotnet add package MiniBer
+```
+
+For JavaScript and TypeScript, via npm (see [MiniBer.Js](MiniBer.Js/README.md)):
+
+```bash
+npm install miniber
 ```
 
 ## Guide
