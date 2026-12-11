@@ -8,6 +8,12 @@ ASN.1 parser and encoder (BER/DER/CER, and any TLV made the same way), written i
 * ES modules only.
 * Node.js 22 or later, and current browsers.
 
+```
+npm install miniber
+```
+
+**Versions.** The first version is 0.1.0, and does what MiniBer 4.4.1 for .NET does. From the next one the package has the version number of MiniBer for .NET, and the two are released together.
+
 ## Decoding and reading values
 
 ```ts

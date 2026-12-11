@@ -3,6 +3,12 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Changed
+
+- From the next version, the npm package `miniber` (MiniBer for JavaScript and TypeScript) has the version number of the NuGet package, and the two are released together. Its first version, 0.1.0, was published with a number of its own: it does what 4.4.1 does.
+
 ## 4.4.1
 
 ### Fixed
