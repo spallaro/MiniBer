@@ -3,3 +3,4 @@ dist/
 lcov.info
 test-types/generated/
 test-types/out/
+!bin/
