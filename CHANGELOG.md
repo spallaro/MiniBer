@@ -1,10 +1,10 @@
 # Changelog for MiniBer
 
-## Unreleased
+## 4.4.2
 
 ### Changed
 
-- From the next version, the npm package `miniber` (MiniBer for JavaScript and TypeScript) has the version number of the NuGet package, and the two are released together. Its first version, 0.1.0, was published with a number of its own: it does what 4.4.1 does.
+- From this version, the npm package `miniber` (MiniBer for JavaScript and TypeScript) has the version number of the NuGet package, and the two are released together. Its first version, 0.1.0, was published with a number of its own: it does what 4.4.1 does.
 
 ### Fixed
 

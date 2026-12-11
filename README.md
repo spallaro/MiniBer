@@ -943,7 +943,7 @@ The package includes a source generator: add ASN.1 modules to a project as `Addi
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="MiniBer" Version="4.4.1" />
+  <PackageReference Include="MiniBer" Version="4.4.2" />
   <AdditionalFiles Include="Schemas\*.asn" />
 </ItemGroup>
 <PropertyGroup>
@@ -1338,7 +1338,7 @@ It starts empty; Help has a sample to open, a small module and a value of it. On
 
 ## MiniBer for JavaScript and TypeScript
 
-`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as `miniber`; from its next version it has the version number of the NuGet package, and the two are released together. It is in development: it has the nodes (chapters 1 to 10 of the guide: decoding, reading values, strict DER and CER, building and encoding) the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types), JSON and XML (JER and BASIC-XER), and TypeScript types generated from the modules, the counterpart of the generated C# classes of chapter 14. Its guide is in [MiniBer.Js/README.md](MiniBer.Js/README.md).
+`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as `miniber`; from 4.4.2 it has the version number of the NuGet package, and the two are released together. It is in development: it has the nodes (chapters 1 to 10 of the guide: decoding, reading values, strict DER and CER, building and encoding) the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types), JSON and XML (JER and BASIC-XER), and TypeScript types generated from the modules, the counterpart of the generated C# classes of chapter 14. Its guide is in [MiniBer.Js/README.md](MiniBer.Js/README.md).
 
 The two libraries are tested on the same data. `MiniBer.UnitTests/TestData/NodeVectors.txt` holds about 1,300 cases, data to decode and nodes to build, each followed by what comes of it: nodes, values, encodings in BER, DER and CER, errors with their messages. `NodeVectorTests.cs` checks the file against the .NET library, and the tests of `MiniBer.Js` (`npm test`, in its folder) against the JavaScript one. After adding cases, the .NET tests write the results again when they run with the environment variable `MINIBER_WRITE_VECTORS` set to the path of the file.
 

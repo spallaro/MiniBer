@@ -12,7 +12,7 @@ ASN.1 parser and encoder (BER/DER/CER and any TLV made the same way, JSON/JER, X
 npm install miniber
 ```
 
-**Versions.** The first version is 0.1.0, and does what MiniBer 4.4.1 for .NET does. From the next one the package has the version number of MiniBer for .NET, and the two are released together.
+**Versions.** From 4.4.2 the package has the version number of MiniBer for .NET, and the two are released together. The first version, 0.1.0, does what MiniBer 4.4.1 for .NET does.
 
 ## Decoding and reading values
 
