@@ -6,6 +6,10 @@
 
 - From the next version, the npm package `miniber` (MiniBer for JavaScript and TypeScript) has the version number of the NuGet package, and the two are released together. Its first version, 0.1.0, was published with a number of its own: it does what 4.4.1 does.
 
+### Fixed
+
+- REAL in JSON and XML, on .NET Framework (4.6.2 and 4.7.2). `ToJson` and `ToXml` wrote other digits than on .NET 6 and later (`0.79999999999999993` for `0.7999999999999999`, `1E+15` for `1000000000000000`), and for some numbers digits that don't give the number back (`0.84551240822557` for `0.8455124082255701`). `FromJson` and `FromXml` gave, for some numbers, the double next to the nearest one. The library now writes and reads the digits itself: the shortest that give the number back, and the nearest number, the same on every framework and in MiniBer for JavaScript.
+
 ## 4.4.1
 
 ### Fixed

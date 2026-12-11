@@ -542,7 +542,7 @@ namespace MiniBer.Schema
                     else if (double.IsPositiveInfinity(real)) w.String("INF");
                     else if (double.IsNegativeInfinity(real)) w.String("-INF");
                     else if (real == 0 && BitConverter.DoubleToInt64Bits(real) < 0) w.String("-0");
-                    else w.Raw(real.ToString("R", CultureInfo.InvariantCulture));
+                    else w.Raw(Asn1RealText.Of(real));
                     break;
                 }
                 case Asn1TypeKind.BitString:
@@ -719,7 +719,7 @@ namespace MiniBer.Schema
                     {
                         case JsonValue.Kinds.Number
                             when double.TryParse(json.Text, NumberStyles.Float, CultureInfo.InvariantCulture, out double real):
-                            return real;
+                            return Asn1RealText.Read(json.Text, real);
                         case JsonValue.Kinds.String when json.Text == "INF": return double.PositiveInfinity;
                         case JsonValue.Kinds.String when json.Text == "-INF": return double.NegativeInfinity;
                         case JsonValue.Kinds.String when json.Text is "NaN" or "NAN": return double.NaN;

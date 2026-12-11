@@ -855,7 +855,7 @@ string fromValues = shop.ToJson("Item", new Dictionary<string, object?> { ["code
 | CHOICE | An object with one member, the alternative: `{"cash":null}` |
 | BOOLEAN, NULL | `true`, `false`, `null` |
 | INTEGER | A number, of any size |
-| REAL | A number; `"INF"`, `"-INF"`, `"NaN"` and `"-0"` for the special values |
+| REAL | A number, with the shortest digits that give it back (the same on every framework); `"INF"`, `"-INF"`, `"NaN"` and `"-0"` for the special values |
 | ENUMERATED | The name of the item: `"shipped"` (the number, for an item of a later version) |
 | OBJECT IDENTIFIER, character strings, time types | A string: `"1.2.840.113549"`, `"20261130100000Z"` |
 | OCTET STRING | Hexadecimal digits: `"01AB"`; with `CONTAINING`, the value inside it, when it is one of the type |
@@ -885,7 +885,7 @@ Asn1Element back = shop.FromXml(xml, "Order");
 | BOOLEAN, ENUMERATED | An empty element: `<true/>`, `<shipped/>` |
 | NULL | An element without contents: `<note/>` |
 | INTEGER | A number; a named number, an empty element with its name: `<high/>` |
-| REAL | A number; `<PLUS-INFINITY/>`, `<MINUS-INFINITY/>`, `<NOT-A-NUMBER/>` |
+| REAL | A number, with the shortest digits that give it back; `<PLUS-INFINITY/>`, `<MINUS-INFINITY/>`, `<NOT-A-NUMBER/>` |
 | BIT STRING, OCTET STRING | Binary digits (`101`), hexadecimal digits (`01AB`); an OCTET STRING with `CONTAINING`, the value inside it as an element named after its type |
 | OBJECT IDENTIFIER, character strings, time types | Text |
 | ANY, open types | As for JSON: the value, as an element named after its type, or the hexadecimal digits of its BER encoding |

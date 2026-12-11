@@ -315,7 +315,7 @@ namespace MiniBer.Schema
                     else if (double.IsPositiveInfinity(real)) sb.Append("<PLUS-INFINITY/>");
                     else if (double.IsNegativeInfinity(real)) sb.Append("<MINUS-INFINITY/>");
                     else if (real == 0 && BitConverter.DoubleToInt64Bits(real) < 0) sb.Append("-0");
-                    else sb.Append(real.ToString("R", CultureInfo.InvariantCulture));
+                    else sb.Append(Asn1RealText.Of(real));
                     return false;
                 }
                 case Asn1TypeKind.BitString:
@@ -552,7 +552,7 @@ namespace MiniBer.Schema
                         case "-0": return -0.0;
                     }
                     return real.Length <= 400 && double.TryParse(real, NumberStyles.Float, CultureInfo.InvariantCulture, out double number)
-                        ? number
+                        ? Asn1RealText.Read(real, number)
                         : throw XmlError(element, path, "a number expected");
                 }
                 case Asn1TypeKind.BitString:
