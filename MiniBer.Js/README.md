@@ -2,7 +2,7 @@
 
 ASN.1 parser and encoder (BER/DER/CER, and any TLV made the same way), written in TypeScript and published as JavaScript with its type declarations. It is the same library as [MiniBer for .NET](https://github.com/spallaro/MiniBer#readme), and it is tested on the same data: what one makes of some bytes, the other does too.
 
-**In development.** It has the nodes (decoding, reading values, building, encoding, the strict DER and CER rules), the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types) and JSON and XML. The generated types are in the .NET library and not here yet.
+**In development.** It has the nodes (decoding, reading values, building, encoding, the strict DER and CER rules), the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types), JSON and XML, and TypeScript types generated from the modules.
 
 * No dependencies.
 * ES modules only.
@@ -203,9 +203,119 @@ schema.encodeElement(schema.fromJson(json, "Order"));   // from JSON to DER
 
 A value whose type the schema finds (table constraints, `CONTAINING`, a `definedBy` table) is written as that value; an ANY or open type without one as the hexadecimal digits of its BER encoding. Components of a later version are left out. The JSON and XML readers are part of the library: numbers keep their size, the XML reader refuses a DTD and reads no entities but the five of XML and the character references, and both stop at 64 levels of nesting. Characters that XML 1.0 can't hold are not written: `toXml` throws `RangeError` for a string with one.
 
+## Generated types
+
+The package has a tool that writes TypeScript for ASN.1 modules: for each type of a module, a TypeScript type that describes its values, and a constant with the same name that decodes and encodes them.
+
+```
+npx miniber generate schemas --out src/asn1
+```
+
+It takes files of modules, or folders (a folder stands for its `.asn` and `.asn1` files), and writes in the folder of `--out` a file for each module, named after it, and `asn1Schema.ts`, which holds the modules themselves. Modules that import from each other are given together. `--package` changes the name the library is imported with (`miniber`), and `--import-extension` the extension the files import each other with (`.js`; `""` for a bundler). Problems in the modules are written with their line, and nothing is generated; what could not be resolved (an import from a module not given) is a warning. `generateTypeScript(texts, options)` does the same in a program, and gives the files as text.
+
+With this module in `schemas/Shop.asn`:
+
+```asn1
+Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+    Order ::= SEQUENCE {
+        id        INTEGER (0..4294967295),
+        customer  UTF8String,
+        express   BOOLEAN DEFAULT FALSE,
+        status    Status,
+        items     SEQUENCE OF Item,
+        payment   Payment OPTIONAL,
+        ...
+    }
+    Item ::= SEQUENCE { code PrintableString, quantity INTEGER (1..1000) }
+    Status ::= ENUMERATED { received(0), shipped(1), delivered(2) }
+    Payment ::= CHOICE { card OCTET STRING, cash NULL }
+    id-shop OBJECT IDENTIFIER ::= { iso member-body 380 1 }
+END
+```
+
+`Shop.ts` has, with a comment on each type that says its ASN.1:
+
+```ts
+export const idShop = "1.2.380.1";
+
+export interface Order {
+    id: number;
+    customer: string;
+    /** Has a DEFAULT: can be left out. */
+    express?: boolean;
+    status: Status;
+    items: Item[];
+    payment?: Payment;
+    /** Components of later versions of the type, kept as they are. */
+    unknownExtensions?: miniber.Node[];
+}
+export const Order = new miniber.Asn1Codec<Order>(schema, "Shop.Order");
+
+export interface Item {
+    code: string;
+    quantity: number;
+}
+export const Item = new miniber.Asn1Codec<Item>(schema, "Shop.Item");
+
+export type Status = "received" | "shipped" | "delivered";
+export const Status = new miniber.Asn1Codec<Status>(schema, "Shop.Status");
+
+export type Payment = { card: Uint8Array } | { cash: null };
+export const Payment = new miniber.Asn1Codec<Payment>(schema, "Shop.Payment");
+```
+
+```ts
+import { DecodeOptions } from "miniber";
+import { Order, Status, idShop } from "./asn1/Shop.js";
+
+const order: Order = {
+    id: 42,
+    customer: "Mario Rossi",
+    status: "shipped",
+    items: [{ code: "A-100", quantity: 2 }, { code: "B-200", quantity: 1 }],
+    payment: { cash: null },
+};
+const der = Order.encode(order);                          // the same bytes as schema.encode("Order", ...)
+const back = Order.decode(der, DecodeOptions.RequireDer); // an Order: back.express is false
+if (back.payment !== undefined && "card" in back.payment) {
+    back.payment.card;                                    // a Uint8Array
+}
+Order.toJson(order);                                      // and fromJson, toXml, fromXml
+Status.encode("delivered");                               // 0A 01 02
+```
+
+The values are plain objects, arrays, strings and numbers: nothing to construct, and they can be compared, copied and written as they are.
+
+| ASN.1 | TypeScript |
+|-------|------------|
+| SEQUENCE, SET | an `interface` with a property for each component, optional if the component is OPTIONAL or has a DEFAULT |
+| CHOICE | a union of objects with one property each, the alternative: `{ card: Uint8Array } \| { cash: null }` |
+| SEQUENCE OF, SET OF | an array |
+| ENUMERATED | the names of the items: `"received" \| "shipped"` |
+| BIT STRING with named bits | an array of the names of the bits set (other bits are not kept) |
+| BOOLEAN, NULL | `boolean`, `null` |
+| INTEGER | `number` when a range constraint says that every value is a safe integer (also with value references, `(0..maxInt)`), otherwise `bigint` |
+| REAL | `number` |
+| OCTET STRING, BIT STRING | `Uint8Array`, `BitString` |
+| OBJECT IDENTIFIER, RELATIVE-OID, character strings, DATE and the other times of X.680 | `string` |
+| UTCTime, GeneralizedTime | `Asn1Time`; a `Date` is accepted to encode |
+| ANY, open types, types of modules not given, EXTERNAL | `Node` |
+| Parameterized types (`Pair{BOOLEAN}`) | A type for each way the type is used, named as the .NET generator names its classes: a type that is such a use gives it its name (`Certificate ::= SIGNED{TBSCertificate}` is `Certificate`), the others are named after the parameterized type and its parameters (`PairBoolean`) |
+| Open types whose type an object set gives, OCTET STRING with `CONTAINING` | `Node` and `Uint8Array`, as they are encoded, and one more read-only property with the value as it was decoded, named after the first with `Decoded`: `extension.extnValueDecoded`. Its type is the one the schema says for a contents constraint with a plain type; for a type found in an object set it depends on the data, and the property is `unknown`, to cast: `cms.contentDecoded as SignedData`. It is absent if no type was found, or if the object was not decoded, and it is not used to encode |
+
+**Names.** Properties and constants are named after the components and the values, without hyphens: `ship-to` is `shipTo`, `id-shop` is `idShop`; types keep their name, `KDC-REQ` is `KDCREQ`. A name already taken gets a number (`aB2`), and a constant that would be a reserved word an underscore (`default_`). A type written inside a component is written inside its property, and has no name of its own. A type of another module is imported from the file of that module.
+
+**DEFAULT.** A component with a DEFAULT can be left out, and a value equal to the DEFAULT is not encoded. Decoding gives the DEFAULT when the component is absent, for those the library can give as values: of BOOLEAN, INTEGER, ENUMERATED and OBJECT IDENTIFIER, and of bit and octet strings written as digits. Otherwise the property is absent.
+
+**Values out of their types.** `decode` throws `Asn1ParseError` when an INTEGER doesn't fit the `number` of its property. A value that fits it but is out of its range, such as 5000 for `INTEGER (1..1000)`, is refused only with `DecodeOptions.CheckConstraints`. An extensible ENUMERATED keeps an item of a later version as its number, a `bigint`. `encode` refuses a property that is not a component, and checks ranges when its third argument is `true`.
+
+**Extensions.** Types with `...` keep what later versions add: an object of a SEQUENCE or SET in `unknownExtensions`, a CHOICE as `{ unknownAlternative: node }`; both are encoded back.
+
+**Without generating.** `Asn1Codec` is part of the library, and gives the same values for any type of a schema: `new Asn1Codec(schema, "Order").decode(data)`. The generated types only say to the compiler what those values are.
+
 ## Names, compared with .NET
 
-The library is the .NET one, with the names JavaScript expects: `Decoder.Decode` is `decode`, `Encoder.Encode` is `encode`, methods and properties begin with a lower-case letter. `Node.Class` is `tagClass`, `nodes[0]` is `nodes.get(0)`, `nodes.Count` is `nodes.length`, `TryParseSubNodes(out nodes)` returns the nodes or `null`, `byte[]` is `Uint8Array`, `BigInteger` is `bigint`, `DateTimeOffset` is `Asn1Time`, and `Asn1ParseException` is `Asn1ParseError`. With a schema, `element["name"]` is `element.field("name")`, `Int32` and `Int64` are `number`, `ObjectIdentifier` values are strings, a dictionary is an object or a `Map`, `Asn1SchemaException` is `Asn1SchemaError`, and a value that doesn't fit its type throws `TypeError` or `RangeError` where .NET throws `ArgumentException`. Error messages about the data and the modules are the same, word for word; those of the XML reader are its own, because in .NET they come from the reader of the framework.
+The library is the .NET one, with the names JavaScript expects: `Decoder.Decode` is `decode`, `Encoder.Encode` is `encode`, methods and properties begin with a lower-case letter. `Node.Class` is `tagClass`, `nodes[0]` is `nodes.get(0)`, `nodes.Count` is `nodes.length`, `TryParseSubNodes(out nodes)` returns the nodes or `null`, `byte[]` is `Uint8Array`, `BigInteger` is `bigint`, `DateTimeOffset` is `Asn1Time`, and `Asn1ParseException` is `Asn1ParseError`. With a schema, `element["name"]` is `element.field("name")`, `Int32` and `Int64` are `number`, `ObjectIdentifier` values are strings, a dictionary is an object or a `Map`, `Asn1SchemaException` is `Asn1SchemaError`, and a value that doesn't fit its type throws `TypeError` or `RangeError` where .NET throws `ArgumentException`. Where .NET generates classes, here the tool generates types of plain values, each with its `Asn1Codec`: `Order.Decode(data)` is `Order.decode(data)`, `ShopModule.EncodeStatus(status)` is `Status.encode(status)`, `ShopModule.IdShop` is `idShop`, an enum is the names of its items, and a CHOICE class is an object with one property. Error messages about the data and the modules are the same, word for word; those of the XML reader are its own, because in .NET they come from the reader of the framework.
 
 ## Building and testing
 
@@ -215,6 +325,8 @@ npm test
 ```
 
 `npm install` gets the TypeScript compiler, the only thing needed to build. `npm test` compiles the sources to `dist` and runs the tests, which read two files of `../MiniBer.UnitTests/TestData`. `NodeVectors.txt` has about 1,300 cases, data to decode and nodes to build, each with what the .NET library makes of it. `SchemaVectors.txt` has ASN.1 modules (those of the RFCs in `../MiniBer.UnitTests/Asn1Modules`, and some written for the purpose) with what is read in them, and 165 values to decode with them, a certificate and a CMS message among them, with the decoded value or the error, its encodings and its JSON and XML forms, and about 240 JSON and XML texts to read, valid and not. The .NET tests check those files against the .NET library, these against this one.
+
+The generated types are tested by compiling them: the tests write the TypeScript of all those modules in `test-types/generated`, compile it with strict settings together with `test-types/usage.ts`, a program that uses the types and says what each must be, and run it on a certificate and a CMS message. Every value of `SchemaVectors.txt` is also turned into a plain value and encoded again, to the same bytes.
 
 ## License
 

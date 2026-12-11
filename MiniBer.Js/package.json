@@ -19,7 +19,10 @@
     }
   },
   "types": "./dist/index.d.ts",
-  "files": ["dist", "README.md", "LICENSE"],
+  "bin": {
+    "miniber": "bin/miniber.js"
+  },
+  "files": ["dist", "bin", "README.md", "LICENSE"],
   "sideEffects": false,
   "engines": {
     "node": ">=22"

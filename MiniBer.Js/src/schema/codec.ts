@@ -161,6 +161,7 @@ const notIdentified: Identified = { key: null, type: null };
  * the element that holds it) and its type, or nothing.
  * @returns The type, or null; unknown is true if the set has no object for the values, and is not
  * extensible.
+ * @internal
  */
 export function typeFromTable(open: Asn1Type, identify: (reference: Asn1AtReference) => Identified): { type: Asn1Type | null; unknown: boolean } {
     const set = open.objectSet!;
@@ -233,6 +234,7 @@ function pairsOf(value: unknown): [string, unknown][] | null {
 /**
  * An identifying component among values given as objects (to encode): the SEQUENCE or SET types
  * being built, the innermost last, each with its values.
+ * @internal
  */
 export function identifyIn(frames: BuildFrame[], reference: Asn1AtReference): Identified {
     // "@.a" is of the innermost type, one more dot one level out; "@a" is searched from the innermost out.
@@ -270,6 +272,7 @@ export function identifyIn(frames: BuildFrame[], reference: Asn1AtReference): Id
 /**
  * The type of a contents constraint that needs nothing else to be known: OCTET STRING (CONTAINING
  * Type), with a type that is not open.
+ * @internal
  */
 export function plainContained(position: Asn1Type): Asn1Type | null {
     const contained = containedOf(position);
@@ -1413,6 +1416,7 @@ function settingsOf(settings: DecodeOptions | SchemaDecodeSettings | null | unde
     return typeof settings === "number" ? { options: settings } : settings ?? {};
 }
 
+/** @internal */
 export function typeOf(schema: Asn1Schema, type: string | Asn1Type): Asn1Type {
     if (typeof type === "string") {
         return schema.getType(type);
