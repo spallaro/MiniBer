@@ -2,7 +2,7 @@
 
 ASN.1 parser and encoder (BER/DER/CER, and any TLV made the same way), written in TypeScript and published as JavaScript with its type declarations. It is the same library as [MiniBer for .NET](https://github.com/spallaro/MiniBer#readme), and it is tested on the same data: what one makes of some bytes, the other does too.
 
-**In development.** It has the nodes (decoding, reading values, building, encoding, the strict DER and CER rules) and the ASN.1 modules: reading them, decoding and encoding by type and component name, constraints, classes and open types. JSON, XML and the generated types are in the .NET library and not here yet.
+**In development.** It has the nodes (decoding, reading values, building, encoding, the strict DER and CER rules), the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types) and JSON and XML. The generated types are in the .NET library and not here yet.
 
 * No dependencies.
 * ES modules only.
@@ -161,9 +161,51 @@ const element = schema.decode(data, "AlgorithmIdentifier", {
 element.field("parameters")!.definedValue;
 ```
 
+## JSON and XML
+
+```ts
+const json = schema.toJson("Order", { number: 1042, customer: "Ada", lines: [{ item: "pen", quantity: "dozen" }] });
+// {"number":1042,"customer":"Ada","lines":[{"item":"pen","quantity":12}]}
+
+const xml = schema.toXml(order, true);    // a decoded element, indented
+// <Order>
+//   <number>1042</number>
+//   <customer>Ada</customer>
+//   <ship-to>Via Roma 1</ship-to>
+//   <lines>
+//     <Line>
+//       <item>pen</item>
+//       <quantity><dozen/></quantity>
+//     </Line>
+//   </lines>
+// </Order>
+
+schema.fromJson(json, "Order");           // an Asn1Element, as from decode
+schema.fromXml(xml, "Order", DecodeOptions.CheckConstraints);
+schema.encodeElement(schema.fromJson(json, "Order"));   // from JSON to DER
+```
+
+`toJson` writes the JSON Encoding Rules (JER, X.697) and `toXml` the basic XML Encoding Rules (BASIC-XER, X.693); both take a decoded element, or a type and a value as `encode` does, and a last argument `true` for line breaks and indentation. `fromJson` and `fromXml` read them back and give an `Asn1Element`; a text that is not valid, or not a value of the type, throws `Asn1ParseError` with the position in the text.
+
+| ASN.1 | JSON | XML |
+|-------|------|-----|
+| SEQUENCE, SET | an object; absent components and DEFAULT values are left out | an element for each component |
+| SEQUENCE OF, SET OF | an array | an element for each item, named after its type |
+| CHOICE | an object with one member, the alternative | the element of the alternative |
+| BOOLEAN | `true`, `false` | `<true/>`, `<false/>` |
+| INTEGER | a number, of any size | a number, or a named number as an empty element |
+| ENUMERATED | the name of the item | the item as an empty element |
+| REAL | a number; `"INF"`, `"-INF"`, `"NaN"`, `"-0"` | a number; `<PLUS-INFINITY/>`, `<MINUS-INFINITY/>`, `<NOT-A-NUMBER/>` |
+| NULL | `null` | an empty element |
+| OCTET STRING | hexadecimal digits | hexadecimal digits |
+| BIT STRING | hexadecimal digits when a constraint fixes the size, otherwise `{"value": "...", "length": bits}` | binary digits |
+| OBJECT IDENTIFIER, character strings, times | a string | text |
+
+A value whose type the schema finds (table constraints, `CONTAINING`, a `definedBy` table) is written as that value; an ANY or open type without one as the hexadecimal digits of its BER encoding. Components of a later version are left out. The JSON and XML readers are part of the library: numbers keep their size, the XML reader refuses a DTD and reads no entities but the five of XML and the character references, and both stop at 64 levels of nesting. Characters that XML 1.0 can't hold are not written: `toXml` throws `RangeError` for a string with one.
+
 ## Names, compared with .NET
 
-The library is the .NET one, with the names JavaScript expects: `Decoder.Decode` is `decode`, `Encoder.Encode` is `encode`, methods and properties begin with a lower-case letter. `Node.Class` is `tagClass`, `nodes[0]` is `nodes.get(0)`, `nodes.Count` is `nodes.length`, `TryParseSubNodes(out nodes)` returns the nodes or `null`, `byte[]` is `Uint8Array`, `BigInteger` is `bigint`, `DateTimeOffset` is `Asn1Time`, and `Asn1ParseException` is `Asn1ParseError`. With a schema, `element["name"]` is `element.field("name")`, `Int32` and `Int64` are `number`, `ObjectIdentifier` values are strings, a dictionary is an object or a `Map`, `Asn1SchemaException` is `Asn1SchemaError`, and a value that doesn't fit its type throws `TypeError` or `RangeError` where .NET throws `ArgumentException`. Error messages about the data and the modules are the same, word for word.
+The library is the .NET one, with the names JavaScript expects: `Decoder.Decode` is `decode`, `Encoder.Encode` is `encode`, methods and properties begin with a lower-case letter. `Node.Class` is `tagClass`, `nodes[0]` is `nodes.get(0)`, `nodes.Count` is `nodes.length`, `TryParseSubNodes(out nodes)` returns the nodes or `null`, `byte[]` is `Uint8Array`, `BigInteger` is `bigint`, `DateTimeOffset` is `Asn1Time`, and `Asn1ParseException` is `Asn1ParseError`. With a schema, `element["name"]` is `element.field("name")`, `Int32` and `Int64` are `number`, `ObjectIdentifier` values are strings, a dictionary is an object or a `Map`, `Asn1SchemaException` is `Asn1SchemaError`, and a value that doesn't fit its type throws `TypeError` or `RangeError` where .NET throws `ArgumentException`. Error messages about the data and the modules are the same, word for word; those of the XML reader are its own, because in .NET they come from the reader of the framework.
 
 ## Building and testing
 
@@ -172,7 +214,7 @@ npm install
 npm test
 ```
 
-`npm install` gets the TypeScript compiler, the only thing needed to build. `npm test` compiles the sources to `dist` and runs the tests, which read two files of `../MiniBer.UnitTests/TestData`. `NodeVectors.txt` has about 1,300 cases, data to decode and nodes to build, each with what the .NET library makes of it. `SchemaVectors.txt` has ASN.1 modules (those of the RFCs in `../MiniBer.UnitTests/Asn1Modules`, and some written for the purpose) with what is read in them, and 165 values to decode with them, a certificate and a CMS message among them, with the decoded value or the error and its encodings. The .NET tests check those files against the .NET library, these against this one.
+`npm install` gets the TypeScript compiler, the only thing needed to build. `npm test` compiles the sources to `dist` and runs the tests, which read two files of `../MiniBer.UnitTests/TestData`. `NodeVectors.txt` has about 1,300 cases, data to decode and nodes to build, each with what the .NET library makes of it. `SchemaVectors.txt` has ASN.1 modules (those of the RFCs in `../MiniBer.UnitTests/Asn1Modules`, and some written for the purpose) with what is read in them, and 165 values to decode with them, a certificate and a CMS message among them, with the decoded value or the error, its encodings and its JSON and XML forms, and about 240 JSON and XML texts to read, valid and not. The .NET tests check those files against the .NET library, these against this one.
 
 ## License
 

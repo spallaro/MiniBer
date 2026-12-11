@@ -162,7 +162,7 @@ const notIdentified: Identified = { key: null, type: null };
  * @returns The type, or null; unknown is true if the set has no object for the values, and is not
  * extensible.
  */
-function typeFromTable(open: Asn1Type, identify: (reference: Asn1AtReference) => Identified): { type: Asn1Type | null; unknown: boolean } {
+export function typeFromTable(open: Asn1Type, identify: (reference: Asn1AtReference) => Identified): { type: Asn1Type | null; unknown: boolean } {
     const set = open.objectSet!;
     const conditions: { field: Asn1ClassField; key: unknown }[] = [];
     for (const reference of open.atComponents!) {
@@ -208,8 +208,8 @@ function typeFromTable(open: Asn1Type, identify: (reference: Asn1AtReference) =>
     return { type: typeField !== null ? found.get(typeField)?.type ?? null : null, unknown: false };
 }
 
-/** A SEQUENCE or SET being built, with the values given for its components. */
-interface BuildFrame {
+/** A SEQUENCE or SET being built, with the values given for its components. @internal */
+export interface BuildFrame {
     type: Asn1Type;
     values: Map<string, unknown>;
 }
@@ -234,7 +234,7 @@ function pairsOf(value: unknown): [string, unknown][] | null {
  * An identifying component among values given as objects (to encode): the SEQUENCE or SET types
  * being built, the innermost last, each with its values.
  */
-function identifyIn(frames: BuildFrame[], reference: Asn1AtReference): Identified {
+export function identifyIn(frames: BuildFrame[], reference: Asn1AtReference): Identified {
     // "@.a" is of the innermost type, one more dot one level out; "@a" is searched from the innermost out.
     const first = reference.levels >= 1 ? frames.length - reference.levels : frames.length - 1;
     const last = reference.levels >= 1 ? first : 0;
@@ -271,13 +271,41 @@ function identifyIn(frames: BuildFrame[], reference: Asn1AtReference): Identifie
  * The type of a contents constraint that needs nothing else to be known: OCTET STRING (CONTAINING
  * Type), with a type that is not open.
  */
-function plainContained(position: Asn1Type): Asn1Type | null {
+export function plainContained(position: Asn1Type): Asn1Type | null {
     const contained = containedOf(position);
     if (contained === null || tableOf(contained) !== null) {
         return null;
     }
     const kind = contained.resolve()?.kind;
     return kind === undefined || kind === Asn1TypeKind.OpenType || kind === Asn1TypeKind.Any ? null : contained;
+}
+
+/** How a component holds the values whose type an object set gives. @internal */
+export enum TableShape {
+    /** The component is the open type. */
+    Value,
+    /** An OCTET STRING, with the value encoded in it. */
+    Contents,
+    /** A SEQUENCE OF or SET OF the open type. */
+    Items,
+}
+
+/**
+ * The open type that says, with another component, the type of the values of a component; null if
+ * the component is not one of these.
+ * @internal
+ */
+export function tableOfComponent(type: Asn1Type): { open: Asn1Type | null; shape: TableShape } {
+    const definition = type.resolve();
+    switch (definition?.kind) {
+        case Asn1TypeKind.OctetString:
+            return { open: tableOf(containedOf(type)), shape: TableShape.Contents };
+        case Asn1TypeKind.SequenceOf:
+        case Asn1TypeKind.SetOf:
+            return { open: tableOf(definition.elementType), shape: TableShape.Items };
+        default:
+            return { open: definition?.kind === Asn1TypeKind.OpenType ? tableOf(type) : null, shape: TableShape.Value };
+    }
 }
 
 // ---------------------------------------------------------------
@@ -1385,7 +1413,7 @@ function settingsOf(settings: DecodeOptions | SchemaDecodeSettings | null | unde
     return typeof settings === "number" ? { options: settings } : settings ?? {};
 }
 
-function typeOf(schema: Asn1Schema, type: string | Asn1Type): Asn1Type {
+export function typeOf(schema: Asn1Schema, type: string | Asn1Type): Asn1Type {
     if (typeof type === "string") {
         return schema.getType(type);
     }
@@ -1445,4 +1473,17 @@ export function encodeValue(schema: Asn1Schema, type: string | Asn1Type, value: 
         }
     }
     return encodeNodes(node, rules);
+}
+
+/**
+ * A value read from JSON or XML, of a type found for it: as a node, which says by itself what it is.
+ * @internal
+ */
+export function nodeFromText(type: Asn1Type, value: unknown, path: string, format: string): Node {
+    try {
+        return new SchemaEncoder().build(type, value, path);
+    } catch (ex) {
+        if (!isArgumentError(ex)) throw ex;
+        throw new Asn1ParseError(`Invalid ${format} value: ${ex.message}`, { cause: ex });
+    }
 }

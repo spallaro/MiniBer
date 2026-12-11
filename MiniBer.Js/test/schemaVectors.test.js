@@ -63,7 +63,12 @@ function run(lines) {
             const data = parts[1] === "file"
                 ? new Uint8Array(readFileSync(new URL("TestData/" + parts[4], tests)))
                 : Uint8Array.from(parts.slice(4).filter(p => p.length > 0), p => Number.parseInt(p, 16));
-            decodeCase(schema, options(parts[2]), parts[3], data, output);
+            decodeCase(schema, options(parts[2]), parts[3], data, parts[1] !== "file", output);
+        } else if (line.startsWith("> json ") || line.startsWith("> xml ")) {
+            output.push(line);
+            const parts = line.split(" ");
+            const text = parts.length > 4 ? parts.slice(4).join(" ") : "";
+            textCase(schema, parts[1] === "json", options(parts[2]), parts[3], text, output);
         }
     }
     return output;
@@ -109,7 +114,7 @@ function schemaCase(texts, output) {
     return schema;
 }
 
-function decodeCase(schema, decodeOptions, typeName, data, output) {
+function decodeCase(schema, decodeOptions, typeName, data, indented, output) {
     if (schema === null) {
         output.push("error: no schema");
         return;
@@ -128,7 +133,80 @@ function decodeCase(schema, decodeOptions, typeName, data, output) {
         }
         throw ex;
     }
-    for (const line of element.toString().split("\n")) {
+    written(schema, element, output);
+    textForms(schema, element, indented, output);
+}
+
+// JSON or XML read as a value of a type: the value, and its encodings. In an "xml" case, "\n" stands
+// for a line break.
+function textCase(schema, json, decodeOptions, typeName, text, output) {
+    if (schema === null) {
+        output.push("error: no schema");
+        return;
+    }
+    let element;
+    try {
+        element = json
+            ? schema.fromJson(text, typeName, decodeOptions)
+            : schema.fromXml(text.replaceAll("\\n", "\n"), typeName, decodeOptions);
+    } catch (ex) {
+        if (ex instanceof Asn1ParseError) {
+            output.push("error: " + textError(ex.message));
+            return;
+        }
+        if (ex instanceof RangeError) {
+            output.push("error: no such type");
+            return;
+        }
+        throw ex;
+    }
+    written(schema, element, output);
+    textForms(schema, element, false, output);
+}
+
+// Messages that are not the same in the two libraries: those of the XML reader (in .NET, the one of
+// the framework) and those about a value that can't be encoded, which name types of .NET.
+function textError(message) {
+    for (const prefix of ["Invalid XML: ", "Invalid JSON value: ", "Invalid XML value: "]) {
+        if (message.startsWith(prefix)) {
+            return prefix.substring(0, prefix.length - 2);
+        }
+    }
+    return message;
+}
+
+// The value as JSON and as XML, and what comes of reading each again.
+function textForms(schema, element, indented, output) {
+    for (const json of [true, false]) {
+        const name = json ? "json" : "xml";
+        let text;
+        try {
+            text = json ? schema.toJson(element) : schema.toXml(element);
+            output.push(...`${name}: ${text}`.split("\n")); // a string can hold line breaks
+            if (indented) {
+                for (const line of (json ? schema.toJson(element, true) : schema.toXml(element, true)).split("\n")) {
+                    output.push("  " + line);
+                }
+            }
+        } catch (ex) {
+            if (!(ex instanceof RangeError || ex instanceof TypeError)) throw ex;
+            output.push(`${name}: error`);
+            continue;
+        }
+        try {
+            const back = json ? schema.fromJson(text, element.type) : schema.fromXml(text, element.type);
+            output.push(`${name}.der: ${hex(schema.encodeElement(back))}`);
+        } catch (ex) {
+            if (ex instanceof Asn1ParseError) output.push(`${name}.der: error: ${textError(ex.message)}`);
+            else if (ex instanceof RangeError || ex instanceof TypeError) output.push(`${name}.der: error`);
+            else throw ex;
+        }
+    }
+}
+
+// The value in ASN.1 notation, what the notation doesn't show, and the encodings.
+function written(schema, element, output) {
+    for (const line of element.toString().replaceAll("\r\n", "\n").split("\n")) {
         output.push("  " + line);
     }
     details(element, element.name, 0, output);

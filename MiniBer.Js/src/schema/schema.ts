@@ -17,6 +17,8 @@ import { DecodeOptions, EncodingRules } from "../types.js";
 import { buildNode, decodeData, decodeNode, encodeValue } from "./codec.js";
 import type { SchemaDecodeSettings } from "./codec.js";
 import { Asn1Element } from "./element.js";
+import { elementOf, fromJson, toJson } from "./json.js";
+import { fromXml, toXml } from "./xml.js";
 import { Asn1Parser, trimEnd } from "./parser.js";
 
 /** The classes every module has without defining or importing them (X.681 annex A and B). */
@@ -161,6 +163,79 @@ export class Asn1Schema {
             throw new TypeError("The element must be an Asn1Element.");
         }
         return encodeValue(this, element.type, element, rules, false);
+    }
+
+    /**
+     * The value as JSON, with the JSON Encoding Rules (JER, X.697).
+     *
+     * SEQUENCE and SET are objects (absent components and those with their DEFAULT value are left
+     * out), SEQUENCE OF and SET OF arrays, CHOICE an object with one member, the alternative. BOOLEAN,
+     * INTEGER and REAL are JSON values (infinities, NaN and minus zero the strings "INF", "-INF",
+     * "NaN", "-0"), NULL is null, ENUMERATED the name of the item, OBJECT IDENTIFIER and the time
+     * types their text, OCTET STRING a string of hexadecimal digits, BIT STRING the same when its size
+     * is fixed by a constraint, otherwise an object with "value" and "length" (in bits).
+     *
+     * A value whose type the schema doesn't give (ANY, open types, alternatives and components of a
+     * later version) has no JSON form in X.697 without its type: an ANY decoded with a definedBy table
+     * is written as its value, any other as the hexadecimal digits of its BER encoding; components of
+     * a later version are left out.
+     * @param element A decoded value.
+     * @param indented Line breaks and two spaces per level, for people; otherwise no white space.
+     */
+    toJson(element: Asn1Element, indented?: boolean): string;
+    /** A value of the given type as JSON: the value is given as for encode. */
+    toJson(type: string | Asn1Type, value: unknown, indented?: boolean): string;
+    toJson(first: Asn1Element | string | Asn1Type, second?: unknown, third?: boolean): string {
+        return first instanceof Asn1Element
+            ? toJson(first, second === true)
+            : toJson(elementOf(this, first, second), third === true);
+    }
+
+    /**
+     * Reads JSON written with the JSON Encoding Rules as a value of the given type.
+     * @param options CheckConstraints checks the constraints of the schema.
+     * @throws Asn1ParseError The text is not JSON, or not a value of the type.
+     */
+    fromJson(json: string, type: string | Asn1Type, options: DecodeOptions = DecodeOptions.None): Asn1Element {
+        return fromJson(this, json, type, options);
+    }
+
+    /**
+     * The value as XML, with the basic XML Encoding Rules (BASIC-XER, X.693).
+     *
+     * The outermost element is named after the type; the components of a SEQUENCE or SET are elements
+     * named after them (absent ones, and those with their DEFAULT value, are left out); the elements
+     * of a SEQUENCE OF or SET OF are named after their type. BOOLEAN, ENUMERATED and the chosen
+     * alternative of a CHOICE are empty or nested elements (<true/>, <shipped/>, <cash/>); NULL is an
+     * empty element; INTEGER and REAL are numbers (<PLUS-INFINITY/>, <MINUS-INFINITY/>,
+     * <NOT-A-NUMBER/> for the special values); BIT STRING is binary digits, OCTET STRING hexadecimal
+     * digits; OBJECT IDENTIFIER, character strings and time types are text.
+     *
+     * As for JSON, a value whose type the schema doesn't give (ANY, open types) is written as the
+     * hexadecimal digits of its BER encoding, unless a definedBy table decoded it; components of a
+     * later version are left out. Characters that XML 1.0 can't hold (most control characters) are not
+     * supported in strings: the escapes of X.693 for them are not implemented.
+     * @param element A decoded value.
+     * @param indented Line breaks and two spaces per level, for people; otherwise no white space.
+     * @throws RangeError A string holds a character that XML can't.
+     */
+    toXml(element: Asn1Element, indented?: boolean): string;
+    /** A value of the given type as XML: the value is given as for encode. */
+    toXml(type: string | Asn1Type, value: unknown, indented?: boolean): string;
+    toXml(first: Asn1Element | string | Asn1Type, second?: unknown, third?: boolean): string {
+        return first instanceof Asn1Element
+            ? toXml(first, second === true)
+            : toXml(elementOf(this, first, second), third === true);
+    }
+
+    /**
+     * Reads XML written with the basic XML Encoding Rules as a value of the given type. A DTD is
+     * refused, and no entities are read but the five of XML and the character references.
+     * @param options CheckConstraints checks the constraints of the schema.
+     * @throws Asn1ParseError The text is not XML, or not a value of the type.
+     */
+    fromXml(xml: string, type: string | Asn1Type, options: DecodeOptions = DecodeOptions.None): Asn1Element {
+        return fromXml(this, xml, type, options);
     }
 
     /** Builds the node of a value of the given type (see encode), to be encoded later or nested. */

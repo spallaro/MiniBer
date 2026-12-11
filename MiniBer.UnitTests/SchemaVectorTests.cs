@@ -24,6 +24,8 @@ namespace MiniBer.UnitTests
     [TestClass]
     public sealed class SchemaVectorTests
     {
+        private static readonly char[] Space = [' '];
+
         [TestMethod]
         public void Vectors_AreWhatTheLibraryGives()
         {
@@ -81,7 +83,13 @@ namespace MiniBer.UnitTests
                     byte[] data = parts[1] == "file"
                         ? File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", parts[4]))
                         : Hex(parts.Skip(4));
-                    DecodeCase(schema, Options(parts[2]), parts[3], data, output);
+                    DecodeCase(schema, Options(parts[2]), parts[3], data, parts[1] != "file", output);
+                }
+                else if (line.StartsWith("> json ", StringComparison.Ordinal) || line.StartsWith("> xml ", StringComparison.Ordinal))
+                {
+                    output.Add(line);
+                    string[] parts = line.Split(Space, 5);
+                    TextCase(schema, parts[1] == "json", Options(parts[2]), parts[3], parts.Length > 4 ? parts[4] : "", output);
                 }
             }
             return output;
@@ -136,7 +144,8 @@ namespace MiniBer.UnitTests
             return schema;
         }
 
-        private static void DecodeCase(Asn1Schema? schema, DecodeOptions options, string typeName, byte[] data, List<string> output)
+        private static void DecodeCase(Asn1Schema? schema, DecodeOptions options, string typeName, byte[] data, bool indented,
+            List<string> output)
         {
             if (schema == null)
             {
@@ -158,6 +167,99 @@ namespace MiniBer.UnitTests
                 output.Add("error: no such type");
                 return;
             }
+            Written(schema, element, output);
+            TextForms(schema, element, indented, output);
+        }
+
+        /// <summary>
+        /// JSON or XML read as a value of a type: the value, and its encodings. In an "xml" case, "\n"
+        /// stands for a line break.
+        /// </summary>
+        private static void TextCase(Asn1Schema? schema, bool json, DecodeOptions options, string typeName, string text, List<string> output)
+        {
+            if (schema == null)
+            {
+                output.Add("error: no schema");
+                return;
+            }
+            Asn1Element element;
+            try
+            {
+                element = json ? schema.FromJson(text, typeName, options) : schema.FromXml(text.Replace("\\n", "\n"), typeName, options);
+            }
+            catch (Asn1ParseException ex)
+            {
+                output.Add("error: " + TextError(ex.Message));
+                return;
+            }
+            catch (KeyNotFoundException)
+            {
+                output.Add("error: no such type");
+                return;
+            }
+            Written(schema, element, output);
+            TextForms(schema, element, false, output);
+        }
+
+        /// <summary>
+        /// Messages that are not the same in the two libraries: those of the XML reader (in .NET, the one
+        /// of the framework) and those about a value that can't be encoded, which name types of .NET.
+        /// </summary>
+        private static string TextError(string message)
+        {
+            foreach (string prefix in new[] { "Invalid XML: ", "Invalid JSON value: ", "Invalid XML value: " })
+            {
+                if (message.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    return prefix.Substring(0, prefix.Length - 2);
+                }
+            }
+            return message;
+        }
+
+        /// <summary>The value as JSON and as XML, and what comes of reading each again.</summary>
+        private static void TextForms(Asn1Schema schema, Asn1Element element, bool indented, List<string> output)
+        {
+            foreach (bool json in new[] { true, false })
+            {
+                string name = json ? "json" : "xml";
+                string text;
+                try
+                {
+                    text = json ? schema.ToJson(element) : schema.ToXml(element);
+                    output.AddRange($"{name}: {text}".Split('\n')); // a string can hold line breaks
+                    if (indented)
+                    {
+                        foreach (string line in (json ? schema.ToJson(element, true) : schema.ToXml(element, true)).Split('\n'))
+                        {
+                            output.Add("  " + line);
+                        }
+                    }
+                }
+                catch (ArgumentException)
+                {
+                    output.Add($"{name}: error");
+                    continue;
+                }
+                try
+                {
+                    var back = json ? schema.FromJson(text, element.Type) : schema.FromXml(text, element.Type);
+                    output.Add($"{name}.der: {HexOf(schema.Encode(back))}");
+                }
+                catch (Asn1ParseException ex)
+                {
+                    output.Add($"{name}.der: error: {TextError(ex.Message)}");
+                }
+                catch (ArgumentException)
+                {
+                    output.Add($"{name}.der: error");
+                }
+            }
+        }
+
+        /// <summary>The value in ASN.1 notation, what the notation doesn't show, and the encodings.</summary>
+        private static void Written(Asn1Schema schema, Asn1Element element, List<string> output)
+        {
             foreach (string line in element.ToString().Replace("\r\n", "\n").Split('\n'))
             {
                 output.Add("  " + line);

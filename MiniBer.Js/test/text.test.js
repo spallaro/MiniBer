@@ -1,0 +1,131 @@
+/*
+ * © 2026 Sebastiano Pallaro
+ * Released under the terms of MIT license.
+ * Please see LICENSE.md for more details.
+ */
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { Asn1ParseError, Asn1Schema, DecodeOptions } from "../dist/index.js";
+
+const hex = bytes => Array.from(bytes, b => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+
+const schema = Asn1Schema.parse(`
+Shop DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+  Order ::= SEQUENCE { number INTEGER (1..99999), customer UTF8String, urgent BOOLEAN DEFAULT FALSE,
+    state ENUMERATED { open(0), shipped(1) }, pay CHOICE { cash NULL, card UTF8String },
+    lines SEQUENCE OF Line, ... }
+  Line ::= SEQUENCE { item UTF8String, quantity INTEGER { one(1), dozen(12) } }
+  R ::= REAL
+  S ::= UTF8String
+  Deep ::= SEQUENCE { next Deep OPTIONAL, ... }
+END`);
+
+const order = { number: 7, customer: "Ada", state: "shipped", pay: { cash: null }, lines: [{ item: "pen", quantity: 12 }] };
+
+test("a value is written as JSON and read back", () => {
+    const json = schema.toJson("Order", order);
+    assert.equal(json, '{"number":7,"customer":"Ada","state":"shipped","pay":{"cash":null},"lines":[{"item":"pen","quantity":12}]}');
+    const element = schema.fromJson(json, "Order");
+    assert.equal(element.field("number").integer, 7n);
+    assert.equal(element.field("urgent").isDefault, true);
+    assert.equal(hex(schema.encodeElement(element)), hex(schema.encode("Order", order)));
+    assert.equal(schema.toJson(element), json);
+    assert.equal(schema.toJson(element, false), json);
+    assert.equal(schema.toJson(schema.getType("Order"), order, false), json);
+    assert.equal(schema.toJson(element, true), schema.toJson("Order", order, true));
+    assert.equal(schema.toJson("Line", { item: "a", quantity: 1 }, true), '{\n  "item": "a",\n  "quantity": 1\n}');
+    assert.equal(JSON.parse(schema.toJson(element, true)).lines[0].item, "pen");
+});
+
+test("a value is written as XML and read back", () => {
+    const xml = schema.toXml("Order", order);
+    assert.equal(xml, "<Order><number>7</number><customer>Ada</customer><state><shipped/></state><pay><cash/></pay>" +
+        "<lines><Line><item>pen</item><quantity><dozen/></quantity></Line></lines></Order>");
+    const element = schema.fromXml(xml, "Order");
+    assert.equal(element.get("lines").items[0].field("quantity").namedValue, "dozen");
+    assert.equal(hex(schema.encodeElement(element)), hex(schema.encode("Order", order)));
+    assert.equal(schema.toXml(element), xml);
+    assert.equal(schema.toXml(schema.getType("Order"), order), xml);
+    assert.equal(schema.toXml("Line", { item: "a", quantity: 2 }, true), "<Line>\n  <item>a</item>\n  <quantity>2</quantity>\n</Line>");
+    assert.equal(schema.toXml(element, true), schema.toXml("Order", order, true));
+});
+
+test("the constraints are checked when asked", () => {
+    const json = '{"number":0,"customer":"Ada","state":"open","pay":{"cash":null},"lines":[]}';
+    assert.equal(schema.fromJson(json, "Order").field("number").integer, 0n);
+    assert.throws(() => schema.fromJson(json, "Order", DecodeOptions.CheckConstraints), /Order\.number: the INTEGER is not allowed/);
+    const xml = "<Order><number>0</number><customer>Ada</customer><state><open/></state><pay><cash/></pay><lines/></Order>";
+    assert.throws(() => schema.fromXml(xml, "Order", DecodeOptions.CheckConstraints), Asn1ParseError);
+});
+
+test("what is not valid throws Asn1ParseError, what is not text TypeError", () => {
+    assert.throws(() => schema.fromJson("{", "Order"), ex => ex instanceof Asn1ParseError && ex.message.startsWith("Invalid JSON: "));
+    assert.throws(() => schema.fromJson('{"number":7,"customer":"Ada","state":"closed","pay":{"cash":null},"lines":[]}', "Order"),
+        /: Invalid JSON value: Order\.state: closed is not a named number/);
+    assert.throws(() => schema.fromXml("<Order><state><closed/></state></Order>", "Order"), /: Invalid XML value: /);
+    assert.throws(() => schema.fromJson(5, "Order"), TypeError);
+    assert.throws(() => schema.fromXml(null, "Order"), TypeError);
+    assert.throws(() => schema.fromJson("1", "Nothing"), RangeError);
+    assert.throws(() => schema.toJson("Order", { number: 1 }), RangeError);
+});
+
+test("reals are written as .NET writes them", () => {
+    const cases = [
+        [0, "0"], [1.5, "1.5"], [-3, "-3"], [0.1, "0.1"], [0.0001, "0.0001"], [0.00001, "1E-05"], [-2.5e-7, "-2.5E-07"],
+        [123456789012345, "123456789012345"], [1e15, "1000000000000000"], [1e16, "10000000000000000"],
+        [12345678901234568, "12345678901234568"], [1e17, "1E+17"], [1.2345678901234568e17, "1.2345678901234568E+17"],
+        [1e20, "1E+20"], [1.7976931348623157e308, "1.7976931348623157E+308"], [5e-324, "5E-324"], [-12345600, "-12345600"],
+    ];
+    for (const [value, text] of cases) {
+        assert.equal(schema.toJson("R", value), text);
+        assert.equal(schema.toXml("R", value), `<R>${text}</R>`);
+        assert.equal(schema.fromJson(text, "R").real, value);
+        assert.equal(schema.fromXml(`<R>${text}</R>`, "R").real, value);
+    }
+    assert.equal(schema.toJson("R", -0), '"-0"');
+    assert.equal(schema.toXml("R", NaN), "<R><NOT-A-NUMBER/></R>");
+    assert.equal(schema.fromXml("<R>Infinity</R>", "R").real, Infinity);
+    assert.equal(schema.fromXml("<R>-Infinity</R>", "R").real, -Infinity);
+});
+
+test("strings in JSON and XML", () => {
+    const text = 'quote " backslash \\ tab \t line \n return \r bell \u0007 € 𝄞';
+    const json = schema.toJson("S", text);
+    assert.equal(json, '"quote \\" backslash \\\\ tab \\t line \\n return \\r bell \\u0007 € 𝄞"');
+    assert.equal(JSON.parse(json), text);
+    assert.equal(schema.fromJson(json, "S").text, text);
+    assert.equal(schema.fromJson('"\\b\\f\\/\\u00e8"', "S").text, "\b\f/è");
+
+    assert.equal(schema.toXml("S", "a<b>&c\r\n"), "<S>a&lt;b&gt;&amp;c&#13;\n</S>");
+    assert.equal(schema.fromXml(schema.toXml("S", "a<b>&c\r\n d "), "S").text, "a<b>&c\r\n d ");
+    assert.throws(() => schema.toXml("S", "bell \u0007"), ex => ex instanceof RangeError && ex.message === "Character U+0007 can't be written in XML.");
+    // XML 2.11: a line break in the text is one line feed, however it is written.
+    assert.equal(schema.fromXml("<S>a\r\nb\rc\nd<![CDATA[\r\n<e>]]></S>", "S").text, "a\nb\nc\nd\n<e>");
+    assert.equal(schema.fromXml("<S>&#x1D11E;&#8364;</S>", "S").text, "𝄞€");
+});
+
+test("the XML reader refuses what it should", () => {
+    const bad = [
+        '<!DOCTYPE S [<!ENTITY x "y">]><S>&x;</S>', "<S>&x;</S>", "<S>&#0;</S>", "<S>&#xD800;</S>", "<S>&#x110000;</S>", "<S>&amp</S>",
+        "<S>a", "<S>a</T>", "<S>a</S>b", "<S>a</S><S/>", "text", "", "<S", "<S a>x</S>", "<S a=1>x</S>", "<S a='1'b='2'>x</S>",
+        "<S a='<'>x</S>", "<S><!-- c </S>", "<S><![CDATA[ c </S>", "<S><?pi </S>", "<S>\u0001</S>", "<S></ S>", "<S></S x>", "</S>",
+        "<1/>", "<?xml version='1.0'?>", "<!-- only a comment -->",
+    ];
+    for (const xml of bad) {
+        assert.throws(() => schema.fromXml(xml, "S"), ex => ex instanceof Asn1ParseError && ex.message.startsWith("Invalid XML: "), xml);
+    }
+    assert.throws(() => schema.fromXml("<S>\n  <a>\n</S>", "S"), /: Invalid XML: <\/a> expected, found <\/S> \(line 3, position 1\)\.$/);
+    assert.throws(() => schema.fromXml("<T/>", "S"), /: S: element <S> expected, found <T> \(line 1, position 2\)\.$/);
+    assert.equal(schema.fromXml("<?xml version='1.0'?>\n<!-- c --><?pi x?>\n<p:S xmlns:p='urn:x' a = \"1\">x<!-- c --><?pi?>y</p:S>\n<!-- c -->\n", "S").text, "xy");
+});
+
+test("deep nesting is refused, not followed", () => {
+    const depth = 200_000;
+    assert.throws(() => schema.fromJson("[".repeat(depth), "Deep"), /more than 64 levels of nesting/);
+    // Elements of a later version are skipped, however deep they go.
+    const unknown = "<x>".repeat(depth) + "</x>".repeat(depth);
+    assert.equal(schema.fromXml(`<Deep>${unknown}</Deep>`, "Deep").fields.length, 0);
+    assert.throws(() => schema.fromXml("<Deep>" + "<next>".repeat(100) + "</next>".repeat(100) + "</Deep>", "Deep"),
+        /more than 64 levels of nesting/);
+    assert.throws(() => schema.fromXml(`<S>${unknown}</S>`, "S"), /text expected, found elements/);
+});
