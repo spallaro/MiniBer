@@ -963,7 +963,7 @@ The package includes a source generator: add ASN.1 modules to a project as `Addi
 
 ```xml
 <ItemGroup>
-  <PackageReference Include="MiniBer" Version="4.4.2" />
+  <PackageReference Include="MiniBer" Version="4.5.0" />
   <AdditionalFiles Include="Schemas\*.asn" />
 </ItemGroup>
 <PropertyGroup>

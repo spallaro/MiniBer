@@ -1,6 +1,6 @@
 {
   "name": "miniber",
-  "version": "4.4.2",
+  "version": "4.5.0",
   "description": "ASN.1 parser and encoder for JavaScript and TypeScript (BER/DER/CER/TLV, JSON/JER, XML/XER).",
   "license": "MIT",
   "author": "Sebastiano Pallaro",
