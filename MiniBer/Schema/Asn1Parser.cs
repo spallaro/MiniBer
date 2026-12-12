@@ -1922,6 +1922,7 @@ namespace MiniBer.Schema
 
                 if (Accept(",")) continue;
                 Expect("}");
+                NameUnnamed(type.ParsedComponents);
                 return;
             }
         }
@@ -1953,6 +1954,34 @@ namespace MiniBer.Schema
                 else if (Accept("DEFAULT")) defaultValue = ParseValueOrUse();
             }
             return new Asn1Component(name, type, optional, defaultValue, isExtension, t.Line, t.Column);
+        }
+
+        /// <summary>
+        /// A type can have one component without a name, which is told apart by having none. The others
+        /// take the name of their type with a small initial (Time: time; INTEGER: integer), and a number
+        /// if another component has that name: so every component can be given, and found.
+        /// </summary>
+        private static void NameUnnamed(List<Asn1Component> components)
+        {
+            bool first = true;
+            foreach (var c in components)
+            {
+                if (c.Name.Length > 0 || c.ComponentsOf != null) continue;
+                if (first)
+                {
+                    first = false;
+                    continue;
+                }
+                string typeName = c.Type.ReferenceName ?? c.Type.Kind.ToString();
+                typeName = typeName.Substring(typeName.LastIndexOf('.') + 1);
+                string baseName = char.ToLowerInvariant(typeName[0]) + typeName.Substring(1);
+                string name = baseName;
+                for (int n = 2; components.Any(x => x.Name == name); n++)
+                {
+                    name = baseName + n.ToString(CultureInfo.InvariantCulture);
+                }
+                c.Name = name;
+            }
         }
 
         private List<Asn1NamedNumber> ParseNamedNumbers(bool enumerated, Asn1Type type)
@@ -1988,6 +2017,41 @@ namespace MiniBer.Schema
                 if (Accept(",")) continue;
                 Expect("}");
                 return list;
+            }
+        }
+
+        /// <summary>
+        /// X.680 12.9: after a number, a fraction and an exponent written right after it (3.14, 1.5E3,
+        /// 2E-3) make a real number. A "." or a name that is apart from the number is something else.
+        /// </summary>
+        private Asn1Value ParseRealNumber(Asn1Value integer)
+        {
+            var text = new StringBuilder(integer.Text);
+            int line = integer.Line;
+            int column = integer.Column + integer.Text.Length;
+            if (Peek().Kind == Asn1TokenKind.Symbol && Peek().Text == "." && Follows(Peek()) &&
+                Peek(1).Kind == Asn1TokenKind.Number && Peek(1).Line == line && Peek(1).Column == column + 1)
+            {
+                Next();
+                var fraction = Next();
+                text.Append('.').Append(fraction.Text);
+                column += 1 + fraction.Text.Length;
+            }
+            if (Peek().Kind == Asn1TokenKind.Identifier && Follows(Peek()) && IsExponent(Peek().Text))
+            {
+                text.Append(Next().Text);
+            }
+            return text.Length == integer.Text.Length
+                ? integer
+                : new Asn1Value(Asn1ValueKind.Real, text.ToString(), integer.Line, integer.Column);
+
+            bool Follows(Asn1Token token) => token.Line == line && token.Column == column;
+
+            static bool IsExponent(string word)
+            {
+                if (word.Length < 2 || (word[0] != 'e' && word[0] != 'E')) return false;
+                int digits = word[1] == '-' ? 2 : 1;
+                return digits < word.Length && word.Skip(digits).All(c => c >= '0' && c <= '9');
             }
         }
 
@@ -2151,7 +2215,7 @@ namespace MiniBer.Schema
             {
                 case Asn1TokenKind.Number:
                 case Asn1TokenKind.Symbol when t.Is("-") && Peek(1).Kind == Asn1TokenKind.Number:
-                    return ParseSignedNumberOrReference();
+                    return ParseRealNumber(ParseSignedNumberOrReference());
                 case Asn1TokenKind.CString:
                     Next();
                     return new Asn1Value(Asn1ValueKind.String, t.Text, t.Line, t.Column);

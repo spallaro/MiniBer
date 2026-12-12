@@ -127,15 +127,15 @@ test("names, and what has none", () => {
         "    inner: Record<string, never>;\n    list: Record<string, never>[];\n",
         'export type One = "only";\n',
         "export type None = bigint;\n",
-        'export type Bit = "single"[];\n',
-        'export type Bits = ("a" | "b")[];\n',
+        'export type Bit = ("single" | number)[];\n',
+        'export type Bits = ("a" | "b" | number)[];\n',
         "export type Far = miniber.BitString;\n",
         "export type Day = string;\n",
         "    thing: OtherModule2.Thing;\n    things: OtherModule2.Thing[];\n    colours: OtherModule2.Colour[];\n",
         "    /** Has a DEFAULT: can be left out. */\n    colour?: OtherModule2.Colour;\n",
         "    pick: { a: null } | { b: boolean } | { unknownAlternative: miniber.Node };\n",
         "    picks: ({ a: null } | { b: boolean })[];\n",
-        '    kinds: ("x" | "y")[];\n    flags: ("p" | "q")[][];\n    small: number;\n    wide: bigint;\n    open: bigint;\n    date: Day;\n',
+        '    kinds: ("x" | "y")[];\n    flags: ("p" | "q" | number)[][];\n    small: number;\n    wide: bigint;\n    open: bigint;\n    date: Day;\n',
         "    real: number;\n    oid: string;\n    external: miniber.Node;\n    record: Record2;\n    bytes: Uint8Array2;\n    any: miniber.Node;\n",
         "export type Alt = { unknownAlternative2: null } | { otherOne: null } | { unknownAlternative: miniber.Node };\n",
         "export type Nobody = never;\n",
@@ -148,13 +148,12 @@ test("names, and what has none", () => {
     }
 
     const old = text("Old.ts");
-    assert.ok(old.includes("export interface Pair {\n    /** The component without a name. */\n    value: bigint;\n    named: null;\n}\n"), old);
+    assert.ok(old.includes("export interface Pair {\n    /** The component without a name. */\n    value: bigint;\n    boolean: boolean;\n    named: null;\n}\n"), old);
     assert.ok(old.includes("    /** The component without a name. */\n    inner: Inner;\n"), old);
     assert.ok(old.includes("export type Either = { named: null };\n"), old);
     assert.ok(old.includes("    gone: miniber.Node;\n"), old);
     assert.deepEqual(code.warnings, [
         "Old(3,26): Module Nowhere is not given: types imported from it can't be resolved.",
-        "Old.Pair: only one component without a name per type is supported: the others are not generated.",
         "Old.Either: an alternative without a name is not generated.",
     ]);
 
@@ -165,7 +164,7 @@ test("names, and what has none", () => {
     const value = clash.decode(clash.encode({ aB: 1n, aB2: 2n, unknownExtensions2: true, x: thing, xDecoded2: null }));
     assert.deepEqual(value, { aB: 1n, aB2: 2n, unknownExtensions2: true, x: thing, xDecoded: { name: "n" }, xDecoded2: null });
     const pair = new Asn1Codec(schema, "Old.Pair");
-    assert.deepEqual(pair.decode(Uint8Array.of(0x30, 0x08, 0x02, 0x01, 0x05, 0x01, 0x01, 0xff, 0x05, 0x00)), { value: 5n, named: null });
+    assert.deepEqual(pair.decode(Uint8Array.of(0x30, 0x08, 0x02, 0x01, 0x05, 0x01, 0x01, 0xff, 0x05, 0x00)), { value: 5n, boolean: true, named: null });
     const one = new Asn1Codec(schema, "Old.One");
     assert.equal(hex(one.encode({ inner: 5n })), "30 03 02 01 05");
     assert.deepEqual(one.decode(one.encode({ inner: 5n })), { inner: 5n });
@@ -293,11 +292,43 @@ test("a codec without generated types", () => {
     const file = new Asn1Codec(shop, "File");
     assert.deepEqual(file.decode(file.encode({ name: "a" })), { name: "a", rights: ["read"] });
     assert.equal(hex(file.encode({ name: "a", rights: ["read"] })), "30 03 80 01 61");
-    // A DEFAULT written as a string or by the names of the bits; one that the library can't give as a value is left out.
-    const note = new Asn1Codec(Asn1Schema.parse("N DEFINITIONS ::= BEGIN A ::= SEQUENCE { text UTF8String DEFAULT \"none\", bits BIT STRING { a(0) } DEFAULT { a }, nothing NULL DEFAULT NULL, real REAL DEFAULT 0 } END"), "A");
-    assert.deepEqual(note.decode(Uint8Array.of(0x30, 0x00)), { text: "none", bits: ["a"] });
-    assert.equal(hex(note.encode({ text: "none", bits: ["a"] })), "30 00");
+    // A DEFAULT written as a string or by the names of the bits, one of a REAL, and those with values inside: a
+    // SEQUENCE, a list, a CHOICE, a value of the module. One of a NULL is left out.
+    const note = new Asn1Codec(Asn1Schema.parse(`N DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+        A ::= SEQUENCE { text UTF8String DEFAULT "none", bits BIT STRING { a(0) } DEFAULT { a }, nothing NULL DEFAULT NULL,
+            real REAL DEFAULT 0, ratio REAL DEFAULT 2.5, tenth REAL DEFAULT { mantissa 5, base 10, exponent -1 },
+            point P DEFAULT { x 1 }, start P DEFAULT origin, list SEQUENCE OF INTEGER DEFAULT { 1, 2 }, pick C DEFAULT flag : TRUE }
+        P ::= SEQUENCE { x INTEGER, y INTEGER DEFAULT 7 }
+        origin P ::= { x 0, y 0 }
+        C ::= CHOICE { number INTEGER, flag BOOLEAN }
+    END`), "A");
+    const defaults = {
+        text: "none", bits: ["a"], real: 0, ratio: 2.5, tenth: 0.5,
+        point: { x: 1n, y: 7n }, start: { x: 0n, y: 0n }, list: [1n, 2n], pick: { flag: true },
+    };
+    assert.deepEqual(note.decode(Uint8Array.of(0x30, 0x00)), defaults);
+    // Values equal to the DEFAULT are not encoded, also when they are written in another way.
+    assert.equal(hex(note.encode(defaults)), "30 00");
+    assert.equal(hex(note.encode({ ...defaults, point: { x: 1n }, real: 1 })), "30 05 83 03 80 00 01");
+    // In DER a value equal to the DEFAULT must not be in the data.
+    const strict = Asn1Schema.parse("N DEFINITIONS ::= BEGIN A ::= SEQUENCE { p SEQUENCE { x INTEGER } DEFAULT { x 1 }, r REAL DEFAULT 1.5E1 } END");
+    assert.equal(strict.decode(Uint8Array.of(0x30, 0x00), "A").get("r").node.readReal(), 15);
+    assert.throws(() => strict.decode(Uint8Array.of(0x30, 0x05, 0x30, 0x03, 0x02, 0x01, 0x01), "A", DecodeOptions.RequireDer),
+        /a value equal to the DEFAULT must not be encoded/);
+    assert.equal(strict.decode(Uint8Array.of(0x30, 0x05, 0x30, 0x03, 0x02, 0x01, 0x02), "A", DecodeOptions.RequireDer).get("p").get("x").integer, 2n);
     const when = new Date(Date.UTC(2026, 11, 11, 8, 30));
+    // A bit that is set and has no name is kept, as its number; and it is written from it.
+    const withMore = Uint8Array.of(0x30, 0x07, 0x80, 0x01, 0x61, 0x81, 0x02, 0x02, 0xA4);
+    assert.deepEqual(file.decode(withMore), { name: "a", rights: ["read", "run", 5] });
+    assert.equal(hex(file.encode({ name: "a", rights: ["read", "run", 5] })), hex(withMore));
+    assert.equal(hex(file.encode({ name: "a", rights: [5] })), "30 07 80 01 61 81 02 02 04");
+    assert.throws(() => file.encode({ name: "a", rights: ["fly", 5] }), /fly is not a bit of/);
+    assert.throws(() => file.encode({ name: "a", rights: [1.5] }), RangeError);
+    // Components without a name after the first one have the name of their type.
+    const pair = new Asn1Codec(Asn1Schema.parse("Old DEFINITIONS ::= BEGIN Pair ::= SEQUENCE { INTEGER, BOOLEAN, T, T, named NULL } T ::= UTF8String END"), "Pair");
+    const both = { value: 5n, boolean: true, t: "a", t2: "b", named: null };
+    assert.deepEqual(pair.decode(pair.encode(both)), both);
+    assert.equal(hex(pair.encode(both)), "30 0E 02 01 05 01 01 FF 0C 01 61 0C 01 62 05 00");
     const read = file.decode(file.encode({ name: "a", rights: ["write", "run"], when }));
     assert.deepEqual(read.rights, ["write", "run"]);
     assert.equal(read.when.date.getTime(), when.getTime());

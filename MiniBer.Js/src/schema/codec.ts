@@ -18,7 +18,7 @@ import { Answer, Asn1Constraint, Context, parseConstraint, valueOf } from "./con
 import { Asn1Choice, Asn1Element, Asn1Fields } from "./element.js";
 import {
     Asn1AtReference, Asn1ClassField, Asn1Component, Asn1FieldKind, Asn1Module, Asn1TagMode, Asn1Type, Asn1TypeKind,
-    Asn1Value, Asn1ValueKind,
+    Asn1Value, Asn1ValueKind, isStructuredDefault,
 } from "./model.js";
 import type { Asn1Schema } from "./schema.js";
 
@@ -356,6 +356,133 @@ function canStart(type: Asn1Type, node: Node): boolean {
 }
 
 type DefaultValue = boolean | bigint | string | Uint8Array | BitString | null;
+
+/**
+ * The node of the DEFAULT of a component whose type is one of isStructuredDefault (null if the value
+ * can't be read as one of its type).
+ */
+function defaultNodeOf(c: Asn1Component): Node | null {
+    if (c.defaultNode === undefined) {
+        c.defaultNode = null;
+        try {
+            const input = c.defaultValue === null ? notAValue : defaultInput(c.type, c.defaultValue, 0);
+            if (input !== notAValue) {
+                c.defaultNode = new SchemaEncoder().build(c.type, input, c.name);
+            }
+        } catch (error) {
+            // Not a value of the type: the component has no value when it is absent.
+            if (!(error instanceof RangeError || error instanceof TypeError)) throw error;
+        }
+    }
+    return c.defaultNode;
+}
+
+function sameEncoding(a: Node, b: Node): boolean {
+    const x = encodeNodes(a, EncodingRules.Der);
+    const y = encodeNodes(b, EncodingRules.Der);
+    return x.length === y.length && x.every((byte, i) => byte === y[i]);
+}
+
+const notAValue = Symbol("not a value");
+
+// Values inside values, and references to values, are not followed further than this.
+const maxDefaultDepth = 32;
+
+/** A value written in a module, as the value the encoder takes for the type (notAValue if it is not one). */
+function defaultInput(position: Asn1Type, value: Asn1Value, depth: number): unknown {
+    const t = position.resolve();
+    if (t === null || depth > maxDefaultDepth) return notAValue;
+
+    const isName = value.kind === Asn1ValueKind.Identifier;
+    if (isName && (t.kind === Asn1TypeKind.Integer || t.kind === Asn1TypeKind.Enumerated) &&
+        t.namedNumbers.some(n => n.name === value.text)) {
+        return value.text;
+    }
+    if (isName && value.referenced !== null) {
+        return defaultInput(position, value.referenced.value, depth + 1);
+    }
+    switch (t.kind) {
+        case Asn1TypeKind.Real:
+            return realInput(value);
+        case Asn1TypeKind.Null:
+            return value.kind === Asn1ValueKind.Null ? null : notAValue;
+        case Asn1TypeKind.Sequence:
+        case Asn1TypeKind.Set: {
+            // { name value, name value }
+            if (value.kind !== Asn1ValueKind.Braces || value.elements.length % 2 !== 0) return notAValue;
+            const fields = new Map<string, unknown>();
+            for (let i = 0; i < value.elements.length; i += 2) {
+                const name = value.elements[i]!;
+                const c = name.kind === Asn1ValueKind.Identifier ? t.components.find(x => x.name === name.text) : undefined;
+                const field = c === undefined || fields.has(c.name) ? notAValue : defaultInput(c.type, value.elements[i + 1]!, depth + 1);
+                if (c === undefined || field === notAValue) return notAValue;
+                fields.set(c.name, field);
+            }
+            return fields;
+        }
+        case Asn1TypeKind.SequenceOf:
+        case Asn1TypeKind.SetOf: {
+            if (value.kind !== Asn1ValueKind.Braces || t.elementType === null) return notAValue;
+            const items: unknown[] = [];
+            for (const item of value.elements) {
+                const one = defaultInput(t.elementType, item, depth + 1);
+                if (one === notAValue) return notAValue;
+                items.push(one);
+            }
+            return items;
+        }
+        case Asn1TypeKind.Choice: {
+            const alternative = value.kind === Asn1ValueKind.Choice ? t.components.find(x => x.name === value.text) : undefined;
+            const chosen = alternative === undefined ? notAValue : defaultInput(alternative.type, value.elements[0]!, depth + 1);
+            return alternative === undefined || chosen === notAValue ? notAValue : new Asn1Choice(alternative.name, chosen);
+        }
+        default: {
+            if (t.kind === Asn1TypeKind.ObjectIdentifier && value.objectIdentifier === null) {
+                // Inside another value: the numbers alone.
+                return value.kind === Asn1ValueKind.Braces && value.elements.length >= 2 && value.elements.every(e => e.number !== null)
+                    ? value.elements.map(e => e.number!.toString()).join(".")
+                    : notAValue;
+            }
+            const simple = defaultValueOf(t, value).value;
+            return simple === null ? notAValue : simple;
+        }
+    }
+}
+
+/**
+ * X.680 21.6: a REAL as a number, as PLUS-INFINITY, MINUS-INFINITY or NOT-A-NUMBER, or as
+ * { mantissa m, base b, exponent e } with base 2 or 10.
+ */
+function realInput(value: Asn1Value): unknown {
+    switch (value.kind) {
+        case Asn1ValueKind.Integer:
+            return value.number === null ? notAValue : Number(value.number);
+        case Asn1ValueKind.Real:
+            return Number(value.text);
+        case Asn1ValueKind.Special:
+            return value.text === "PLUS-INFINITY" ? Infinity : value.text === "MINUS-INFINITY" ? -Infinity : notAValue;
+        case Asn1ValueKind.Identifier:
+            return value.text === "NOT-A-NUMBER" ? Number.NaN : notAValue;
+        case Asn1ValueKind.Braces: {
+            if (value.elements.length !== 6) return notAValue;
+            const part = (index: number, name: string) => {
+                const word = value.elements[index]!;
+                return word.kind === Asn1ValueKind.Identifier && word.text === name ? value.elements[index + 1]!.number : null;
+            };
+            const mantissa = part(0, "mantissa");
+            const numberBase = part(2, "base");
+            const exponent = part(4, "exponent");
+            if (mantissa === null || numberBase === null || exponent === null || exponent > 100000n || exponent < -100000n) {
+                return notAValue;
+            }
+            return numberBase === 10n ? Number(`${mantissa}E${exponent}`)
+                : numberBase === 2n ? Number(mantissa) * Math.pow(2, Number(exponent))
+                : notAValue;
+        }
+        default:
+            return notAValue;
+    }
+}
 
 /** The value of a DEFAULT, as the decoder would give it (null if it can't be represented). */
 function defaultValueOf(type: Asn1Type | null, value: Asn1Value): { value: DefaultValue; named: string | null } {
@@ -839,7 +966,7 @@ export class SchemaDecoder {
                 fields.push(field);
                 i++;
             } else if (c.canBeAbsent) {
-                if (c.defaultValue !== null) fields.push(defaultElement(c));
+                if (c.defaultValue !== null) fields.push(defaultElement(c, this.schema));
             } else {
                 throw decodeError(path, i < children.length
                     ? `component ${c.name} (${c.type}) expected, found ${children[i]!.tag}`
@@ -897,7 +1024,7 @@ export class SchemaDecoder {
         for (const c of t.components) {
             const field = found.get(c);
             if (field !== undefined) fields.push(field);
-            else if (c.defaultValue !== null) fields.push(defaultElement(c));
+            else if (c.defaultValue !== null) fields.push(defaultElement(c, this.schema));
             else if (!c.canBeAbsent) throw decodeError(path, `component ${c.name} (${c.type}) is missing`, n);
         }
         decoded.length = 0;
@@ -930,8 +1057,11 @@ export class SchemaDecoder {
 
     /** X.690 11.5: in DER and CER a component equal to its DEFAULT value is not encoded. */
     private checkNotDefault(c: Asn1Component, field: Asn1Element, path: string, node: Node): void {
-        if (this.strict !== null && c.defaultValue !== null &&
-            sameValue(defaultValueOf(c.type.resolve(), c.defaultValue).value, field.value, hasNamedBits(c.type))) {
+        if (this.strict === null || c.defaultValue === null) return;
+        const definition = c.type.resolve();
+        const sameAs = isStructuredDefault(definition) ? defaultNodeOf(c) : null;
+        if (sameValue(defaultValueOf(definition, c.defaultValue).value, field.value, hasNamedBits(c.type)) ||
+            (sameAs !== null && sameEncoding(sameAs, node))) {
             throw decodeError(`${path}.${c.name}`,
                 `Not valid ${rulesName(this.strict)}: a value equal to the DEFAULT must not be encoded (11.5)`, node);
         }
@@ -1032,8 +1162,20 @@ function checkEnumerated(t: Asn1Type, element: Asn1Element, path: string, n: Nod
     }
 }
 
-function defaultElement(c: Asn1Component): Asn1Element {
+function defaultElement(c: Asn1Component, schema: Asn1Schema): Asn1Element {
     const definition = c.type.resolve();
+    const node = isStructuredDefault(definition) ? defaultNodeOf(c) : null;
+    if (node !== null) {
+        try {
+            // The value is read from its node, as one in the data is: so it has all of an element.
+            const read = new SchemaDecoder(schema, null, null, false).decode(c.type, node, c.name, c.name);
+            mutable(read).isDefault = true;
+            return read;
+        } catch (error) {
+            // Not a value the decoder reads: the element has no value, as before.
+            if (!(error instanceof Asn1ParseError)) throw error;
+        }
+    }
     const made = new Asn1Element(c.name, c.type, definition, null);
     const element = mutable(made);
     element.isDefault = true;
@@ -1390,7 +1532,12 @@ export class SchemaEncoder {
                 sameValue(defaultValueOf(definition, c.defaultValue).value, normalize(definition, v), hasNamedBits(c.type))) {
                 continue;
             }
-            nodes.push(this.build(c.type, this.withTable(c, v, `${path}.${c.name}`), `${path}.${c.name}`));
+            const built = this.build(c.type, this.withTable(c, v, `${path}.${c.name}`), `${path}.${c.name}`);
+            const sameAs = c.defaultValue !== null && isStructuredDefault(definition) ? defaultNodeOf(c) : null;
+            if (sameAs !== null && sameEncoding(sameAs, built)) {
+                continue;
+            }
+            nodes.push(built);
         }
     }
 

@@ -10,7 +10,7 @@ import { isLetterOrDigit, isLower } from "./lexer.js";
 import {
     Asn1Argument, Asn1Class, Asn1ClassField, Asn1Component, Asn1FieldKind, Asn1FieldSetting, Asn1Module, Asn1Object,
     Asn1ObjectSet, Asn1ObjectSetElement, Asn1ParameterKind, Asn1ParameterizedType, Asn1PendingSet, Asn1TagDefault,
-    Asn1TagMode, Asn1Type, Asn1TypeKind, Asn1Value, Asn1ValueAssignment, Asn1ValueKind,
+    Asn1TagMode, Asn1Type, Asn1TypeKind, Asn1Value, Asn1ValueAssignment, Asn1ValueKind, isStructuredDefault,
 } from "./model.js";
 import { Node } from "../node.js";
 import { DecodeOptions, EncodingRules } from "../types.js";
@@ -1716,7 +1716,26 @@ class Resolver {
             } else if (t?.kind === Asn1TypeKind.ObjectIdentifier &&
                 (value.kind === Asn1ValueKind.Braces || value.kind === Asn1ValueKind.Identifier)) {
                 value.objectIdentifier = this.tryOid(value, type.module, true);
+            } else if (isStructuredDefault(t)) {
+                this.linkReferences(value, type.module, 0);
             }
+        }
+    }
+
+    /** The names in a DEFAULT value that are value assignments: what they refer to is kept with them. */
+    private linkReferences(value: Asn1Value, module: Asn1Module, depth: number): void {
+        if (depth > maxValueNesting) return;
+        if (value.kind === Asn1ValueKind.Identifier) {
+            const assignment = value.referenced === null && value.argumentsStart < 0 ? this.findValue(value.text, module) : null;
+            if (assignment !== null) {
+                this.resolveValueAssignment(assignment, new Set());
+                value.referenced = assignment;
+                this.linkReferences(assignment.value, assignment.module, depth + 1);
+            }
+            return;
+        }
+        for (const inner of value.elements) {
+            this.linkReferences(inner, module, depth + 1);
         }
     }
 

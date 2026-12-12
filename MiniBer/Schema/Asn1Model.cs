@@ -86,7 +86,9 @@ namespace MiniBer.Schema
         /// <summary>name : value, a CHOICE value.</summary>
         Choice,
         /// <summary>MIN, MAX, PLUS-INFINITY, MINUS-INFINITY.</summary>
-        Special
+        Special,
+        /// <summary>A real number with a fraction or an exponent: 3.14, 1.5E3.</summary>
+        Real
     }
 
     /// <summary>
@@ -162,7 +164,7 @@ namespace MiniBer.Schema
             Column = column;
         }
 
-        public string Name { get; }
+        public string Name { get; internal set; }
 
         public Asn1Type Type { get; internal set; }
 
@@ -193,6 +195,20 @@ namespace MiniBer.Schema
         /// For COMPONENTS OF: the type whose components are included (replaced by them during resolution).
         /// </summary>
         internal Asn1Type? ComponentsOf { get; set; }
+
+        // The DEFAULT value as a node, for the values that are given as one (see Asn1Schema.DefaultNodeOf):
+        // built once.
+#pragma warning disable CS0649 // Not assigned where the model is compiled without the codec (the generator).
+        internal object? defaultNode;
+#pragma warning restore CS0649
+
+        /// <summary>
+        /// The types whose DEFAULT is given as a node, built from the value written in the module, and
+        /// as the element decoded from it: a REAL, and what has other values inside.
+        /// </summary>
+        internal static bool IsStructuredDefault(Asn1Type? definition) => definition?.Kind is
+            Asn1TypeKind.Real or Asn1TypeKind.Sequence or Asn1TypeKind.Set or
+            Asn1TypeKind.SequenceOf or Asn1TypeKind.SetOf or Asn1TypeKind.Choice;
 
         internal Asn1Component With(Asn1Type type, bool isExtension) =>
             new(Name, type, IsOptional, DefaultValue, isExtension, Line, Column);
@@ -255,6 +271,9 @@ namespace MiniBer.Schema
         // { ... }: where the "{" is among the tokens of the module. After a name inside other braces,
         // it is what is given for the parameters of a parameterized value: { 1 2 arc{3} }.
         internal int bracesStart = -1;
+
+        // For a name inside a DEFAULT value: the value assignment it refers to, if it is one.
+        internal Asn1ValueAssignment? referenced;
 
         public int Line { get; }
         public int Column { get; }

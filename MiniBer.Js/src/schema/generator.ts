@@ -278,8 +278,9 @@ class Generator {
                 return { text: names.join(" | "), union: names.length > 1 };
             }
             case "flags": {
+                // The names of the bits set; a bit set that has no name, as its number.
                 const names = shape.type!.namedNumbers.map(n => JSON.stringify(n.name));
-                return plain(names.length > 1 ? `(${names.join(" | ")})[]` : `${names[0]}[]`);
+                return plain(`(${names.join(" | ")} | number)[]`);
             }
             case "list":
             case "struct":

@@ -1559,6 +1559,7 @@ export class Asn1Parser {
             }
             if (this.accept(",")) continue;
             this.expect("}");
+            nameUnnamed(type.parsedComponents);
             return;
         }
     }
@@ -1614,6 +1615,30 @@ export class Asn1Parser {
             this.expect("}");
             return list;
         }
+    }
+
+    /**
+     * X.680 12.9: after a number, a fraction and an exponent written right after it (3.14, 1.5E3,
+     * 2E-3) make a real number. A "." or a name that is apart from the number is something else.
+     */
+    private parseRealNumber(integer: Asn1Value): Asn1Value {
+        let text = integer.text;
+        let column = integer.column + text.length;
+        const follows = (token: Asn1Token) => token.line === integer.line && token.column === column;
+        const dot = this.peek();
+        const digits = this.peek(1);
+        if (dot.kind === Asn1TokenKind.Symbol && dot.text === "." && follows(dot) &&
+            digits.kind === Asn1TokenKind.Number && digits.line === integer.line && digits.column === column + 1) {
+            this.next();
+            this.next();
+            text += "." + digits.text;
+            column += 1 + digits.text.length;
+        }
+        const exponent = this.peek();
+        if (exponent.kind === Asn1TokenKind.Identifier && follows(exponent) && /^[eE]-?[0-9]+$/.test(exponent.text)) {
+            text += this.next().text;
+        }
+        return text.length === integer.text.length ? integer : new Asn1Value(Asn1ValueKind.Real, text, integer.line, integer.column);
     }
 
     private parseSignedNumberOrReference(): Asn1Value {
@@ -1740,7 +1765,7 @@ export class Asn1Parser {
         const t = this.peek();
         switch (t.kind) {
             case Asn1TokenKind.Number:
-                return this.parseSignedNumberOrReference();
+                return this.parseRealNumber(this.parseSignedNumberOrReference());
             case Asn1TokenKind.CString:
                 this.next();
                 return new Asn1Value(Asn1ValueKind.String, t.text, t.line, t.column);
@@ -1752,7 +1777,7 @@ export class Asn1Parser {
                 return new Asn1Value(Asn1ValueKind.HexString, t.text, t.line, t.column);
             case Asn1TokenKind.Symbol:
                 if (t.is("-") && this.peek(1).kind === Asn1TokenKind.Number) {
-                    return this.parseSignedNumberOrReference();
+                    return this.parseRealNumber(this.parseSignedNumberOrReference());
                 }
                 if (t.is("{")) {
                     return this.parseBraces();
@@ -1872,4 +1897,28 @@ function isInt32(text: string): boolean {
         if (c < "0" || c > "9") return false;
     }
     return BigInt(text) <= BigInt(INT32_MAX);
+}
+
+/**
+ * A type can have one component without a name, which is told apart by having none. The others take the
+ * name of their type with a small initial (Time: time; INTEGER: integer), and a number if another
+ * component has that name: so every component can be given, and found.
+ */
+function nameUnnamed(components: readonly Asn1Component[]): void {
+    let first = true;
+    for (const c of components) {
+        if (c.name.length > 0 || c.componentsOf !== null) continue;
+        if (first) {
+            first = false;
+            continue;
+        }
+        let typeName = c.type.referenceName ?? Asn1TypeKind[c.type.kind]!;
+        typeName = typeName.substring(typeName.lastIndexOf(".") + 1);
+        const baseName = typeName[0]!.toLowerCase() + typeName.substring(1);
+        let name = baseName;
+        for (let n = 2; components.some(x => x.name === name); n++) {
+            name = baseName + n;
+        }
+        (c as { name: string }).name = name;
+    }
 }

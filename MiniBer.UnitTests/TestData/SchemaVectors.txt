@@ -11879,8 +11879,9 @@ module Def oid=- tags=Automatic extensible=no
     mask '1010'B,
     key '0AF0'H,
     note "none",
-    weight (default),
+    weight <[8], 0 bytes>,
     inner {
+      flag TRUE
     },
     nothing NULL
   }
@@ -11918,8 +11919,9 @@ xml.der: 3003800105
     mask '1010'B,
     key '0AF0'H,
     note "none",
-    weight (default),
+    weight <[8], 0 bytes>,
     inner {
+      flag TRUE
     },
     nothing NULL
   }
@@ -11957,8 +11959,9 @@ xml.der: 3003800105
     mask '1010'B,
     key '0AF0'H,
     note "none",
-    weight (default),
+    weight <[8], 0 bytes>,
     inner {
+      flag TRUE
     },
     nothing NULL
   }
@@ -12007,8 +12010,9 @@ error: Entry.key: Not valid DER: a value equal to the DEFAULT must not be encode
     mask '1010'B,
     key '0AF0'H,
     note "none",
-    weight (default),
+    weight <[8], 0 bytes>,
     inner {
+      flag TRUE
     },
     nothing NULL
   }
@@ -12040,8 +12044,9 @@ xml.der: 3003800105
     mask '1010'B,
     key '0AF0'H,
     note "none",
-    weight (default),
+    weight <[8], 0 bytes>,
     inner {
+      flag TRUE
     },
     nothing NULL
   }
@@ -12073,8 +12078,9 @@ xml.der: 3003800105
     mask '1010'B,
     key '0AF0'H,
     note "none",
-    weight (default),
+    weight <[8], 0 bytes>,
     inner {
+      flag TRUE
     },
     nothing NULL
   }
@@ -12215,3 +12221,770 @@ json: 0.1
 json.der: 090980C90CCCCCCCCCCCCD
 xml: <R>0.1</R>
 xml.der: 090980C90CCCCCCCCCCCCD
+#
+# DEFAULT of a REAL, and of what has other values inside: the value is read from the node built from
+# what the module says, so it has all a value in the data has.
+> text
+| Def2 DEFINITIONS AUTOMATIC TAGS ::= BEGIN
+|   Color ::= ENUMERATED { red(0), green(1) }
+|   Point ::= SEQUENCE { x INTEGER, y INTEGER DEFAULT 7, c Color DEFAULT green }
+|   origin Point ::= { x 0 }
+|   Pick ::= CHOICE { number INTEGER, flag BOOLEAN }
+|   Entry ::= SEQUENCE { id INTEGER, zero REAL DEFAULT 0, ratio REAL DEFAULT 3.14, big REAL DEFAULT -1.5E3, small REAL DEFAULT 25E-1,
+|     tenth REAL DEFAULT { mantissa 5, base 10, exponent -1 }, half REAL DEFAULT { mantissa 1, base 2, exponent -1 },
+|     most REAL DEFAULT PLUS-INFINITY, least REAL DEFAULT MINUS-INFINITY,
+|     point Point DEFAULT { x 1, y 2 }, start Point DEFAULT origin, list SEQUENCE OF INTEGER DEFAULT { 1, 2, 3 }, empty SET OF BOOLEAN DEFAULT { },
+|     pick Pick DEFAULT flag : TRUE, named SEQUENCE { o OBJECT IDENTIFIER, s UTF8String, c Color } DEFAULT { o { 1 2 3 }, s "hi", c red },
+|     wrong Point DEFAULT { y 1 }, other Point DEFAULT { x 1, z 2 }, text REAL DEFAULT "1" }
+| END
+diagnostics: 0
+module Def2 oid=- tags=Automatic extensible=no
+  type Color ::= ENUMERATED { red(0), green(1) } | Enumerated universal=Enumerated named=red(0),green(1)
+  type Entry ::= SEQUENCE { id [0] IMPLICIT INTEGER, zero [1] IMPLICIT REAL DEFAULT 0, ratio [2] IMPLICIT REAL DEFAULT 3.14, big [3] IMPLICIT REAL DEFAULT -1.5E3, small [4] IMPLICIT REAL DEFAULT 25E-1, tenth [5] IMPLICIT REAL DEFAULT { mantissa 5 base 10 exponent -1 }, half [6] IMPLICIT REAL DEFAULT { mantissa 1 base 2 exponent -1 }, most [7] IMPLICIT REAL DEFAULT PLUS-INFINITY, least [8] IMPLICIT REAL DEFAULT MINUS-INFINITY, point [9] IMPLICIT Point DEFAULT { x 1 y 2 }, start [10] IMPLICIT Point DEFAULT origin, list [11] IMPLICIT SEQUENCE OF INTEGER DEFAULT { 1 2 3 }, empty [12] IMPLICIT SET OF BOOLEAN DEFAULT {  }, pick [13] EXPLICIT Pick DEFAULT flag : TRUE, named [14] IMPLICIT SEQUENCE { o [0] IMPLICIT OBJECT IDENTIFIER, s [1] IMPLICIT UTF8String, c [2] IMPLICIT Color } DEFAULT { o { 1 2 3 } s "hi" c red }, wrong [15] IMPLICIT Point DEFAULT { y 1 }, other [16] IMPLICIT Point DEFAULT { x 1 z 2 }, text [17] IMPLICIT REAL DEFAULT "1" } | Sequence universal=Sequence
+    id: [0] IMPLICIT INTEGER | Integer universal=Integer tag=[0] Implicit
+    zero: [1] IMPLICIT REAL | Real universal=Real tag=[1] Implicit DEFAULT 0
+    ratio: [2] IMPLICIT REAL | Real universal=Real tag=[2] Implicit DEFAULT 3.14
+    big: [3] IMPLICIT REAL | Real universal=Real tag=[3] Implicit DEFAULT -1.5E3
+    small: [4] IMPLICIT REAL | Real universal=Real tag=[4] Implicit DEFAULT 25E-1
+    tenth: [5] IMPLICIT REAL | Real universal=Real tag=[5] Implicit DEFAULT { mantissa 5 base 10 exponent -1 }
+    half: [6] IMPLICIT REAL | Real universal=Real tag=[6] Implicit DEFAULT { mantissa 1 base 2 exponent -1 }
+    most: [7] IMPLICIT REAL | Real universal=Real tag=[7] Implicit DEFAULT PLUS-INFINITY
+    least: [8] IMPLICIT REAL | Real universal=Real tag=[8] Implicit DEFAULT MINUS-INFINITY
+    point: [9] IMPLICIT Point | Reference tag=[9] Implicit reference=-.Point target=Point DEFAULT { x 1 y 2 }
+    start: [10] IMPLICIT Point | Reference tag=[10] Implicit reference=-.Point target=Point DEFAULT origin
+    list: [11] IMPLICIT SEQUENCE OF INTEGER | SequenceOf universal=Sequence tag=[11] Implicit DEFAULT { 1 2 3 }
+      of: INTEGER | Integer universal=Integer
+    empty: [12] IMPLICIT SET OF BOOLEAN | SetOf universal=Set tag=[12] Implicit DEFAULT {  }
+      of: BOOLEAN | Boolean universal=Boolean
+    pick: [13] EXPLICIT Pick | Reference tag=[13] Explicit reference=-.Pick target=Pick DEFAULT flag : TRUE
+    named: [14] IMPLICIT SEQUENCE { o [0] IMPLICIT OBJECT IDENTIFIER, s [1] IMPLICIT UTF8String, c [2] IMPLICIT Color } | Sequence universal=Sequence tag=[14] Implicit DEFAULT { o { 1 2 3 } s "hi" c red }
+      o: [0] IMPLICIT OBJECT IDENTIFIER | ObjectIdentifier universal=ObjectIdentifier tag=[0] Implicit
+      s: [1] IMPLICIT UTF8String | Reference tag=[1] Implicit reference=-.UTF8String target=UTF8String
+      c: [2] IMPLICIT Color | Reference tag=[2] Implicit reference=-.Color target=Color
+    wrong: [15] IMPLICIT Point | Reference tag=[15] Implicit reference=-.Point target=Point DEFAULT { y 1 }
+    other: [16] IMPLICIT Point | Reference tag=[16] Implicit reference=-.Point target=Point DEFAULT { x 1 z 2 }
+    text: [17] IMPLICIT REAL | Real universal=Real tag=[17] Implicit DEFAULT "1"
+  type Pick ::= CHOICE { number [0] IMPLICIT INTEGER, flag [1] IMPLICIT BOOLEAN } | Choice
+    number: [0] IMPLICIT INTEGER | Integer universal=Integer tag=[0] Implicit
+    flag: [1] IMPLICIT BOOLEAN | Boolean universal=Boolean tag=[1] Implicit
+  type Point ::= SEQUENCE { x [0] IMPLICIT INTEGER, y [1] IMPLICIT INTEGER DEFAULT 7, c [2] IMPLICIT Color DEFAULT green } | Sequence universal=Sequence
+    x: [0] IMPLICIT INTEGER | Integer universal=Integer tag=[0] Implicit
+    y: [1] IMPLICIT INTEGER | Integer universal=Integer tag=[1] Implicit DEFAULT 7
+    c: [2] IMPLICIT Color | Reference tag=[2] Implicit reference=-.Color target=Color DEFAULT green
+  value origin Point ::= { x 0 } | Braces number=- oid=- elements=2
+> decode none Entry 30 03 80 01 05
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+  {
+    "id": 5
+  }
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+  <Entry>
+    <id>5</id>
+  </Entry>
+xml.der: 3003800105
+> decode der Entry 30 03 80 01 05
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+  {
+    "id": 5
+  }
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+  <Entry>
+    <id>5</id>
+  </Entry>
+xml.der: 3003800105
+> decode check Entry 30 03 80 01 05
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+  {
+    "id": 5
+  }
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+  <Entry>
+    <id>5</id>
+  </Entry>
+xml.der: 3003800105
+> decode none Entry 30 0E 80 01 05 A9 09 80 01 01 81 01 02 82 01 00
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c red(0)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 300E800105A909800101810102820100
+ber: 300E800105A909800101810102820100
+json: {"id":5,"point":{"x":1,"y":2,"c":"red"}}
+  {
+    "id": 5,
+    "point": {
+      "x": 1,
+      "y": 2,
+      "c": "red"
+    }
+  }
+json.der: 300E800105A909800101810102820100
+xml: <Entry><id>5</id><point><x>1</x><y>2</y><c><red/></c></point></Entry>
+  <Entry>
+    <id>5</id>
+    <point>
+      <x>1</x>
+      <y>2</y>
+      <c><red/></c>
+    </point>
+  </Entry>
+xml.der: 300E800105A909800101810102820100
+> decode der Entry 30 0B 80 01 05 A9 06 80 01 01 81 01 02
+error: Entry.point: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 05 80 01 05 81 00
+error: Entry.zero: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 0E 80 01 05 AB 09 02 01 01 02 01 02 02 01 03
+error: Entry.list: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 08 80 01 05 AD 03 81 01 FF
+error: Entry.pick: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> decode der Entry 30 08 80 01 05 AD 03 80 01 01
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick number : 1,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3008800105AD03800101
+ber: 3008800105AD03800101
+json: {"id":5,"pick":{"number":1}}
+  {
+    "id": 5,
+    "pick": {
+      "number": 1
+    }
+  }
+json.der: 3008800105AD03800101
+xml: <Entry><id>5</id><pick><number>1</number></pick></Entry>
+  <Entry>
+    <id>5</id>
+    <pick>
+      <number>1</number>
+    </pick>
+  </Entry>
+xml.der: 3008800105AD03800101
+> decode der Entry 30 08 80 01 05 86 03 80 FF 01
+error: Entry.half: Not valid DER: a value equal to the DEFAULT must not be encoded (11.5) (offset 5).
+> json none Entry {"id":5}
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+xml.der: 3003800105
+> json none Entry {"id":5,"zero":0,"ratio":3.14,"point":{"x":1,"y":2},"list":[1,2,3],"pick":{"flag":true},"empty":[]}
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+xml.der: 3003800105
+> json none Entry {"id":5,"ratio":3.5,"point":{"x":1},"list":[1,2],"pick":{"number":1}}
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 3 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 7,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2 },
+    empty { },
+    pick number : 1,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point.y
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.empty
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 301A800105820380FF07A903800101AB06020101020102AD03800101
+ber: 301A800105820380FF07A903800101AB06020101020102AD03800101
+json: {"id":5,"ratio":3.5,"point":{"x":1},"list":[1,2],"pick":{"number":1}}
+json.der: 301A800105820380FF07A903800101AB06020101020102AD03800101
+xml: <Entry><id>5</id><ratio>3.5</ratio><point><x>1</x></point><list><INTEGER>1</INTEGER><INTEGER>2</INTEGER></list><pick><number>1</number></pick></Entry>
+xml.der: 301A800105820380FF07A903800101AB06020101020102AD03800101
+> xml none Entry <Entry><id>5</id><point><x>1</x><y>2</y></point><start><x>0</x></start></Entry>
+  {
+    id 5,
+    zero <[1], 0 bytes>,
+    ratio <[2], 9 bytes>,
+    big <[3], 4 bytes>,
+    small <[4], 3 bytes>,
+    tenth <[5], 3 bytes>,
+    half <[6], 3 bytes>,
+    most <[7], 1 bytes>,
+    least <[8], 1 bytes>,
+    point {
+      x 1,
+      y 2,
+      c green(1)
+    },
+    start {
+      x 0,
+      y 7,
+      c green(1)
+    },
+    list { 1, 2, 3 },
+    empty { },
+    pick flag : TRUE,
+    named {
+      o 1.2.3,
+      s "hi",
+      c red(0)
+    },
+    wrong {
+    },
+    other {
+    },
+    text (default)
+  }
+default Entry.zero
+default Entry.ratio
+default Entry.big
+default Entry.small
+default Entry.tenth
+default Entry.half
+default Entry.most
+default Entry.least
+default Entry.point
+default Entry.point.c
+default Entry.start
+default Entry.start.y
+default Entry.start.c
+default Entry.list
+default Entry.empty
+default Entry.pick
+default Entry.named
+default Entry.wrong
+default Entry.other
+default Entry.text
+der: 3003800105
+ber: 3003800105
+json: {"id":5}
+json.der: 3003800105
+xml: <Entry><id>5</id></Entry>
+xml.der: 3003800105
+#
+# Components without a name (1988): the first has none, the others take the name of their type, with a
+# number when a component before them has that name.
+> text
+| Old2 DEFINITIONS ::= BEGIN
+|   T ::= UTF8String
+|   Pair ::= SEQUENCE { INTEGER, BOOLEAN, T, T OPTIONAL, [0] INTEGER OPTIONAL, integer [1] INTEGER OPTIONAL, named NULL }
+|   Either ::= CHOICE { INTEGER, BOOLEAN, T }
+| END
+diagnostics: 0
+module Old2 oid=- tags=Explicit extensible=no
+  type Either ::= CHOICE {  INTEGER, boolean BOOLEAN, t T } | Choice
+    : INTEGER | Integer universal=Integer
+    boolean: BOOLEAN | Boolean universal=Boolean
+    t: T | Reference reference=-.T target=T
+  type Pair ::= SEQUENCE {  INTEGER, boolean BOOLEAN, t T, t2 T OPTIONAL, integer2 [0] EXPLICIT INTEGER OPTIONAL, integer [1] EXPLICIT INTEGER OPTIONAL, named NULL } | Sequence universal=Sequence
+    : INTEGER | Integer universal=Integer
+    boolean: BOOLEAN | Boolean universal=Boolean
+    t: T | Reference reference=-.T target=T
+    t2: T | Reference reference=-.T target=T OPTIONAL
+    integer2: [0] EXPLICIT INTEGER | Integer universal=Integer tag=[0] Explicit OPTIONAL
+    integer: [1] EXPLICIT INTEGER | Integer universal=Integer tag=[1] Explicit OPTIONAL
+    named: NULL | Null universal=Null
+  type T ::= UTF8String | Reference reference=-.UTF8String target=UTF8String
+> decode none Pair 30 0E 02 01 05 01 01 FF 0C 01 61 0C 01 62 05 00
+  {
+     5,
+    boolean TRUE,
+    t "a",
+    t2 "b",
+    named NULL
+  }
+der: 300E0201050101FF0C01610C01620500
+ber: 300E0201050101FF0C01610C01620500
+json: {"":5,"boolean":true,"t":"a","t2":"b","named":null}
+  {
+    "": 5,
+    "boolean": true,
+    "t": "a",
+    "t2": "b",
+    "named": null
+  }
+json.der: 300E0201050101FF0C01610C01620500
+xml: <Pair><>5</><boolean><true/></boolean><t>a</t><t2>b</t2><named/></Pair>
+  <Pair>
+    <>5</>
+    <boolean><true/></boolean>
+    <t>a</t>
+    <t2>b</t2>
+    <named/>
+  </Pair>
+xml.der: error: Invalid XML
+> decode none Pair 30 10 02 01 05 01 01 FF 0C 01 61 A0 03 02 01 07 05 00
+  {
+     5,
+    boolean TRUE,
+    t "a",
+    integer2 7,
+    named NULL
+  }
+der: 30100201050101FF0C0161A0030201070500
+ber: 30100201050101FF0C0161A0030201070500
+json: {"":5,"boolean":true,"t":"a","integer2":7,"named":null}
+  {
+    "": 5,
+    "boolean": true,
+    "t": "a",
+    "integer2": 7,
+    "named": null
+  }
+json.der: 30100201050101FF0C0161A0030201070500
+xml: <Pair><>5</><boolean><true/></boolean><t>a</t><integer2>7</integer2><named/></Pair>
+  <Pair>
+    <>5</>
+    <boolean><true/></boolean>
+    <t>a</t>
+    <integer2>7</integer2>
+    <named/>
+  </Pair>
+xml.der: error: Invalid XML
+> decode none Either 01 01 FF
+  boolean : TRUE
+der: 0101FF
+ber: 0101FF
+json: {"boolean":true}
+  {
+    "boolean": true
+  }
+json.der: 0101FF
+xml: <Either><boolean><true/></boolean></Either>
+  <Either>
+    <boolean><true/></boolean>
+  </Either>
+xml.der: 0101FF
+> json none Pair {"":5,"boolean":true,"t":"a","t2":"b","integer":7,"named":null}
+  {
+     5,
+    boolean TRUE,
+    t "a",
+    t2 "b",
+    integer 7,
+    named NULL
+  }
+der: 30130201050101FF0C01610C0162A1030201070500
+ber: 30130201050101FF0C01610C0162A1030201070500
+json: {"":5,"boolean":true,"t":"a","t2":"b","integer":7,"named":null}
+json.der: 30130201050101FF0C01610C0162A1030201070500
+xml: <Pair><>5</><boolean><true/></boolean><t>a</t><t2>b</t2><integer>7</integer><named/></Pair>
+xml.der: error: Invalid XML
+> xml none Either <Either><t>a</t></Either>
+  t : "a"
+der: 0C0161
+ber: 0C0161
+json: {"t":"a"}
+json.der: 0C0161
+xml: <Either><t>a</t></Either>
+xml.der: 0C0161

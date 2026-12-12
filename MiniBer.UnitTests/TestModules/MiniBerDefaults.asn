@@ -12,7 +12,14 @@ MiniBerDefaults DEFINITIONS AUTOMATIC TAGS ::= BEGIN
         note    UTF8String DEFAULT "none",
         weight  REAL DEFAULT 0,
         inner   Inner DEFAULT { flag TRUE },
-        nothing NULL DEFAULT NULL
+        nothing NULL DEFAULT NULL,
+        ratio   REAL DEFAULT 2.5,
+        list    SEQUENCE OF INTEGER DEFAULT { 1, 2, 3 },
+        pick    Pick DEFAULT flag : TRUE,
+        start   Point DEFAULT origin
     }
     Inner ::= SEQUENCE { flag BOOLEAN }
+    Pick ::= CHOICE { number INTEGER, flag BOOLEAN }
+    Point ::= SEQUENCE { x INTEGER, y INTEGER DEFAULT 7 }
+    origin Point ::= { x 0 }
 END

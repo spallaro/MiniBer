@@ -331,7 +331,7 @@ The decoder is meant for data from the outside: lengths are checked against the 
 * Nesting: at most `Decoder.DefaultMaxDepth` levels (64); deeper data throws `Asn1ParseException: Maximum nesting depth (64) exceeded`. `Decode(data, options, maxDepth)` changes the limit. The encoder has its own limit, `Encoder.MaxDepth` (1024), for nodes built in code.
 * Lengths: a length beyond the end of the data throws `UnexpectedEndOfStreamException`, without allocating it.
 * ASN.1 module text: types and values can be nested up to 100 levels; deeper text throws `Asn1SchemaException` instead of exhausting the stack. So does a value that refers to a value that refers to a value, for more than 100 levels.
-* Memory: a decoded node takes about 120 bytes, whatever its size, so data made only of empty values (2 bytes each) takes about 60 times its size once decoded. By default the number of nodes is not limited (`Decoder.NoNodeLimit`): for data from the outside, limit its size, or pass `maxNodes` to `Decode(data, options, maxDepth, maxNodes)`. More nodes throw `Asn1ParseException: Maximum number of nodes (1000) exceeded`. `Asn1Schema.Decode` has the same overload. The decoder copies the data once (not at all with `DecodeOptions.NoCopy`, chapter 2), and every node refers to that copy: keeping one node keeps all of it.
+* Memory: a decoded node takes about 72 bytes, whatever its size (a little more for one that has inner nodes), so data made only of empty values (2 bytes each) takes about 40 times its size once decoded. By default the number of nodes is not limited (`Decoder.NoNodeLimit`): for data from the outside, limit its size, or pass `maxNodes` to `Decode(data, options, maxDepth, maxNodes)`. More nodes throw `Asn1ParseException: Maximum number of nodes (1000) exceeded`. `Asn1Schema.Decode` has the same overload. The decoder copies the data once (not at all with `DecodeOptions.NoCopy`, chapter 2), and every node refers to that copy: keeping one node keeps all of it.
 * Messages: text taken from the data (an invalid time value, for instance) is cut to 40 characters and to printable ASCII before it goes into an exception message.
 * Readers check sizes before building values: `ReadInt32()`/`ReadInt64()` reject too many octets without converting them, and an OBJECT IDENTIFIER subidentifier longer than `Node.MaxOidSubidentifierOctets` (64 octets) throws.
 
@@ -510,6 +510,7 @@ Supported:
 
 * Types: BOOLEAN, INTEGER (named numbers), ENUMERATED, REAL, NULL, BIT STRING (named bits), OCTET STRING, OBJECT IDENTIFIER, RELATIVE-OID, character strings, time types, SEQUENCE, SET, SEQUENCE OF, SET OF, CHOICE, ANY and ANY DEFINED BY (1988), EXTERNAL, EMBEDDED PDV.
 * OPTIONAL, DEFAULT, extension markers `...` and `[[ ]]` groups, `COMPONENTS OF`, `EXTENSIBILITY IMPLIED`.
+* Components without a name (1988 syntax, `SEQUENCE { INTEGER, BOOLEAN, Time }`): the first one of a type has the empty name, `""`; the others take the name of their type with a small initial (`boolean`, `time`), and a number when another component has that name (`time2`). So each can be found in an element and given in a dictionary.
 * Tags: `[n]`, `[APPLICATION n]`, `[UNIVERSAL n]`, `[PRIVATE n]` with `EXPLICIT`/`IMPLICIT`, module default `EXPLICIT`/`IMPLICIT`/`AUTOMATIC TAGS` (tags on untagged CHOICE and ANY stay explicit, X.680 31.2.7).
 * `IMPORTS` between the given modules, also of a name the other module imports in turn (`Asn1Module.Imports` names the module that defines it), and from a module named differently but with the same identifier (`FROM PKIX-CommonTypes { ... id-mod-pkixCommon-02(57) }` is from `PKIX-CommonTypes-2009`, which has that identifier), `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
 * Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
@@ -653,7 +654,7 @@ What an `Asn1Element` gives:
 `Text` also works on time types, giving the encoded text (`20600101000000Z`). `ToString()` gives the whole value in a notation close to ASN.1, for logs and debugging; an INTEGER longer than 64 octets is written as its size (`<INTEGER, 300000 bytes>`).
 
 * Tags: explicit and implicit tags of the schema are applied and checked, also through references; untagged CHOICE values are matched by tag. SEQUENCE, SET, SEQUENCE OF and SET OF values must be constructed, also under an implicit tag.
-* OPTIONAL and DEFAULT: an absent OPTIONAL component is not in `Fields` (`this[name]` gives `null`); an absent DEFAULT component is given with its default value and `IsDefault`.
+* OPTIONAL and DEFAULT: an absent OPTIONAL component is not in `Fields` (`this[name]` gives `null`); an absent DEFAULT component is given with its default value and `IsDefault`. The value is the one written in the module: a BOOLEAN, a number or a named number, an OBJECT IDENTIFIER, a string, the bits of a BIT STRING (digits or names), the bytes of an OCTET STRING, a REAL (`0`, `3.14`, `1.5E3`, `PLUS-INFINITY`, `{ mantissa 5, base 10, exponent -1 }`), and the values with other values inside: a SEQUENCE or SET (`{ x 1, y 2 }`), a list (`{ 1, 2, 3 }`), a CHOICE (`flag : TRUE`), also given by the name of a value of the module (`origin`). For a REAL and for the values with values inside, the element is read from a node built from the value, so it has `Fields`, `Items`, `Chosen` and `Node` as one in the data; a value equal to it is not written by `Encode`, and is refused by `RequireDer`. A DEFAULT that is not a value of its type gives an element without a value.
 * Extensions: components and CHOICE alternatives of later versions are kept (`UnknownExtensions`, a `Chosen` with a null `Choice`) and encoded back.
 * ENUMERATED: a value that is not one of the items throws, unless the type is extensible (`...`): then it is kept, with a null `NamedValue`.
 * Errors name the path of the value, e.g. `Order: component customer ([1] IMPLICIT UTF8String) is missing (offset 0).`
@@ -1075,7 +1076,7 @@ byte[] der = keyUsage.Encode(); // 30 0B 06 03 55 1D 0F 04 04 03 02 02 84
 |----|----------|---------|
 | MBG001 | Error | ASN.1 error: syntax, unknown type, invalid value. |
 | MBG002 | Warning | Construct not supported (parameterization, table constraints...), or an import from a module not given. |
-| MBG003 | Warning | Part of a type not generated, e.g. a second component without a name. |
+| MBG003 | Warning | Part of a type not generated, e.g. two components without a name that `COMPONENTS OF` brings into one type. |
 | MBG900 | Error | The generator itself failed: please report it. |
 
 An expected MBG002 (a module imported but not needed) can be silenced with `<NoWarn>$(NoWarn);MBG002</NoWarn>`.

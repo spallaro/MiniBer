@@ -5,8 +5,16 @@
 ### Added
 
 - `DecodeOptions.Lazy`: the decoder reads the first level of the data, and the inner nodes of a node are read the first time `Node.Nodes` is asked for. Decoding large data costs what is looked at, not all of it. Data that is not valid is found when the part that is not valid is read, with the exceptions of decoding without the option; a part that is never read is never checked. With a schema the option has no effect. The same option is in the npm package (`node.nodes`).
+- The DEFAULT of a REAL, and of a type with values inside (SEQUENCE, SET, SEQUENCE OF, SET OF, CHOICE), is given when the component is absent: the element has the value written in the module, also when it is the name of a value of the module, with its fields, items and node. Generated classes and generated TypeScript types have the property set. A value equal to such a DEFAULT is not encoded, and `RequireDer` refuses it in the data. Before, the element had no value and the property was left unset.
+- Real numbers in ASN.1 modules: `3.14`, `1.5E3`, `25E-1` (`Asn1ValueKind.Real`). Before, a module with one was refused.
 - In the repository, not in the packages: MiniBer Explorer for the web (`MiniBer.Explorer.Web`), the page that shows what the library reads in encoded data, as MiniBer Explorer does on Windows. It is made with MiniBer for JavaScript and reads everything in the browser.
 - In the repository, not in the packages: MiniBer Explorer for the web has an Example tab, with a TypeScript program that reads the open data with the generated types, as the Windows program has one in C#.
+
+### Changed
+
+- Components without a name (1988 syntax): the first one of a type keeps the empty name; the others now take the name of their type with a small initial (`boolean`, `time`, `time2`). Before they all had the empty name, so only the first could be found in an element, given in a dictionary, or written in JSON and XML; generated classes and generated TypeScript types left the others out.
+- npm package, generated TypeScript types: a BIT STRING with named bits also gives the bits that are set and have no name, as their numbers, and takes them when encoding. The type of the property is `("read" | "write" | number)[]` instead of `("read" | "write")[]`: code that assigns it to an array of the names alone needs to be changed.
+- A decoded node takes about 72 bytes instead of 120 (.NET): decoding large data is faster, about twice on a list of 40,000 nodes, and takes a third less memory. Nothing changes in what a node gives.
 
 ### Fixed
 

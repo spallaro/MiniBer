@@ -48,7 +48,8 @@ namespace MiniBer.Schema
         public Asn1TypeKind Kind => Definition?.Kind ?? Asn1TypeKind.OpenType;
 
         /// <summary>
-        /// The node the element was decoded from (with its tags); null for DEFAULT values not in the data.
+        /// The node the element was decoded from (with its tags). For a DEFAULT value not in the data: null,
+        /// or for a REAL, a SEQUENCE, a SET, a list or a CHOICE the node built from the value in the module.
         /// </summary>
         public Node? Node { get; }
 

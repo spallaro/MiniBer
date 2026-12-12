@@ -3,6 +3,7 @@
  * Released under the terms of MIT license.
  * Please see LICENSE.md for more details.
  */
+import { BitString } from "../bitString.js";
 import { Asn1ParseError } from "../errors.js";
 import { Node } from "../node.js";
 import { Tag } from "../tag.js";
@@ -136,8 +137,16 @@ function toPlain(e: Asn1Element, shape: Shape): unknown {
         case "enum":
             // The name of the item; the number of one of a later version, which only an extensible type lets through.
             return e.namedValue ?? e.integer;
-        case "flags":
-            return [...e.namedBits];
+        case "flags": {
+            // The names of the bits set; a bit set that has no name, as its number.
+            const bits = e.bits;
+            const named = new Set(shape.type!.namedNumbers.map(n => Number(n.number)));
+            const result: (string | number)[] = [...e.namedBits];
+            for (let i = 0; i < bits.length; i++) {
+                if (bits.get(i) && !named.has(i)) result.push(i);
+            }
+            return result;
+        }
         case "list": {
             const item = shape.item;
             return e.items.map(x => toPlain(x, item));
@@ -147,8 +156,8 @@ function toPlain(e: Asn1Element, shape: Shape): unknown {
             for (const m of shape.members) {
                 const field = e.field(m.name);
                 if (field === null) continue;
-                // A DEFAULT the library can't give as a value (one of a REAL, of a NULL, of a SEQUENCE): left out.
-                if (field.isDefault && field.value === null) continue;
+                // A DEFAULT the library can't give as a value (one of a NULL, or a value it can't read): left out.
+                if (field.isDefault && field.value === null && field.node === null) continue;
                 setOwn(result, m.key, toPlain(field, shapeOf(m.type)));
                 if (m.decodedKey === null) continue;
                 if (m.decodedKind === "list") {
@@ -195,6 +204,22 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 
 function fromPlain(shape: Shape, value: unknown, path: string): unknown {
     switch (shape.kind) {
+        case "flags": {
+            // Names alone are taken by the schema; with the numbers of bits without a name, the bits are made here.
+            if (!Array.isArray(value) || !value.some(bit => typeof bit === "number")) return value;
+            const type = shape.type!;
+            const positions = value.map((bit: unknown) => {
+                const position = typeof bit === "number" ? bit : Number(type.namedNumbers.find(n => n.name === bit)?.number ?? -1n);
+                if (!Number.isInteger(position) || position < 0 || position > 0xffff) {
+                    throw new RangeError(`${path}: ${String(bit)} is not a bit of ${type}.`);
+                }
+                return position;
+            });
+            const length = Math.max(...positions) + 1;
+            const data = new Uint8Array((length + 7) >> 3);
+            for (const p of positions) data[p >> 3]! |= 0x80 >> (p % 8);
+            return new BitString(data, data.length * 8 - length);
+        }
         case "octetText":
             return typeof value === "string" ? Node.string(shape.universal, value).contents : value;
         case "list": {

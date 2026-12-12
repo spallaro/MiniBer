@@ -601,6 +601,167 @@ namespace MiniBer.Schema
             }
         }
 
+        private static readonly object NoDefaultNode = new();
+
+        /// <summary>
+        /// The node of the DEFAULT of a component (null if the value can't be read as one of its type).
+        /// </summary>
+        private static Node? DefaultNodeOf(Asn1Component c)
+        {
+            var cached = Volatile.Read(ref c.defaultNode);
+            if (cached == null)
+            {
+                cached = NoDefaultNode;
+                try
+                {
+                    if (c.DefaultValue != null && DefaultInput(c.Type, c.DefaultValue, 0, out var input))
+                    {
+                        cached = new SchemaEncoder().Build(c.Type, input, c.Name);
+                    }
+                }
+                catch (Exception ex) when (ex is ArgumentException or FormatException or OverflowException)
+                {
+                    // Not a value of the type: the component has no value when it is absent.
+                }
+                Volatile.Write(ref c.defaultNode, cached);
+            }
+            return cached as Node;
+        }
+
+        private static bool SameEncoding(Node a, Node b) =>
+            Encoder.Encode(a, EncodingRules.Der).SequenceEqual(Encoder.Encode(b, EncodingRules.Der));
+
+        // Values inside values, and references to values, are not followed further than this.
+        private const int MaxDefaultDepth = 32;
+
+        /// <summary>
+        /// A value written in a module, as the value the encoder takes for the type.
+        /// </summary>
+        private static bool DefaultInput(Asn1Type position, Asn1Value value, int depth, out object? input)
+        {
+            input = null;
+            var t = position.Resolve();
+            if (t == null || depth > MaxDefaultDepth) return false;
+
+            bool isName = value.Kind == Asn1ValueKind.Identifier;
+            if (isName && t.Kind is Asn1TypeKind.Integer or Asn1TypeKind.Enumerated && t.NamedNumbers.Any(n => n.Name == value.Text))
+            {
+                input = value.Text;
+                return true;
+            }
+            if (isName && value.referenced != null)
+            {
+                return DefaultInput(position, value.referenced.Value, depth + 1, out input);
+            }
+            switch (t.Kind)
+            {
+                case Asn1TypeKind.Real:
+                    return RealInput(value, out input);
+                case Asn1TypeKind.Null:
+                    return value.Kind == Asn1ValueKind.Null;
+                case Asn1TypeKind.Sequence:
+                case Asn1TypeKind.Set:
+                {
+                    // { name value, name value }
+                    if (value.Kind != Asn1ValueKind.Braces || value.Elements.Count % 2 != 0) return false;
+                    var fields = new Dictionary<string, object?>();
+                    for (int i = 0; i < value.Elements.Count; i += 2)
+                    {
+                        var name = value.Elements[i];
+                        var c = name.Kind == Asn1ValueKind.Identifier ? t.Components.FirstOrDefault(x => x.Name == name.Text) : null;
+                        if (c == null || fields.ContainsKey(c.Name) || !DefaultInput(c.Type, value.Elements[i + 1], depth + 1, out var field))
+                        {
+                            return false;
+                        }
+                        fields[c.Name] = field;
+                    }
+                    input = fields;
+                    return true;
+                }
+                case Asn1TypeKind.SequenceOf:
+                case Asn1TypeKind.SetOf:
+                {
+                    if (value.Kind != Asn1ValueKind.Braces || t.ElementType == null) return false;
+                    var items = new List<object?>();
+                    foreach (var item in value.Elements)
+                    {
+                        if (!DefaultInput(t.ElementType, item, depth + 1, out var one)) return false;
+                        items.Add(one);
+                    }
+                    input = items;
+                    return true;
+                }
+                case Asn1TypeKind.Choice:
+                {
+                    var alternative = value.Kind == Asn1ValueKind.Choice ? t.Components.FirstOrDefault(x => x.Name == value.Text) : null;
+                    if (alternative == null || !DefaultInput(alternative.Type, value.Elements[0], depth + 1, out var chosen)) return false;
+                    input = new Asn1Choice(alternative.Name, chosen);
+                    return true;
+                }
+                case Asn1TypeKind.ObjectIdentifier when value.ObjectIdentifier == null:
+                    // Inside another value: the numbers alone.
+                    if (value.Kind != Asn1ValueKind.Braces || value.Elements.Count < 2 || value.Elements.Any(e => e.Number == null)) return false;
+                    input = string.Join(".", value.Elements.Select(e => e.Number!.Value.ToString(CultureInfo.InvariantCulture)));
+                    return true;
+                default:
+                    input = DefaultValueOf(t, value, out _);
+                    return input != null;
+            }
+        }
+
+        /// <summary>
+        /// X.680 21.6: a REAL as a number, as PLUS-INFINITY, MINUS-INFINITY or NOT-A-NUMBER, or as
+        /// { mantissa m, base b, exponent e } with base 2 or 10.
+        /// </summary>
+        private static bool RealInput(Asn1Value value, out object? input)
+        {
+            input = null;
+            switch (value.Kind)
+            {
+                case Asn1ValueKind.Integer when value.Number is BigInteger whole:
+                    input = (double)whole;
+                    return true;
+                case Asn1ValueKind.Real:
+                    input = RealOf(value.Text);
+                    return true;
+                case Asn1ValueKind.Special when value.Text == "PLUS-INFINITY":
+                    input = double.PositiveInfinity;
+                    return true;
+                case Asn1ValueKind.Special when value.Text == "MINUS-INFINITY":
+                    input = double.NegativeInfinity;
+                    return true;
+                case Asn1ValueKind.Identifier when value.Text == "NOT-A-NUMBER":
+                    input = double.NaN;
+                    return true;
+                case Asn1ValueKind.Braces when value.Elements.Count == 6:
+                {
+                    BigInteger? Part(int index, string name) =>
+                        value.Elements[index] is { Kind: Asn1ValueKind.Identifier } word && word.Text == name ? value.Elements[index + 1].Number : null;
+                    if (Part(0, "mantissa") is not BigInteger mantissa || Part(2, "base") is not BigInteger numberBase ||
+                        Part(4, "exponent") is not BigInteger exponent || BigInteger.Abs(exponent) > 100000)
+                    {
+                        return false;
+                    }
+                    if (numberBase == 10)
+                    {
+                        input = RealOf(string.Format(CultureInfo.InvariantCulture, "{0}E{1}", mantissa, exponent));
+                        return true;
+                    }
+                    if (numberBase == 2)
+                    {
+                        input = (double)mantissa * Math.Pow(2, (double)exponent);
+                        return true;
+                    }
+                    return false;
+                }
+                default:
+                    return false;
+            }
+        }
+
+        private static double RealOf(string text) =>
+            Asn1RealText.Read(text, double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture));
+
         // A named bit of a DEFAULT written by names is not looked for further than this.
         private const int MaxDefaultBit = 65535;
 
@@ -1235,15 +1396,30 @@ namespace MiniBer.Schema
             private void CheckNotDefault(Asn1Component c, Asn1Element field, string path, Node node)
             {
                 if (strict is EncodingRules rules && c.DefaultValue != null &&
-                    SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), field.Value, HasNamedBits(c.Type)))
+                    (SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), field.Value, HasNamedBits(c.Type)) ||
+                     (Asn1Component.IsStructuredDefault(c.Type.Resolve()) && DefaultNodeOf(c) is Node sameAs && SameEncoding(sameAs, node))))
                 {
                     throw Error($"{path}.{c.Name}", $"Not valid {rules.ToString().ToUpperInvariant()}: a value equal to the DEFAULT must not be encoded (11.5)", node);
                 }
             }
 
-            private static Asn1Element DefaultElement(Asn1Component c)
+            private Asn1Element DefaultElement(Asn1Component c)
             {
                 var definition = c.Type.Resolve();
+                if (Asn1Component.IsStructuredDefault(definition) && DefaultNodeOf(c) is Node node)
+                {
+                    try
+                    {
+                        // The value is read from its node, as one in the data is: so it has all of an element.
+                        var read = new SchemaDecoder(schema, null, null, false).Decode(c.Type, node, c.Name, c.Name);
+                        read.IsDefault = true;
+                        return read;
+                    }
+                    catch (Asn1ParseException)
+                    {
+                        // Not a value the decoder reads: the element has no value, as before.
+                    }
+                }
                 var element = new Asn1Element(c.Name, c.Type, definition, null) { IsDefault = true };
                 element.Value = DefaultValueOf(definition, c.DefaultValue!, out var named);
                 element.NamedValue = named;
@@ -1499,7 +1675,12 @@ namespace MiniBer.Schema
                     {
                         continue;
                     }
-                    nodes.Add(Build(c.Type, WithTable(t, c, v, values, $"{path}.{c.Name}"), $"{path}.{c.Name}"));
+                    var built = Build(c.Type, WithTable(t, c, v, values, $"{path}.{c.Name}"), $"{path}.{c.Name}");
+                    if (c.DefaultValue != null && Asn1Component.IsStructuredDefault(c.Type.Resolve()) && DefaultNodeOf(c) is Node sameAs && SameEncoding(sameAs, built))
+                    {
+                        continue;
+                    }
+                    nodes.Add(built);
                 }
             }
 

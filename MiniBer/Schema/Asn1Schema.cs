@@ -1965,6 +1965,32 @@ namespace MiniBer.Schema
                     {
                         value.ObjectIdentifier = TryOid(value, type.Module, allowReferences: true);
                     }
+                    else if (Asn1Component.IsStructuredDefault(t))
+                    {
+                        LinkReferences(value, type.Module, 0);
+                    }
+                }
+            }
+
+            /// <summary>
+            /// The names in a DEFAULT value that are value assignments: what they refer to is kept with them.
+            /// </summary>
+            private void LinkReferences(Asn1Value value, Asn1Module module, int depth)
+            {
+                if (depth > MaxValueNesting) return;
+                if (value.Kind == Asn1ValueKind.Identifier)
+                {
+                    if (value.referenced == null && value.argumentsStart < 0 && FindValue(value.Text, module) is Asn1ValueAssignment assignment)
+                    {
+                        ResolveValueAssignment(assignment, []);
+                        value.referenced = assignment;
+                        LinkReferences(assignment.Value, assignment.Module, depth + 1);
+                    }
+                    return;
+                }
+                foreach (var inner in value.Elements)
+                {
+                    LinkReferences(inner, module, depth + 1);
                 }
             }
 

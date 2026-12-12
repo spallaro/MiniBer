@@ -301,7 +301,7 @@ The values are plain objects, arrays, strings and numbers: nothing to construct,
 | CHOICE | a union of objects with one property each, the alternative: `{ card: Uint8Array } \| { cash: null }` |
 | SEQUENCE OF, SET OF | an array |
 | ENUMERATED | the names of the items: `"received" \| "shipped"` |
-| BIT STRING with named bits | an array of the names of the bits set (other bits are not kept) |
+| BIT STRING with named bits | an array of the names of the bits set; a bit that is set and has no name is in the array as its number: `("read" \| "write" \| number)[]` |
 | BOOLEAN, NULL | `boolean`, `null` |
 | INTEGER | `number` when a range constraint says that every value is a safe integer (also with value references, `(0..maxInt)`), otherwise `bigint` |
 | REAL | `number` |
@@ -314,7 +314,7 @@ The values are plain objects, arrays, strings and numbers: nothing to construct,
 
 **Names.** Properties and constants are named after the components and the values, without hyphens: `ship-to` is `shipTo`, `id-shop` is `idShop`; types keep their name, `KDC-REQ` is `KDCREQ`. A name already taken gets a number (`aB2`), and a constant that would be a reserved word an underscore (`default_`). A type written inside a component is written inside its property, and has no name of its own. A type of another module is imported from the file of that module.
 
-**DEFAULT.** A component with a DEFAULT can be left out, and a value equal to the DEFAULT is not encoded. Decoding gives the DEFAULT when the component is absent, for those the library can give as values: of BOOLEAN, INTEGER, ENUMERATED, OBJECT IDENTIFIER and character strings, of bit strings written as digits or by the names of the bits, and of octet strings. Otherwise (a REAL, a SEQUENCE) the property is absent.
+**DEFAULT.** A component with a DEFAULT can be left out, and a value equal to the DEFAULT is not encoded. Decoding gives the DEFAULT when the component is absent: of BOOLEAN, INTEGER, ENUMERATED, OBJECT IDENTIFIER and character strings, of bit strings written as digits or by the names of the bits, of octet strings, of REAL (`0`, `3.14`, `1.5E3`, `{ mantissa 5, base 10, exponent -1 }`), and of the types with values inside: a SEQUENCE or SET (`{ x 1, y 2 }`), a list (`{ 1, 2, 3 }`), a CHOICE (`flag : TRUE`), also given by the name of a value of the module. The property is absent for a NULL, and for a DEFAULT that is not a value of its type.
 
 **Values out of their types.** `decode` throws `Asn1ParseError` when an INTEGER doesn't fit the `number` of its property. A value that fits it but is out of its range, such as 5000 for `INTEGER (1..1000)`, is refused only with `DecodeOptions.CheckConstraints`. An extensible ENUMERATED keeps an item of a later version as its number, a `bigint`. `encode` refuses a property that is not a component, and checks ranges when its third argument is `true`.
 

@@ -30,12 +30,25 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
-        public void DefaultsWithoutAValue_AreLeftUnset()
+        public void DefaultsOfRealsAndOfValuesWithValuesInside_AreGiven()
         {
             var entry = Entry.Decode(OnlyId);
 
-            Assert.IsNull(entry.Weight);
-            Assert.IsNull(entry.Inner);
+            Assert.AreEqual(0d, entry.Weight);                          // 0
+            Assert.AreEqual(2.5, entry.Ratio);                          // 2.5
+            Assert.IsTrue(entry.Inner!.Flag);                           // { flag TRUE }
+            Assert.AreEqual("1 2 3", string.Join(" ", entry.List!));       // { 1, 2, 3 }
+            Assert.IsTrue(entry.Pick!.Flag);                            // flag : TRUE
+            Assert.IsNull(entry.Pick.Number);
+            Assert.AreEqual(0, (int)entry.Start!.X);                    // origin, a value of the module
+            Assert.AreEqual(7, (int)entry.Start.Y!);                    // and the DEFAULT inside it
+        }
+
+        [TestMethod]
+        public void ADefaultOfNull_IsLeftUnset()
+        {
+            // The property of a NULL says that the component is there: absent, it is not.
+            Assert.IsNull(Entry.Decode(OnlyId).Nothing);
         }
 
         [TestMethod]
@@ -47,7 +60,11 @@ namespace MiniBer.UnitTests
         [TestMethod]
         public void ValuesEqualToTheDefault_AreNotEncoded()
         {
-            var entry = new Entry { Id = 5, Rights = Rights.Read, Others = Rights.Read | Rights.Run, Note = "none" };
+            var entry = new Entry
+            {
+                Id = 5, Rights = Rights.Read, Others = Rights.Read | Rights.Run, Note = "none",
+                Weight = 0, Ratio = 2.5, Inner = new Inner { Flag = true }, List = [1, 2, 3], Start = new Point { X = 0, Y = 7 },
+            };
 
             Assert.AreEqual(Hex(OnlyId), Hex(entry.Encode()));
         }

@@ -5,6 +5,7 @@
  */
 import { Tag } from "../tag.js";
 import { UniversalTypes, enumName } from "../types.js";
+import type { Node } from "../node.js";
 import type { Asn1Token } from "./lexer.js";
 
 // What ASN.1 modules are made of: modules, types, values, and the information object classes,
@@ -77,6 +78,8 @@ export enum Asn1ValueKind {
     Choice,
     /** MIN, MAX, PLUS-INFINITY, MINUS-INFINITY. */
     Special,
+    /** A real number with a fraction or an exponent: 3.14, 1.5E3. */
+    Real,
 }
 
 /** A name and number: INTEGER named numbers, ENUMERATED items, BIT STRING named bits. */
@@ -104,6 +107,16 @@ export class Asn1NamedNumber {
     }
 }
 
+/**
+ * @internal The types whose DEFAULT is given as a node, built from the value written in the module, and
+ * as the element decoded from it: a REAL, and what has other values inside.
+ */
+export function isStructuredDefault(definition: Asn1Type | null): boolean {
+    const kind = definition?.kind;
+    return kind === Asn1TypeKind.Real || kind === Asn1TypeKind.Sequence || kind === Asn1TypeKind.Set ||
+        kind === Asn1TypeKind.SequenceOf || kind === Asn1TypeKind.SetOf || kind === Asn1TypeKind.Choice;
+}
+
 /** A component of a SEQUENCE or SET, or an alternative of a CHOICE. */
 export class Asn1Component {
     readonly name: string;
@@ -123,6 +136,9 @@ export class Asn1Component {
 
     /** For COMPONENTS OF: the type whose components are included (replaced by them during resolution). @internal */
     componentsOf: Asn1Type | null = null;
+
+    /** @internal The DEFAULT value as a node, for the values that are given as one: built once (null: none). */
+    defaultNode: Node | null | undefined = undefined;
 
     /** @internal */
     constructor(name: string, type: Asn1Type, optional: boolean, defaultValue: Asn1Value | null, isExtension: boolean,
@@ -175,6 +191,9 @@ export class Asn1Value {
 
     /** For Braces: the values inside, in order (commas are not kept). For Choice: the chosen value. */
     elements: readonly Asn1Value[] = [];
+
+    /** @internal For a name inside a DEFAULT value: the value assignment it refers to, if it is one. */
+    referenced: Asn1ValueAssignment | null = null;
 
     // name{...}: a parameterized value. Where the "{" is among the tokens of the module, and what
     // was given for the parameters of the type the value is written in.

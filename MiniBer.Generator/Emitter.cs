@@ -811,9 +811,10 @@ namespace MiniBer.Generator
             int i = 0;
             foreach (var m in decl.Members)
             {
-                // An absent component with a DEFAULT that the library can't give as a value (one of a REAL, of a NULL,
-                // of a SEQUENCE) has an element without a value: the property is left as it is.
-                string given = m.HasDefault ? $" && (!f{i}.IsDefault || f{i}.Value != null)" : "";
+                // An absent component with a DEFAULT that the library can't give as a value (one of a NULL, or a
+                // value it can't read) has an element without a value and without a node: the property is
+                // left as it is.
+                string given = m.HasDefault ? $" && (!f{i}.IsDefault || f{i}.Value != null || f{i}.Node != null)" : "";
                 w.Line($"if (e[{Names.Literal(m.Asn1Name)}] is {{ }} f{i}{given}) r.{m.CsName} = {FromElement($"f{i}", m.Type)};");
                 if (m.DecodedName != null)
                 {
