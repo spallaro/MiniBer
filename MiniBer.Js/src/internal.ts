@@ -108,6 +108,11 @@ export class ByteWriter {
         this.count += bytes.length;
     }
 
+    /** Puts the bytes of another writer at a position, moving what is after it. */
+    insertWriter(position: number, other: ByteWriter): void {
+        this.insert(position, other.buffer.subarray(0, other.count));
+    }
+
     /** A copy of the bytes from a position to the end. */
     copyFrom(position: number): Uint8Array {
         return this.buffer.slice(position, this.count);

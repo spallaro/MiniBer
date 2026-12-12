@@ -19,7 +19,7 @@ import type { SchemaDecodeSettings } from "./codec.js";
 import { Asn1Element } from "./element.js";
 import { elementOf, fromJson, toJson } from "./json.js";
 import { fromXml, toXml } from "./xml.js";
-import { Asn1Parser, trimEnd } from "./parser.js";
+import { Asn1Parser, nameUnnamed, trimEnd } from "./parser.js";
 
 /** The classes every module has without defining or importing them (X.681 annex A and B). */
 const builtinClasses = `
@@ -1550,6 +1550,8 @@ class Resolver {
                 tagged.tagMode = null;
             }
         }
+        // COMPONENTS OF can bring in a second component without a name: it is named as one written here.
+        nameUnnamed(components);
         type.components = components;
         this.expanding.delete(type);
         this.expanded.add(type);

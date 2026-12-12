@@ -3,6 +3,17 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Changed
+
+- Generated classes: `Decode` throws `Asn1ParseException` when a BIT STRING with named bits has a bit set after the first 64, which its `[Flags]` enum can't hold. Before, the bit was lost without a word.
+- npm package: encoding is faster, about twice for nodes and three times for JSON on a certificate. Nothing changes in what is written.
+
+### Fixed
+
+- Components without a name brought into a type by `COMPONENTS OF` (1988 syntax) are named as those written in the type: the first one keeps the empty name, the others take the name of their type (`t3`, `integer3`). Before they all had the empty name, and only one could be found or given.
+
 ## 4.5.0
 
 ### Added

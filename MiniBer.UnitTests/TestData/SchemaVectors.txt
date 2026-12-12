@@ -12880,6 +12880,7 @@ xml.der: 3003800105
 |   Pair ::= SEQUENCE { INTEGER, BOOLEAN, T, T OPTIONAL, [0] INTEGER OPTIONAL, integer [1] INTEGER OPTIONAL, named NULL }
 |   Either ::= CHOICE { INTEGER, BOOLEAN, T }
 |   One ::= SEQUENCE { T }
+|   More ::= SEQUENCE { BOOLEAN, COMPONENTS OF One, COMPONENTS OF Pair }
 | END
 diagnostics: 0
 module Old2 oid=- tags=Explicit extensible=no
@@ -12887,6 +12888,16 @@ module Old2 oid=- tags=Explicit extensible=no
     : INTEGER | Integer universal=Integer
     boolean: BOOLEAN | Boolean universal=Boolean
     t: T | Reference reference=-.T target=T
+  type More ::= SEQUENCE {  BOOLEAN, t3 T, integer3 INTEGER, boolean BOOLEAN, t T, t2 T OPTIONAL, integer2 [0] EXPLICIT INTEGER OPTIONAL, integer [1] EXPLICIT INTEGER OPTIONAL, named NULL } | Sequence universal=Sequence
+    : BOOLEAN | Boolean universal=Boolean
+    t3: T | Reference reference=-.T target=T
+    integer3: INTEGER | Integer universal=Integer
+    boolean: BOOLEAN | Boolean universal=Boolean
+    t: T | Reference reference=-.T target=T
+    t2: T | Reference reference=-.T target=T OPTIONAL
+    integer2: [0] EXPLICIT INTEGER | Integer universal=Integer tag=[0] Explicit OPTIONAL
+    integer: [1] EXPLICIT INTEGER | Integer universal=Integer tag=[1] Explicit OPTIONAL
+    named: NULL | Null universal=Null
   type One ::= SEQUENCE {  T } | Sequence universal=Sequence
     : T | Reference reference=-.T target=T
   type Pair ::= SEQUENCE {  INTEGER, boolean BOOLEAN, t T, t2 T OPTIONAL, integer2 [0] EXPLICIT INTEGER OPTIONAL, integer [1] EXPLICIT INTEGER OPTIONAL, named NULL } | Sequence universal=Sequence
@@ -12998,6 +13009,37 @@ xml: <One><T>a</T></One>
     <T>a</T>
   </One>
 xml.der: 30030C0161
+> decode none More 30 11 01 01 FF 0C 01 61 02 01 05 01 01 00 0C 01 62 05 00
+  {
+     TRUE,
+    t3 "a",
+    integer3 5,
+    boolean FALSE,
+    t "b",
+    named NULL
+  }
+der: 30110101FF0C01610201050101000C01620500
+ber: 30110101FF0C01610201050101000C01620500
+json: {"":true,"t3":"a","integer3":5,"boolean":false,"t":"b","named":null}
+  {
+    "": true,
+    "t3": "a",
+    "integer3": 5,
+    "boolean": false,
+    "t": "b",
+    "named": null
+  }
+json.der: 30110101FF0C01610201050101000C01620500
+xml: <More><BOOLEAN><true/></BOOLEAN><t3>a</t3><integer3>5</integer3><boolean><false/></boolean><t>b</t><named/></More>
+  <More>
+    <BOOLEAN><true/></BOOLEAN>
+    <t3>a</t3>
+    <integer3>5</integer3>
+    <boolean><false/></boolean>
+    <t>b</t>
+    <named/>
+  </More>
+xml.der: 30110101FF0C01610201050101000C01620500
 > json none Pair {"":5,"boolean":true,"t":"a","t2":"b","integer":7,"named":null}
   {
      5,

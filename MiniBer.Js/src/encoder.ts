@@ -42,6 +42,8 @@ export function encode(nodes: Node | Iterable<Node>, rules: EncodingRules = Enco
     return output.toBytes();
 }
 
+const headerWriter = new ByteWriter(16);
+
 function write(node: Node, rules: EncodingRules, output: ByteWriter, depth: number): void {
     if (!(node instanceof Node)) {
         throw new TypeError("A node collection contains a null node.");
@@ -82,9 +84,10 @@ function write(node: Node, rules: EncodingRules, output: ByteWriter, depth: numb
         // its contents, not a chain of copies.
         const start = output.length;
         writeConstructedContents(node, rules, output, depth);
-        const header = new ByteWriter(6);
-        writeHeader(node, rules, true, output.length - start, header);
-        output.insert(start, header.toBytes());
+        // One writer for all the headers: a header is written when the inner nodes are done.
+        headerWriter.truncate(0);
+        writeHeader(node, rules, true, output.length - start, headerWriter);
+        output.insertWriter(start, headerWriter);
     }
 }
 
@@ -185,6 +188,11 @@ function writeHeaderLength(node: Node, rules: EncodingRules, contentsLength: num
             return;
         }
     }
+    if (contentsLength >= 0 && contentsLength < 0x80) {
+        // The short form, which most lengths have: one octet, without an array made for it.
+        output.push(contentsLength);
+        return;
+    }
     output.pushBytes(lengthOctets(contentsLength));
 }
 
@@ -196,6 +204,11 @@ function writeIdentifier(node: Node, rules: EncodingRules, constructed: boolean,
             output.pushBytes(original);
             return;
         }
+    }
+    if (node.tagNumber < 0b00011111) {
+        // The short form, which most tags have: one octet, without an array made for it.
+        output.push((node.tagClass << 6) | (constructed ? 0b00100000 : 0) | node.tagNumber);
+        return;
     }
     output.pushBytes(identifierOctets(node.tagClass, node.tagNumber, constructed));
 }

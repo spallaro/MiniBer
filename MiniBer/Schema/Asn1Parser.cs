@@ -1961,7 +1961,7 @@ namespace MiniBer.Schema
         /// take the name of their type with a small initial (Time: time; INTEGER: integer), and a number
         /// if another component has that name: so every component can be given, and found.
         /// </summary>
-        private static void NameUnnamed(List<Asn1Component> components)
+        internal static void NameUnnamed(List<Asn1Component> components)
         {
             bool first = true;
             foreach (var c in components)

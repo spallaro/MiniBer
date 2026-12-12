@@ -1730,6 +1730,8 @@ namespace MiniBer.Schema
                     }
                 }
 
+                // COMPONENTS OF can bring in a second component without a name: it is named as one written here.
+                Asn1Parser.NameUnnamed(components);
                 type.Components = components;
                 expanding.Remove(type);
                 expanded.Add(type);

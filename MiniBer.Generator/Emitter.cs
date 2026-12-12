@@ -713,12 +713,15 @@ namespace MiniBer.Generator
                     w.Line("return names;");
                     w.Close();
                     w.Line();
-                    // A bit that is set and has no name is kept too, when it is one of the first 64.
+                    // A bit that is set and has no name is kept too. The enum holds the first 64 bits.
                     w.Open($"internal static {decl.FullName} From(global::MiniBer.Schema.Asn1Element element)");
                     w.Line("var value = (ulong)FromNames(element.NamedBits);");
                     w.Open("if (element.Value is global::MiniBer.BitString bits)");
-                    w.Open("for (int i = 0; i < bits.Length && i < 64; i++)");
-                    w.Line("if (bits[i]) value |= 1UL << i;");
+                    w.Open("for (int i = 0; i < bits.Length; i++)");
+                    w.Line("if (!bits[i]) continue;");
+                    // As an INTEGER that doesn't fit its property: said, not lost.
+                    w.Line($"if (i >= 64) throw new global::MiniBer.Asn1ParseException(\"Bit \" + i + \" is set: {decl.Name} holds the first 64 bits.\");");
+                    w.Line("value |= 1UL << i;");
                     w.Close();
                     w.Close();
                     w.Line($"return ({decl.FullName})value;");

@@ -327,6 +327,10 @@ class JsonWriter {
     }
 
     string(text: string): void {
+        if (!toEscape.test(text)) {
+            this.parts.push('"' + text + '"');
+            return;
+        }
         let out = '"';
         for (let i = 0; i < text.length; i++) {
             const c = text[i]!;
@@ -377,11 +381,17 @@ class JsonWriter {
 /** Upper-case hexadecimal digits, without spaces. @internal */
 export function compactHex(bytes: Uint8Array): string {
     let text = "";
-    for (const b of bytes) {
-        text += (b < 16 ? "0" : "") + b.toString(16).toUpperCase();
+    for (let i = 0; i < bytes.length; i++) {
+        text += hexOfByte[bytes[i]!];
     }
     return text;
 }
+
+// The two digits of each byte: made once, as bytes are written to text all the time.
+const hexOfByte: string[] = Array.from({ length: 256 }, (_, b) => (b < 16 ? "0" : "") + b.toString(16).toUpperCase());
+
+// What a JSON string can't have as it is: the quote, the backslash and the control characters.
+const toEscape = /["\\\u0000-\u001f]/;
 
 /**
  * A REAL as .NET writes a double: the shortest digits that give the number back, with an exponent

@@ -72,7 +72,17 @@ namespace MiniBer.UnitTests
             // Named bits alone are written as before, without the zero bits at the end.
             var named = new Entry { Id = 5, Rights = Rights.Write, Note = "x" };
             StringAssert.Contains(Hex(named.Encode()).Replace(" ", ""), "020640");
-            Assert.AreEqual((Rights)(1UL << 63), Entry.Decode(new Entry { Id = 5, Rights = (Rights)(1UL << 63), Note = "x" }.Encode()).Rights);
+            byte[] last = new Entry { Id = 5, Rights = (Rights)(1UL << 63), Note = "x" }.Encode();
+            Assert.AreEqual((Rights)(1UL << 63), Entry.Decode(last).Rights);
+
+            // Bit 70 has no place in the enum: the value is refused, not read without it.
+            byte[] bit63 = [0x09, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+            int at = Enumerable.Range(0, last.Length - bit63.Length + 1).First(i => last.Skip(i).Take(bit63.Length).SequenceEqual(bit63));
+            byte[] bit70 = [0x0A, 1, 0, 0, 0, 0, 0, 0, 0, 0, 2];
+            byte[] beyond = [.. last.Take(at), .. bit70, .. last.Skip(at + bit63.Length)];
+            beyond[1]++;
+            var refused = Assert.ThrowsException<Asn1ParseException>(() => Entry.Decode(beyond));
+            StringAssert.Contains(refused.Message, "Bit 70 is set");
         }
 
         [TestMethod]

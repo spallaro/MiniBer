@@ -1904,7 +1904,7 @@ function isInt32(text: string): boolean {
  * name of their type with a small initial (Time: time; INTEGER: integer), and a number if another
  * component has that name: so every component can be given, and found.
  */
-function nameUnnamed(components: readonly Asn1Component[]): void {
+export function nameUnnamed(components: readonly Asn1Component[]): void {
     let first = true;
     for (const c of components) {
         if (c.name.length > 0 || c.componentsOf !== null) continue;
