@@ -27,6 +27,12 @@ With a schema parsed at run time, values can also be read with the C# `dynamic` 
 
 **MiniBer Explorer.** The repository also has a program to look into encoded data with the library: the structure, the bytes, the checks, JSON and XML. It is a Windows program and a web page that reads everything in the browser; see [MiniBer Explorer](#miniber-explorer).
 
+## Architecture
+
+![MiniBer architecture: applications on top of the generated code, the schema and the nodes, each of which can be used on its own, over the encoded data, the ASN.1 modules and the JSON and XML texts](docs/architecture.svg)
+
+The nodes read and write the encoded data, and know nothing of ASN.1 modules. The schema reads the modules and uses the nodes to decode and encode values by type and component name, and to write them as JSON and XML. The generated code (C# classes, or TypeScript types) uses the schema. An application takes the level it needs: the arrows from the top go to each of the three.
+
 ## Features
 
 * **Multi-Standard Support**: decode data encoded with **BER** (Basic), **DER** (Distinguished), and **CER** (Canonical) rules; optionally reject data that is not valid DER or CER.
