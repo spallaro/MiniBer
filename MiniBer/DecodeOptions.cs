@@ -5,6 +5,11 @@
  */
 namespace MiniBer
 {
+    /// <summary>
+    /// Options for the decoder. They are flags: several can be given together, as in
+    /// <c>DecodeOptions.RequireDer | DecodeOptions.NoCopy</c>. All can be combined, except
+    /// <see cref="RequireDer"/> with <see cref="RequireCer"/>, which throws ArgumentException.
+    /// </summary>
     [Flags]
     public enum DecodeOptions
     {
