@@ -1,5 +1,11 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Fixed
+
+- `Asn1Schema.Parse` no longer reads without end a module that is not valid, where a `}` with no `{` of its own comes before `::=` after an information object class that is not understood: it throws `Asn1SchemaException`. Also in MiniBer for JavaScript.
+
 ## 4.5.1
 
 ### Added

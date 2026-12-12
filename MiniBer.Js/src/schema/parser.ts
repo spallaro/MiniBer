@@ -1193,6 +1193,9 @@ export class Asn1Parser {
                     this.pos = k > ownAssignment + 1 && tokens[k]!.isTypeReference &&
                         tokens[k - 1]!.kind === Asn1TokenKind.Identifier ? k - 1 : k;
                 }
+                // Never back into the skipped assignment, or it would be read again without end:
+                // a "}" before "::=" with no "{" of its own takes k there.
+                if (this.pos <= ownAssignment) this.pos = Math.max(i - 1, ownAssignment + 1);
                 return;
             }
         }

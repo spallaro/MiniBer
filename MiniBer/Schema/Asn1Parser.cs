@@ -1477,6 +1477,9 @@ namespace MiniBer.Schema
                         // Same line as the skipped assignment: "name Type ::=" or "Name ::=".
                         pos = k > ownAssignment + 1 && tokens[k].IsTypeReference && tokens[k - 1].Kind == Asn1TokenKind.Identifier ? k - 1 : k;
                     }
+                    // Never back into the skipped assignment, or it would be read again without end:
+                    // a "}" before "::=" with no "{" of its own takes k there.
+                    if (pos <= ownAssignment) pos = Math.Max(i - 1, ownAssignment + 1);
                     return;
                 }
             }
