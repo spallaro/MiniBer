@@ -5,6 +5,7 @@
 ### Added
 
 - In the repository, not in the packages: MiniBer Explorer for the web (`MiniBer.Explorer.Web`), the page that shows what the library reads in encoded data, as MiniBer Explorer does on Windows. It is made with MiniBer for JavaScript and reads everything in the browser.
+- In the repository, not in the packages: MiniBer Explorer for the web has an Example tab, with a TypeScript program that reads the open data with the generated types, as the Windows program has one in C#.
 
 ### Fixed
 

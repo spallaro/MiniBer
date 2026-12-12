@@ -4,9 +4,11 @@
  * Please see LICENSE.md for more details.
  */
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import * as miniber from "../dist/index.js";
 
@@ -247,6 +249,88 @@ test("the TypeScript of the modules", { skip }, () => {
         assert.match(all, /export interface Signed \{/);
         assert.match(all, /export type N = bigint;/);
         assert.doesNotMatch(all, /asn1Schema\.ts:/);
+    }
+});
+
+test("the example is a program that compiles and does what the page shows", { skip }, () => {
+    const document = sampleDocument();
+    document.addModule("N.asn", "N DEFINITIONS ::= BEGIN Count ::= INTEGER (0..100) Wide ::= SEQUENCE { m1 NULL, m2 NULL, m3 NULL, m4 NULL, m5 NULL, " +
+        "m6 NULL, m7 NULL, m8 NULL, m9 NULL, m10 NULL, m11 NULL, m12 NULL, m13 NULL, m14 NULL, ... } END");
+    document.setData(bytes(explorer.sample.hex), "binary");
+    const fromFile = document.example("Demo.Signed", "signed.der", rules.Der);
+    assert.match(fromFile, /^\/\/ A program that reads signed\.der as Demo\.Signed, with the types of the TypeScript tab\.\n/);
+    assert.match(fromFile, /\/\/ {3}npx miniber generate M\.asn N\.asn --out src\/asn1\n/);
+    assert.match(fromFile, /import \{ Signed \} from "\.\/asn1\/Demo\.js";/);
+    assert.match(fromFile, /const value: Signed = Signed\.decode\(data, DecodeOptions\.RequireDer\);/);
+    assert.match(fromFile, /console\.log\("flags:", value\.flags\);/);
+
+    // How the data is read: as the file has it, or written in the program if it is short and from no file.
+    const reads = (format, file) => {
+        document.setData(bytes(explorer.sample.hex), format);
+        return document.example("Demo.Signed", file, rules.Ber);
+    };
+    assert.match(reads("PEM (THING)", "a.pem"), /const pem = .*readFileSync\("a\.pem", "utf8"\)\);\nconst data: Uint8Array = Buffer\.from\(pem\?\.\[1\] \?\? "", "base64"\);/);
+    assert.match(reads("Base64", "a.txt"), /Buffer\.from\(readFileSync\("a\.txt", "utf8"\), "base64"\);/);
+    assert.match(reads("hexadecimal", "a.hex"), /const data: Uint8Array = Buffer\.from\(text, "hex"\);/);
+    assert.match(reads("Base64", null), /save its bytes in one\.\nconst data: Uint8Array = readFileSync\("data\.bin"\);/);
+    assert.doesNotMatch(reads("binary", "a.der"), /DecodeOptions/);
+    document.setData(bytes("02 01 05"), "hexadecimal");
+    const inline = document.example("N.Count", null, rules.Cer);
+    assert.match(inline, /const data = Uint8Array\.from\("020105"\.match/);
+    assert.match(inline, /Count\.decode\(data, DecodeOptions\.RequireCer\);/);
+    assert.match(inline, /console\.log\(value\);/);
+    assert.doesNotMatch(inline, /node:fs/);
+    const wide = document.example("N.Wide", null, rules.Ber);
+    assert.match(wide, /value\.m12\);\n\/\/ \.\.\. and 2 more\.\n/);
+    assert.doesNotMatch(wide, /value\.m13|unknownExtensions/);
+
+    // No example without data, without modules, or for a type that is not there.
+    assert.equal(document.example("N.Missing", null, rules.Ber), null);
+    assert.equal(opened(null, "02 01 05").example("N.Count", null, rules.Ber), null);
+    assert.equal(opened(explorer.sample.module, null).example("Demo.Signed", null, rules.Ber), null);
+
+    // The programs are compiled with strict settings, beside the types they use, and run.
+    const root = fileURLToPath(new URL("..", import.meta.url));
+    const folder = join(root, "test-types", "example");
+    rmSync(folder, { recursive: true, force: true });
+    try {
+        mkdirSync(join(folder, "asn1"), { recursive: true });
+        for (const file of miniber.generateTypeScript([explorer.sample.module, "N DEFINITIONS ::= BEGIN Count ::= INTEGER (0..100) END"]).files) {
+            writeFileSync(join(folder, "asn1", file.name), file.text);
+        }
+        writeFileSync(join(folder, "signed.ts"), fromFile);
+        writeFileSync(join(folder, "count.ts"), inline.replace("RequireCer", "RequireDer"));
+        writeFileSync(join(folder, "signed.der"), bytes(explorer.sample.hex));
+        // What the programs use of Node.js, in place of its types: they are not among those of the package.
+        writeFileSync(join(folder, "node.d.ts"), `declare const console: { log(...values: unknown[]): void };
+declare const Buffer: { from(text: string, encoding: "base64" | "hex"): Uint8Array };
+declare module "node:fs" {
+    export function readFileSync(path: string): Uint8Array;
+    export function readFileSync(path: string, encoding: "utf8"): string;
+}
+`);
+        writeFileSync(join(folder, "tsconfig.json"), JSON.stringify({
+            compilerOptions: {
+                target: "ES2022", module: "NodeNext", moduleResolution: "NodeNext", lib: ["ES2022"], strict: true,
+                noUnusedLocals: true, noUnusedParameters: true, exactOptionalPropertyTypes: true, rootDir: ".", outDir: "out", types: [],
+            },
+            include: ["*.ts", "asn1"],
+        }));
+        try {
+            execFileSync(process.execPath, [join(root, "node_modules", "typescript", "bin", "tsc"), "-p", join(folder, "tsconfig.json")], { cwd: root, encoding: "utf8" });
+        } catch (ex) {
+            assert.fail(`The example doesn't compile:\n${ex.stdout}`);
+        }
+        const run = name => execFileSync(process.execPath, [join(folder, "out", name)], { cwd: folder, encoding: "utf8" });
+        const signed = run("signed.js");
+        assert.match(signed, /^version: 2n\n/);
+        assert.match(signed, /subject: MiniBer demo\n/);
+        assert.match(signed, /"subject": "MiniBer demo"/);
+        assert.match(signed, /<subject>MiniBer demo<\/subject>/);
+        assert.match(signed, /\n53 bytes\n$/);
+        assert.equal(run("count.js"), "5\n5\n<Count>5</Count>\n3 bytes\n");
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
     }
 });
 

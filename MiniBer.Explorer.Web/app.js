@@ -20,6 +20,7 @@ const rules = { ber: miniber.EncodingRules.Ber, der: miniber.EncodingRules.Der, 
 
 const state = {
     dataName: "",
+    dataFile: null,      // the name of the file of the data, if it is from a file
     typeName: "",        // "" for the nodes alone
     tab: "structure",
     result: { checks: [], roots: [], json: null, xml: null },
@@ -56,6 +57,7 @@ function read(newData) {
 function setData(bytes, format, name) {
     explorer.setData(bytes, format);
     state.dataName = name;
+    state.dataFile = null;
     opened();
 }
 
@@ -70,6 +72,7 @@ async function openFiles(files, kind) {
             const read = fromFile(new Uint8Array(await file.arrayBuffer()));
             explorer.setData(read.bytes, read.format);
             state.dataName = file.name;
+            state.dataFile = file.name;
             changed = true;
         }
     }
@@ -224,8 +227,16 @@ function tabText() {
             return explorer.typeScript(state.typeName === "" ? null : state.typeName)
                 ?? (explorer.schemaError === null ? "Add ASN.1 modules to see the TypeScript types that are generated from them."
                     : `The modules can't be read: ${explorer.schemaError}`);
+        case "example":
+            return example() ?? "Open data, add ASN.1 modules and choose a type to see a TypeScript program that reads the data with the generated types.";
         default: return null;
     }
+}
+
+/** The program of the Example tab; null if there is none to write. */
+function example() {
+    return state.typeName === "" || state.result.json === null ? null
+        : explorer.example(state.typeName, state.dataFile, rules[$("rules").value]);
 }
 
 function showText() {
@@ -236,7 +247,8 @@ function showText() {
     $("structure").hidden = text !== null;
     $("text").hidden = text === null;
     $("text").textContent = text ?? "";
-    const hasText = text !== null && (state.tab === "typescript" ? explorer.schema !== null : state.result.json !== null);
+    const hasText = text !== null && (state.tab === "typescript" ? explorer.schema !== null
+        : state.tab === "example" ? example() !== null : state.result.json !== null);
     $("copy-text").hidden = !hasText;
     $("save-text").hidden = !hasText;
 }
@@ -294,7 +306,7 @@ $("copy-text").addEventListener("click", async () => {
     setTimeout(() => { $("copy-text").textContent = "Copy"; }, 1200);
 });
 $("save-text").addEventListener("click", () => {
-    const kinds = { json: ["value.json", "application/json"], xml: ["value.xml", "application/xml"], typescript: ["types.ts", "text/plain"] };
+    const kinds = { json: ["value.json", "application/json"], xml: ["value.xml", "application/xml"], typescript: ["types.ts", "text/plain"], example: ["example.ts", "text/plain"] };
     const [name, type] = kinds[state.tab];
     const link = element("a");
     link.href = URL.createObjectURL(new Blob([tabText()], { type }));

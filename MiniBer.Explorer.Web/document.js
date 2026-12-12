@@ -234,6 +234,90 @@ export class ExplorerDocument {
     }
 
     /**
+     * A small TypeScript program that uses the types "miniber generate" writes for the modules, with
+     * the data and the modules that are open: what to write to do in a program what the page shows.
+     * @param {string} typeName Module.Type.
+     * @param {string | null} dataFile The name of the file of the data; null if the data is not from a file.
+     * @param {number} rules The encoding rules chosen for the data (EncodingRules).
+     * @returns {string | null} null without data or modules, or if nothing is generated to decode that type with.
+     */
+    example(typeName, dataFile, rules) {
+        const lib = this.#lib;
+        if (this.schema === null || this.data.length === 0) {
+            return null;
+        }
+        const code = lib.generateTypeScript(this.#modules.map(m => m.text));
+        // The constant that decodes and encodes the type, as the generator writes it, and the file it is in.
+        const codec = new RegExp(`^export const ([A-Za-z_$][\\w$]*) = new miniber\\.Asn1Codec<.*>\\(schema, ${JSON.stringify(typeName).replace(/[.$]/g, "\\$&")}\\);$`, "m");
+        const file = code.files.find(f => codec.test(f.text));
+        if (file === undefined) {
+            return null;
+        }
+        const name = codec.exec(file.text)[1];
+        const members = membersOf(file.text, name);
+        const quoted = text => JSON.stringify(text);
+        const lines = [];
+        lines.push(`// A program that reads ${dataFile ?? "this data"} as ${typeName}, with the types of the TypeScript tab.`,
+            "//",
+            "// In its project, the library and the types, which are written from the modules:",
+            "//",
+            "//   npm install miniber",
+            `//   npx miniber generate ${this.moduleNames.map(m => /\s/.test(m) ? quoted(m) : m).join(" ")} --out src/asn1`,
+            "");
+        const fromFile = dataFile !== null || this.data.length > mostBytesInline;
+        if (fromFile) lines.push('import { readFileSync } from "node:fs";');
+        if (rules !== lib.EncodingRules.Ber) lines.push('import { DecodeOptions } from "miniber";');
+        lines.push(`import { ${name} } from "./asn1/${file.name.replace(/\.ts$/, ".js")}";`, "");
+
+        if (dataFile !== null && this.format.startsWith("PEM")) {
+            lines.push("// The file is PEM text: the bytes are between its BEGIN and END lines, in Base64.",
+                `const pem = /-----BEGIN [^-]+-----([^-]+)-----END/.exec(readFileSync(${quoted(dataFile)}, "utf8"));`,
+                'const data: Uint8Array = Buffer.from(pem?.[1] ?? "", "base64");');
+        } else if (dataFile !== null && this.format === "Base64") {
+            lines.push("// The file is text: the bytes in Base64.",
+                `const data: Uint8Array = Buffer.from(readFileSync(${quoted(dataFile)}, "utf8"), "base64");`);
+        } else if (dataFile !== null && this.format === "hexadecimal") {
+            lines.push("// The file is text: the bytes in hexadecimal, with spaces or other signs between them.",
+                `const text = readFileSync(${quoted(dataFile)}, "utf8").replace(/0x/gi, "").replace(/[^0-9a-f]/gi, "");`,
+                'const data: Uint8Array = Buffer.from(text, "hex");');
+        } else if (dataFile !== null) {
+            lines.push(`const data: Uint8Array = readFileSync(${quoted(dataFile)});`);
+        } else if (!fromFile) {
+            const digits = Array.from(this.data, b => b.toString(16).toUpperCase().padStart(2, "0")).join("");
+            lines.push(`const data = Uint8Array.from(${quoted(digits)}.match(/../g) ?? [], h => Number.parseInt(h, 16));`);
+        } else {
+            lines.push("// The data was not read from a file: save its bytes in one.",
+                'const data: Uint8Array = readFileSync("data.bin");');
+        }
+        lines.push("");
+
+        const rulesName = rules === lib.EncodingRules.Der ? "DER" : rules === lib.EncodingRules.Cer ? "CER" : null;
+        lines.push(`// Decode: the value of the data as ${members === null ? "a value of the type" : "an object of the interface"} ${name}${rulesName === null ? "" : `, refusing data that is not ${rulesName}`}.`,
+            "// Data that is not a value of the type throws Asn1ParseError.",
+            `const value: ${name} = ${name}.decode(data${rulesName === null ? "" : `, DecodeOptions.Require${rulesName === "DER" ? "Der" : "Cer"}`});`,
+            "");
+        if (members !== null && members.length > 0) {
+            lines.push("// Its components are properties: plain values, objects and arrays.");
+            for (const member of members.slice(0, mostMembers)) {
+                lines.push(`console.log(${quoted(member + ":")}, value.${member});`);
+            }
+            if (members.length > mostMembers) lines.push(`// ... and ${members.length - mostMembers} more.`);
+        } else {
+            lines.push("// The value is a plain one: nothing to construct.", "console.log(value);");
+        }
+        lines.push("",
+            "// The same value as JSON and as XML.",
+            `console.log(${name}.toJson(value, true));`,
+            `console.log(${name}.toXml(value, true));`,
+            "",
+            "// Encode: change the value, then write it again. DER unless other rules are asked for.",
+            `const encoded = ${name}.encode(value);`,
+            "console.log(`${encoded.length} bytes`);",
+            "");
+        return lines.join("\n");
+    }
+
+    /**
      * Decodes the data: as nodes, and with the type if one is given.
      * @param {string | null} typeName Module.Type, or null to see the nodes alone.
      * @param {number} rules The encoding rules the data is checked against (EncodingRules).
@@ -597,6 +681,26 @@ function timeText(time) {
  * @param {Uint8Array} bytes
  * @param {number} most
  */
+// No more members than these are written out one by one in the example.
+const mostMembers = 12;
+// Data no longer than this that is not from a file is written in the example; longer data is read from a file.
+const mostBytesInline = 48;
+
+/** The names of the properties of an interface the generator has written; null if the type is not an interface. */
+function membersOf(text, name) {
+    const lines = text.replace(/\r\n/g, "\n").split("\n");
+    const start = lines.indexOf(`export interface ${name} {`);
+    if (start < 0) {
+        return null;
+    }
+    const members = [];
+    for (let i = start + 1; i < lines.length && lines[i] !== "}"; i++) {
+        const member = /^ {4}([A-Za-z_$][\w$]*)\??: /.exec(lines[i]);
+        if (member !== null && member[1] !== "unknownExtensions") members.push(member[1]);
+    }
+    return members;
+}
+
 export function hex(bytes, most) {
     const shown = Math.min(bytes.length, Math.max(most, 1));
     const text = Array.from(bytes.subarray(0, shown), b => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
