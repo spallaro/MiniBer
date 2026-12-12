@@ -23,7 +23,7 @@ It works at three levels, and each one can be used on its own:
 
 With a schema parsed at run time, values can also be read with the C# `dynamic` keyword (`order.customer`): see [Decoding with a schema](https://github.com/spallaro/MiniBer/wiki/Decoding-with-a-schema) in the wiki.
 
-**JavaScript and TypeScript.** The same library is on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. This guide is about .NET; the JavaScript one is in [MiniBer.Js](MiniBer.Js/README.md), and [a chapter below](#miniber-for-javascript-and-typescript) says how the two are kept the same.
+**JavaScript and TypeScript.** The same library is on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. The guide is one for the two libraries: see [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) in the wiki.
 
 **MiniBer Explorer.** The repository also has a program to look into encoded data with the library: the structure, the bytes, the checks, JSON and XML. It is a Windows program and a web page that reads everything in the browser; see [MiniBer Explorer](#miniber-explorer).
 
@@ -58,7 +58,7 @@ Install via NuGet:
 dotnet add package MiniBer
 ```
 
-For JavaScript and TypeScript, via npm (see [MiniBer.Js](MiniBer.Js/README.md)):
+For JavaScript and TypeScript, via npm:
 
 ```bash
 npm install miniber
@@ -139,7 +139,7 @@ schema.Decode(der, "Order", MiniBer.DecodeOptions.CheckConstraints);
 
 ## Documentation
 
-The guide is in the [wiki](https://github.com/spallaro/MiniBer/wiki):
+The guide is in the [wiki](https://github.com/spallaro/MiniBer/wiki). It is one for .NET, JavaScript and TypeScript: every example is in C# and in JavaScript / TypeScript.
 
 1. [Tags, classes and nodes](https://github.com/spallaro/MiniBer/wiki/Tags,-classes-and-nodes): what a tag is, the classes, primitive and constructed nodes.
 2. [Decoding](https://github.com/spallaro/MiniBer/wiki/Decoding): bytes to nodes, the options, parts of an array.
@@ -153,17 +153,17 @@ The guide is in the [wiki](https://github.com/spallaro/MiniBer/wiki):
 10. [Encoding](https://github.com/spallaro/MiniBer/wiki/Encoding): nodes to bytes, in BER, DER or CER.
 11. [ASN.1 modules](https://github.com/spallaro/MiniBer/wiki/ASN.1-modules): what is read in an ASN.1 module, and what is not.
 12. [Decoding with a schema](https://github.com/spallaro/MiniBer/wiki/Decoding-with-a-schema): values by type and component name, with constraints.
-13. [Encoding with a schema](https://github.com/spallaro/MiniBer/wiki/Encoding-with-a-schema): values from dictionaries, JSON and XML.
-14. [Generated C# classes](https://github.com/spallaro/MiniBer/wiki/Generated-CSharp-classes): the source generator, and what it writes for each type.
-15. [Platforms, AOT and trimming](https://github.com/spallaro/MiniBer/wiki/Platforms,-AOT-and-trimming): the frameworks, Native AOT, trimming.
+13. [Encoding with a schema](https://github.com/spallaro/MiniBer/wiki/Encoding-with-a-schema): values from dictionaries and objects, JSON and XML.
+14. [Generated code](https://github.com/spallaro/MiniBer/wiki/Generated-code): C# classes from the source generator, TypeScript types from the `miniber generate` tool.
+15. [Platforms, AOT and trimming](https://github.com/spallaro/MiniBer/wiki/Platforms,-AOT-and-trimming): the .NET frameworks, Native AOT, trimming; Node.js and browsers.
 
 And also:
 
-* [API Reference](https://github.com/spallaro/MiniBer/wiki/API-Reference): the classes and their members, in tables.
+* [API Reference](https://github.com/spallaro/MiniBer/wiki/API-Reference): the classes and their members, in C# and in JavaScript / TypeScript, side by side.
 * [Upgrading](https://github.com/spallaro/MiniBer/wiki/Upgrading): from version 3 and from version 2.
 * [MiniBer Explorer](https://github.com/spallaro/MiniBer/wiki/MiniBer-Explorer): the Windows program and the web page that show what the library reads.
-* [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript): the npm package, and how the two libraries are kept the same.
-* [Building and testing](https://github.com/spallaro/MiniBer/wiki/Building-and-testing): the examples, the tests, the package, the static analysis.
+* [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript): the npm package, and how the names and the types of C# become those of JavaScript.
+* [Building and testing](https://github.com/spallaro/MiniBer/wiki/Building-and-testing): the examples, the tests, the packages, the data the two libraries are tested on.
 
 The wiki describes the latest version; the changes of each version are in the [CHANGELOG](CHANGELOG.md), and how to report a security problem in [SECURITY.md](SECURITY.md).
 
@@ -183,8 +183,8 @@ It is a page, a style sheet and two scripts, without dependencies and with nothi
 
 ## MiniBer for JavaScript and TypeScript
 
-`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as `miniber`; from 4.4.2 it has the version number of the NuGet package, and the two are released together. It is in development: it has the nodes (chapters 1 to 10 of the guide: decoding, reading values, strict DER and CER, building and encoding) the ASN.1 modules (reading them, decoding and encoding by type and component name, constraints, classes and open types), JSON and XML (JER and BASIC-XER), and TypeScript types generated from the modules, the counterpart of the generated C# classes of chapter 14. Its guide is in [MiniBer.Js/README.md](MiniBer.Js/README.md).
+`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as [`miniber`](https://www.npmjs.com/package/miniber); from 4.4.2 it has the version number of the NuGet package, and the two are released together.
 
-The two libraries are tested on the same data. `MiniBer.UnitTests/TestData/NodeVectors.txt` holds about 1,300 cases, data to decode and nodes to build, each followed by what comes of it: nodes, values, encodings in BER, DER and CER, errors with their messages. `NodeVectorTests.cs` checks the file against the .NET library, and the tests of `MiniBer.Js` (`npm test`, in its folder) against the JavaScript one. After adding cases, the .NET tests write the results again when they run with the environment variable `MINIBER_WRITE_VECTORS` set to the path of the file.
+It has everything the .NET library has: the nodes, the ASN.1 modules, JSON and XML, and TypeScript types generated from the modules in place of the generated C# classes. The guide in the wiki is for both, with every example in the two languages: [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) says how the names of one become those of the other.
 
-`MiniBer.UnitTests/TestData/SchemaVectors.txt` does the same for the modules: the RFC modules of the tests and some written for the purpose, each followed by what is read in them (types, values, classes, objects, object sets, warnings, errors), and data to decode with them, each followed by the decoded value or the error, by its encodings and by its JSON and XML forms, read back; then JSON and XML texts to read, valid and not. `SchemaVectorTests.cs` and the tests of `MiniBer.Js` check it; `MINIBER_WRITE_SCHEMA_VECTORS` writes its results again. The tests of `MiniBer.Js` also generate the TypeScript types of all those modules, compile them together with a program that uses them, and run it.
+The two libraries are tested on the same data, about 1,300 cases for the nodes and the modules of the RFCs with values to decode for the schema, so that what one makes of some bytes, the other does too: see [Building and testing](https://github.com/spallaro/MiniBer/wiki/Building-and-testing).
