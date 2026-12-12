@@ -12879,6 +12879,7 @@ xml.der: 3003800105
 |   T ::= UTF8String
 |   Pair ::= SEQUENCE { INTEGER, BOOLEAN, T, T OPTIONAL, [0] INTEGER OPTIONAL, integer [1] INTEGER OPTIONAL, named NULL }
 |   Either ::= CHOICE { INTEGER, BOOLEAN, T }
+|   One ::= SEQUENCE { T }
 | END
 diagnostics: 0
 module Old2 oid=- tags=Explicit extensible=no
@@ -12886,6 +12887,8 @@ module Old2 oid=- tags=Explicit extensible=no
     : INTEGER | Integer universal=Integer
     boolean: BOOLEAN | Boolean universal=Boolean
     t: T | Reference reference=-.T target=T
+  type One ::= SEQUENCE {  T } | Sequence universal=Sequence
+    : T | Reference reference=-.T target=T
   type Pair ::= SEQUENCE {  INTEGER, boolean BOOLEAN, t T, t2 T OPTIONAL, integer2 [0] EXPLICIT INTEGER OPTIONAL, integer [1] EXPLICIT INTEGER OPTIONAL, named NULL } | Sequence universal=Sequence
     : INTEGER | Integer universal=Integer
     boolean: BOOLEAN | Boolean universal=Boolean
@@ -12914,15 +12917,15 @@ json: {"":5,"boolean":true,"t":"a","t2":"b","named":null}
     "named": null
   }
 json.der: 300E0201050101FF0C01610C01620500
-xml: <Pair><>5</><boolean><true/></boolean><t>a</t><t2>b</t2><named/></Pair>
+xml: <Pair><INTEGER>5</INTEGER><boolean><true/></boolean><t>a</t><t2>b</t2><named/></Pair>
   <Pair>
-    <>5</>
+    <INTEGER>5</INTEGER>
     <boolean><true/></boolean>
     <t>a</t>
     <t2>b</t2>
     <named/>
   </Pair>
-xml.der: error: Invalid XML
+xml.der: 300E0201050101FF0C01610C01620500
 > decode none Pair 30 10 02 01 05 01 01 FF 0C 01 61 A0 03 02 01 07 05 00
   {
      5,
@@ -12942,15 +12945,15 @@ json: {"":5,"boolean":true,"t":"a","integer2":7,"named":null}
     "named": null
   }
 json.der: 30100201050101FF0C0161A0030201070500
-xml: <Pair><>5</><boolean><true/></boolean><t>a</t><integer2>7</integer2><named/></Pair>
+xml: <Pair><INTEGER>5</INTEGER><boolean><true/></boolean><t>a</t><integer2>7</integer2><named/></Pair>
   <Pair>
-    <>5</>
+    <INTEGER>5</INTEGER>
     <boolean><true/></boolean>
     <t>a</t>
     <integer2>7</integer2>
     <named/>
   </Pair>
-xml.der: error: Invalid XML
+xml.der: 30100201050101FF0C0161A0030201070500
 > decode none Either 01 01 FF
   boolean : TRUE
 der: 0101FF
@@ -12965,6 +12968,36 @@ xml: <Either><boolean><true/></boolean></Either>
     <boolean><true/></boolean>
   </Either>
 xml.der: 0101FF
+> decode none Either 02 01 05
+   : 5
+der: 020105
+ber: 020105
+json: {"":5}
+  {
+    "": 5
+  }
+json.der: 020105
+xml: <Either><INTEGER>5</INTEGER></Either>
+  <Either>
+    <INTEGER>5</INTEGER>
+  </Either>
+xml.der: 020105
+> decode none One 30 03 0C 01 61
+  {
+     "a"
+  }
+der: 30030C0161
+ber: 30030C0161
+json: {"":"a"}
+  {
+    "": "a"
+  }
+json.der: 30030C0161
+xml: <One><T>a</T></One>
+  <One>
+    <T>a</T>
+  </One>
+xml.der: 30030C0161
 > json none Pair {"":5,"boolean":true,"t":"a","t2":"b","integer":7,"named":null}
   {
      5,
@@ -12978,8 +13011,8 @@ der: 30130201050101FF0C01610C0162A1030201070500
 ber: 30130201050101FF0C01610C0162A1030201070500
 json: {"":5,"boolean":true,"t":"a","t2":"b","integer":7,"named":null}
 json.der: 30130201050101FF0C01610C0162A1030201070500
-xml: <Pair><>5</><boolean><true/></boolean><t>a</t><t2>b</t2><integer>7</integer><named/></Pair>
-xml.der: error: Invalid XML
+xml: <Pair><INTEGER>5</INTEGER><boolean><true/></boolean><t>a</t><t2>b</t2><integer>7</integer><named/></Pair>
+xml.der: 30130201050101FF0C01610C0162A1030201070500
 > xml none Either <Either><t>a</t></Either>
   t : "a"
 der: 0C0161
@@ -12988,3 +13021,36 @@ json: {"t":"a"}
 json.der: 0C0161
 xml: <Either><t>a</t></Either>
 xml.der: 0C0161
+> xml none Either <Either><INTEGER>5</INTEGER></Either>
+   : 5
+der: 020105
+ber: 020105
+json: {"":5}
+json.der: 020105
+xml: <Either><INTEGER>5</INTEGER></Either>
+xml.der: 020105
+> xml none Pair <Pair><INTEGER>5</INTEGER><boolean><true/></boolean><t>a</t><named/></Pair>
+  {
+     5,
+    boolean TRUE,
+    t "a",
+    named NULL
+  }
+der: 300B0201050101FF0C01610500
+ber: 300B0201050101FF0C01610500
+json: {"":5,"boolean":true,"t":"a","named":null}
+json.der: 300B0201050101FF0C01610500
+xml: <Pair><INTEGER>5</INTEGER><boolean><true/></boolean><t>a</t><named/></Pair>
+xml.der: 300B0201050101FF0C01610500
+> xml none One <One><T>a</T></One>
+  {
+     "a"
+  }
+der: 30030C0161
+ber: 30030C0161
+json: {"":"a"}
+json.der: 30030C0161
+xml: <One><T>a</T></One>
+xml.der: 30030C0161
+> xml none One <One><>a</></One>
+error: Invalid XML

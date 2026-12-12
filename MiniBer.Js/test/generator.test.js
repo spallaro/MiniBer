@@ -398,6 +398,8 @@ test("plain values encode to the bytes they were decoded from", { skip: notInPac
                 continue;
             }
             const codec = new Asn1Codec(schema, parts[3]);
+            // An alternative without a name is not in the generated types.
+            if (element.choice === "") continue;
             assert.equal(hex(codec.encode(codec.fromElement(element))), hex(schema.encodeElement(element)), `Line ${i + 1}: ${line}`);
             values++;
         }

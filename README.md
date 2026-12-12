@@ -510,7 +510,7 @@ Supported:
 
 * Types: BOOLEAN, INTEGER (named numbers), ENUMERATED, REAL, NULL, BIT STRING (named bits), OCTET STRING, OBJECT IDENTIFIER, RELATIVE-OID, character strings, time types, SEQUENCE, SET, SEQUENCE OF, SET OF, CHOICE, ANY and ANY DEFINED BY (1988), EXTERNAL, EMBEDDED PDV.
 * OPTIONAL, DEFAULT, extension markers `...` and `[[ ]]` groups, `COMPONENTS OF`, `EXTENSIBILITY IMPLIED`.
-* Components without a name (1988 syntax, `SEQUENCE { INTEGER, BOOLEAN, Time }`): the first one of a type has the empty name, `""`; the others take the name of their type with a small initial (`boolean`, `time`), and a number when another component has that name (`time2`). So each can be found in an element and given in a dictionary.
+* Components without a name (1988 syntax, `SEQUENCE { INTEGER, BOOLEAN, Time }`): the first one of a type has the empty name, `""`; the others take the name of their type with a small initial (`boolean`, `time`), and a number when another component has that name (`time2`). So each can be found in an element and given in a dictionary. In XML the one with the empty name is the element named after its type (`<INTEGER>5</INTEGER>`), as an element can't be without a name.
 * Tags: `[n]`, `[APPLICATION n]`, `[UNIVERSAL n]`, `[PRIVATE n]` with `EXPLICIT`/`IMPLICIT`, module default `EXPLICIT`/`IMPLICIT`/`AUTOMATIC TAGS` (tags on untagged CHOICE and ANY stay explicit, X.680 31.2.7).
 * `IMPORTS` between the given modules, also of a name the other module imports in turn (`Asn1Module.Imports` names the module that defines it), and from a module named differently but with the same identifier (`FROM PKIX-CommonTypes { ... id-mod-pkixCommon-02(57) }` is from `PKIX-CommonTypes-2009`, which has that identifier), `Module.Type` and `Module.value` references; local definitions take precedence over built-in names (e.g. PKIX redefines `UTF8String`).
 * Value assignments: `OBJECT IDENTIFIER` values (including references to other values and well-known names like `iso`, `member-body`) and `INTEGER` values are resolved.
@@ -1007,7 +1007,7 @@ A required SEQUENCE OF or SET OF (`Items`) starts as an empty list, so `Items = 
 | CHOICE | `sealed partial class` with `Choice` (an enum of the alternatives) and a nullable property per alternative: setting one chooses it |
 | SEQUENCE OF, SET OF | `List<T>` |
 | ENUMERATED | `enum : long` |
-| BIT STRING with named bits | `[Flags] enum : ulong` (other bits are not kept) |
+| BIT STRING with named bits | `[Flags] enum : ulong`; a bit that is set and has no name is kept as its value (`(Rights)(1UL << 5)`), if it is one of the first 64 |
 | BOOLEAN, NULL | `bool`, `Asn1Null` |
 | INTEGER | `int` or `long` when a range constraint fits (also with value references, e.g. `(0..maxInt)`), otherwise `BigInteger`: `id INTEGER (0..4294967295)` is `long`, `quantity INTEGER (1..1000)` is `int` |
 | OCTET STRING, BIT STRING | `byte[]`, `BitString` |

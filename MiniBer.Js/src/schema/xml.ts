@@ -294,6 +294,14 @@ export function parseXml(xml: string): XmlElement {
  * The element name of a type (X.693 8.1 and X.680 table 5): the name of the type it is or refers to,
  * or the name of the built-in type, with an underscore for the space.
  */
+/**
+ * The element name of a component: its name. The one component of a type that has none (1988) can't be
+ * an element without a name: it is named after its type, as a value that stands alone.
+ */
+function xmlNameOfNamed(name: string, type: Asn1Type): string {
+    return name.length > 0 ? name : xmlNameOf(type);
+}
+
 function xmlNameOf(type: Asn1Type): string {
     if (type.name !== null) {
         return type.name;
@@ -395,7 +403,7 @@ function writeValue(e: Asn1Element, indented: boolean, level: number): [string, 
             let any = false;
             for (const field of e.fields) {
                 if (field.isDefault) continue;
-                out += indent(indented, level) + writeElement(field.name, field, indented, level);
+                out += indent(indented, level) + writeElement(xmlNameOfNamed(field.name, field.type), field, indented, level);
                 any = true;
             }
             return [out, any];
@@ -448,7 +456,7 @@ function writeValue(e: Asn1Element, indented: boolean, level: number): [string, 
             break;
     }
     if (e.kind === Asn1TypeKind.Choice && e.choice !== null && e.chosen !== null) {
-        return [indent(indented, level) + writeElement(e.choice, e.chosen, indented, level), true];
+        return [indent(indented, level) + writeElement(xmlNameOfNamed(e.choice, e.chosen.type), e.chosen, indented, level), true];
     }
     if (e.kind === Asn1TypeKind.OctetString && e.definedValue === null) {
         return [compactHex(e.bytes), false];
@@ -685,13 +693,13 @@ class XmlToValues {
         const fromTable: [Asn1Component, XmlElement][] = [];
         for (const child of element.elements()) {
             const name = child.name;
-            const component = t.components.find(c => c.name === name);
+            const component = t.components.find(c => xmlNameOfNamed(c.name, c.type) === name);
             if (component === undefined) {
                 // A component of a later version of an extensible type: nothing to read it with.
                 if (t.isExtensible) continue;
                 throw xmlError(child, path, `<${unquoted(name)}> is not a component of ${t}`);
             }
-            if (fields.has(name) || fromTable.some(f => f[0] === component)) {
+            if (fields.has(component.name) || fromTable.some(f => f[0] === component)) {
                 throw xmlError(child, path, `<${name}> is repeated`);
             }
             if (tableOfComponent(component.type).open !== null) {
@@ -699,7 +707,7 @@ class XmlToValues {
                 fromTable.push([component, child]);
                 continue;
             }
-            fields.set(name, this.read(child, component.type, `${path}.${name}`, depth + 1));
+            fields.set(component.name, this.read(child, component.type, `${path}.${name}`, depth + 1));
         }
         for (const [component, child] of fromTable) {
             const { open, shape } = tableOfComponent(component.type);
@@ -750,7 +758,7 @@ class XmlToValues {
                 if (name !== "NULL") throw xmlError(element, path, "<NULL/> expected");
                 return null;
             case Asn1TypeKind.Choice: {
-                const alternative = t.components.find(c => c.name === name);
+                const alternative = t.components.find(c => xmlNameOfNamed(c.name, c.type) === name);
                 if (alternative === undefined) {
                     throw xmlError(element, path, `<${unquoted(name)}> is not an alternative of ${t}`);
                 }

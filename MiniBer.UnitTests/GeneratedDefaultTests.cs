@@ -58,6 +58,24 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void BitsWithoutAName_AreKept()
+        {
+            // Bits 0 and 5: bit 5 has no name in Rights.
+            var more = Rights.Read | (Rights)(1UL << 5);
+            var entry = new Entry { Id = 5, Rights = more, Note = "x" };
+
+            byte[] data = entry.Encode();
+            StringAssert.Contains(Hex(data).Replace(" ", ""), "020284");    // 2 unused bits, 1000 01
+            Assert.AreEqual(more, Entry.Decode(data).Rights);
+            Assert.AreEqual(Hex(data), Hex(Entry.Decode(data).Encode()));
+
+            // Named bits alone are written as before, without the zero bits at the end.
+            var named = new Entry { Id = 5, Rights = Rights.Write, Note = "x" };
+            StringAssert.Contains(Hex(named.Encode()).Replace(" ", ""), "020640");
+            Assert.AreEqual((Rights)(1UL << 63), Entry.Decode(new Entry { Id = 5, Rights = (Rights)(1UL << 63), Note = "x" }.Encode()).Rights);
+        }
+
+        [TestMethod]
         public void ValuesEqualToTheDefault_AreNotEncoded()
         {
             var entry = new Entry

@@ -18,6 +18,8 @@
 
 ### Fixed
 
+- XML of a component without a name (1988 syntax): `ToXml` wrote an element without a name, `<>5</>`, which is not XML and could not be read back. The element is now named after the type of the component (`<INTEGER>5</INTEGER>`, `<Time>...</Time>`), and `FromXml` reads it; the same for an alternative without a name of a CHOICE.
+- Generated classes: a BIT STRING with named bits lost the bits that are set and have no name. They are kept in the `[Flags]` enum as their values, for the first 64 bits, and written back.
 - In the repository, not in the packages: MiniBer Explorer for Windows stopped with an error on a value with a REAL that is not a number. The value is shown, and a check says that JSON and XML can't be written.
 
 ## 4.4.2

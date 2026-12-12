@@ -549,7 +549,7 @@ namespace MiniBer.Generator
             ValueKind.OctetText => $"global::{"{ns}"}.{Holder}.TextFromOctets({e}.Bytes, {type.Universal})",
             ValueKind.Class => $"{type.Name}.FromElement({e})",
             ValueKind.Enum => $"({type.Name}){e}.Int64",
-            ValueKind.Flags => $"{BitsHelper(type.Decl!)}.FromNames({e}.NamedBits)",
+            ValueKind.Flags => $"{BitsHelper(type.Decl!)}.From({e})",
             ValueKind.List => $"global::System.Linq.Enumerable.ToList(global::System.Linq.Enumerable.Select({e}.Items, x{depth} => {FromElement($"x{depth}", type.Element!, depth + 1)}))",
             _ => throw new InvalidOperationException(type.Kind.ToString()),
         };
@@ -562,7 +562,7 @@ namespace MiniBer.Generator
             ValueKind.OctetText => $"global::{"{ns}"}.{Holder}.OctetsFromText({v}, {type.Universal})",
             ValueKind.Class => $"{v}.ToValue()",
             ValueKind.Enum => $"(long){v}",
-            ValueKind.Flags => $"{BitsHelper(type.Decl!)}.ToNames({v})",
+            ValueKind.Flags => $"{BitsHelper(type.Decl!)}.ToValue({v})",
             ValueKind.List => $"global::System.Linq.Enumerable.ToList(global::System.Linq.Enumerable.Select({v}, x{depth} => (object?){ToValue($"x{depth}", type.Element!, depth + 1)}))",
             _ => $"(object){v}",
         };
@@ -711,6 +711,30 @@ namespace MiniBer.Generator
                         w.Line($"if ((value & {decl.FullName}.{cs}) != 0) names.Add({Names.Literal(asn)});");
                     }
                     w.Line("return names;");
+                    w.Close();
+                    w.Line();
+                    // A bit that is set and has no name is kept too, when it is one of the first 64.
+                    w.Open($"internal static {decl.FullName} From(global::MiniBer.Schema.Asn1Element element)");
+                    w.Line("var value = (ulong)FromNames(element.NamedBits);");
+                    w.Open("if (element.Value is global::MiniBer.BitString bits)");
+                    w.Open("for (int i = 0; i < bits.Length && i < 64; i++)");
+                    w.Line("if (bits[i]) value |= 1UL << i;");
+                    w.Close();
+                    w.Close();
+                    w.Line($"return ({decl.FullName})value;");
+                    w.Close();
+                    w.Line();
+                    // Names alone are what the schema takes for named bits; with other bits, the bits themselves.
+                    string named = string.Join(" | ", decl.Items.Select(i => $"{decl.FullName}.{i.CsName}"));
+                    w.Open($"internal static object ToValue({decl.FullName} value)");
+                    w.Line($"if ((value & ~({named})) == 0) return ToNames(value);");
+                    w.Line("int length = 64;");
+                    w.Line("while (((ulong)value & (1UL << (length - 1))) == 0) length--;");
+                    w.Line("var bytes = new byte[(length + 7) / 8];");
+                    w.Open("for (int i = 0; i < length; i++)");
+                    w.Line("if (((ulong)value & (1UL << i)) != 0) bytes[i / 8] |= (byte)(0x80 >> (i % 8));");
+                    w.Close();
+                    w.Line("return new global::MiniBer.BitString(bytes, bytes.Length * 8 - length);");
                     w.Close();
                     w.Close();
                     break;

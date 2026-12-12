@@ -133,6 +133,14 @@ namespace MiniBer.Schema
         /// The element name of a type (X.693 8.1 and X.680 table 5): the name of the type it is or
         /// refers to, or the name of the built-in type, with an underscore for the space.
         /// </summary>
+        private static string XmlNameOf(Asn1Component component) => XmlNameOf(component.Name, component.Type);
+
+        /// <summary>
+        /// The element name of a component: its name. The one component of a type that has none (1988)
+        /// can't be an element without a name: it is named after its type, as a value that stands alone.
+        /// </summary>
+        private static string XmlNameOf(string name, Asn1Type type) => name.Length > 0 ? name : XmlNameOf(type);
+
         private static string XmlNameOf(Asn1Type type)
         {
             if (type.Name != null)
@@ -256,7 +264,7 @@ namespace MiniBer.Schema
                     {
                         if (field.IsDefault) continue;
                         XmlIndent(sb, indented, level);
-                        WriteXmlElement(sb, field.Name, field, field.Type, indented, level);
+                        WriteXmlElement(sb, XmlNameOf(field.Name, field.Type), field, field.Type, indented, level);
                         any = true;
                     }
                     return any;
@@ -291,7 +299,7 @@ namespace MiniBer.Schema
                 }
                 case Asn1TypeKind.Choice when e.Choice != null && e.Chosen != null:
                     XmlIndent(sb, indented, level);
-                    WriteXmlElement(sb, e.Choice, e.Chosen, e.Chosen.Type, indented, level);
+                    WriteXmlElement(sb, XmlNameOf(e.Choice, e.Chosen.Type), e.Chosen, e.Chosen.Type, indented, level);
                     return true;
                 case Asn1TypeKind.Boolean:
                     sb.Append(e.Boolean ? "<true/>" : "<false/>");
@@ -450,14 +458,14 @@ namespace MiniBer.Schema
                     foreach (var child in element.Elements())
                     {
                         string name = child.Name.LocalName;
-                        var component = t.Components.FirstOrDefault(c => c.Name == name);
+                        var component = t.Components.FirstOrDefault(c => XmlNameOf(c) == name);
                         if (component == null)
                         {
                             // A component of a later version of an extensible type: nothing to read it with.
                             if (t.IsExtensible) continue;
                             throw XmlError(child, path, $"<{name.ForMessage().Trim('"')}> is not a component of {t}");
                         }
-                        if (fields.ContainsKey(name) || fromTable?.Any(f => f.Key == component) == true)
+                        if (fields.ContainsKey(component.Name) || fromTable?.Any(f => f.Key == component) == true)
                         {
                             throw XmlError(child, path, $"<{name}> is repeated");
                         }
@@ -467,7 +475,7 @@ namespace MiniBer.Schema
                             (fromTable ??= []).Add(new KeyValuePair<Asn1Component, XElement>(component, child));
                             continue;
                         }
-                        fields[name] = XmlToValue(child, component.Type, $"{path}.{name}", depth + 1);
+                        fields[component.Name] = XmlToValue(child, component.Type, $"{path}.{name}", depth + 1);
                     }
                     foreach (var pending in fromTable ?? [])
                     {
@@ -632,7 +640,7 @@ namespace MiniBer.Schema
                     return name == "NULL" ? Asn1Null.Value : throw XmlError(element, path, "<NULL/> expected");
                 case Asn1TypeKind.Choice:
                 {
-                    var alternative = t.Components.FirstOrDefault(c => c.Name == name)
+                    var alternative = t.Components.FirstOrDefault(c => XmlNameOf(c) == name)
                         ?? throw XmlError(element, path, $"<{name.ForMessage().Trim('"')}> is not an alternative of {t}");
                     return new Asn1Choice(alternative.Name, XmlToValue(element, alternative.Type, $"{path}.{alternative.Name}", depth + 1));
                 }
