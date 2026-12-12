@@ -7,8 +7,9 @@
     <TargetFramework>net10.0-windows</TargetFramework>
     <UseWPF>true</UseWPF>
     <LangVersion>latest</LangVersion>
-    <!-- The version of the program, shown in its About window: its own, not that of the library. -->
-    <Version>0.1.0</Version>
+    <!-- The version of the program, shown in its About window: that of the library, read from its project,
+         so that the two are always the same. -->
+    <Version>$([System.Text.RegularExpressions.Regex]::Match($([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)..\MiniBer\MiniBer.csproj')), '&lt;Version&gt;(.*?)&lt;/Version&gt;').Groups[1].Value)</Version>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <IsPackable>false</IsPackable>
