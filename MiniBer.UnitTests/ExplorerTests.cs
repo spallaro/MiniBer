@@ -707,6 +707,125 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(0, document.ModuleNames.Count);
             Assert.ThrowsException<ArgumentNullException>(() => document.SetData(null!, ""));
         }
+
+        // ---------------------------------------------------------------
+        // Contents read as nodes, when asked.
+        // ---------------------------------------------------------------
+
+        // A SEQUENCE of: an OCTET STRING that holds a SEQUENCE with an INTEGER and an OCTET STRING
+        // that holds an INTEGER; a BIT STRING that holds a SEQUENCE; an OCTET STRING of text; and
+        // a BIT STRING under the tag [0], that holds a SEQUENCE.
+        private const string Wrapped =
+            "30 23 " +
+            "04 0A 30 08 02 01 05 04 03 02 01 07 " +
+            "03 06 00 30 03 02 01 01 " +
+            "04 05 68 65 6C 6C 6F " +
+            "80 06 00 30 03 02 01 02";
+
+        // Where the values that hold an encoding are in it.
+        private static readonly int[] WrappedOffsets = [2, 14, 29];
+
+        private static TreeItem RowAt(DecodeResult result, int offset) => All(result.Roots).First(r => r.Offset == offset);
+
+        [TestMethod]
+        public void Contents_AreReadAsNodes_OnlyWhenAsked()
+        {
+            var document = new ExplorerDocument();
+            Assert.IsTrue(InputReader.TryFromText(Wrapped, out byte[] bytes, out string format));
+            document.SetData(bytes, format);
+
+            var result = document.Decode(null, EncodingRules.Ber);
+            Assert.AreEqual(5, All(result.Roots).Count());
+            Assert.IsFalse(All(result.Roots).Any(r => r.ContentsRead));
+            // A constructed value has its nodes already.
+            Assert.IsFalse(result.Roots[0].CanReadContents);
+            Assert.IsFalse(document.ReadContents(result.Roots[0]));
+
+            var octets = RowAt(result, 2);
+            Assert.IsTrue(octets.CanReadContents);
+            Assert.IsTrue(document.ReadContents(octets));
+            Assert.IsTrue(octets.ContentsRead);
+            Assert.AreEqual(4, octets.Children.Single().Offset);
+
+            // The rows given afterwards have the nodes too, with the offsets they have in the data.
+            result = document.Decode(null, EncodingRules.Der);
+            octets = RowAt(result, 2);
+            Assert.IsTrue(octets.ContentsRead);
+            Assert.IsFalse(octets.CanReadContents);
+            Assert.AreEqual("contents as nodes", octets.TypeText);
+            Assert.AreEqual("Read as nodes, as asked", octets.Details.Single(d => d.Key == "Contents").Value);
+            var sequence = octets.Children.Single();
+            Assert.AreEqual("SEQUENCE", sequence.Name);
+            Assert.AreEqual("4 2 8", $"{sequence.Offset} {sequence.HeaderLength} {sequence.Length}");
+            Assert.AreEqual("6 9", string.Join(" ", sequence.Children.Select(c => c.Offset)));
+            Assert.AreEqual("6", sequence.Children[0].Details.Single(d => d.Key == "Offset").Value);
+
+            // Also inside what was read this way.
+            Assert.IsTrue(document.ReadContents(RowAt(result, 9)));
+            result = document.Decode(null, EncodingRules.Ber);
+            var integer = RowAt(result, 9).Children.Single();
+            Assert.AreEqual("11 INTEGER 7", $"{integer.Offset} {integer.Name} {integer.ValueText}");
+            Assert.AreSame(integer, ExplorerDocument.FindAt(result.Roots, 13));
+            Assert.AreEqual(4, ExplorerDocument.PathTo(result.Roots, integer).Count);
+
+            // A BIT STRING holds an encoding after the octet of the unused bits.
+            Assert.IsTrue(document.ReadContents(RowAt(result, 14)));
+            var bits = RowAt(result, 14);
+            Assert.AreEqual(17, bits.Children.Single().Offset);
+            StringAssert.Contains(bits.Details.Single(d => d.Key == "Contents").Value, "unused bits");
+            // Under another tag it is not known to be one: the octet is passed over if it must be.
+            var tagged = RowAt(result, 29);
+            Assert.AreEqual("primitive", tagged.TypeText);
+            Assert.IsTrue(document.ReadContents(tagged));
+            Assert.AreEqual(32, tagged.Children.Single().Offset);
+            Assert.AreEqual("primitive, contents as nodes", tagged.TypeText);
+
+            // Contents that are not nodes: the row is left as it is, and nothing is kept.
+            var text = RowAt(result, 22);
+            Assert.IsTrue(text.CanReadContents);
+            Assert.IsFalse(document.ReadContents(text));
+            Assert.AreEqual(0, text.Children.Count);
+            Assert.IsFalse(text.ContentsRead);
+            Assert.IsFalse(RowAt(document.Decode(null, EncodingRules.Ber), 22).ContentsRead);
+
+            // Taken back: the value with its bytes alone, and so what was read inside it.
+            document.CloseContents(RowAt(result, 2));
+            result = document.Decode(null, EncodingRules.Ber);
+            Assert.AreEqual(0, RowAt(result, 2).Children.Count);
+            Assert.IsFalse(All(result.Roots).Any(r => r.Offset == 9));
+            Assert.IsTrue(RowAt(result, 14).ContentsRead);
+
+            // Other data: nothing of what was asked for the data before.
+            document.SetData(bytes, format);
+            Assert.IsFalse(All(document.Decode(null, EncodingRules.Ber).Roots).Any(r => r.ContentsRead));
+        }
+
+        [TestMethod]
+        public void Contents_AreReadAsNodes_AlsoWithAType()
+        {
+            var document = new ExplorerDocument();
+            document.AddModule("Wrapped.asn",
+                "Wrapped DEFINITIONS ::= BEGIN T ::= SEQUENCE { a OCTET STRING, b BIT STRING, c OCTET STRING, d [0] IMPLICIT BIT STRING } END");
+            Assert.IsTrue(InputReader.TryFromText(Wrapped, out byte[] bytes, out string format));
+            document.SetData(bytes, format);
+
+            var result = document.Decode("Wrapped.T", EncodingRules.Der);
+            Assert.IsTrue(result.Checks.All(c => c.Passed));
+            foreach (int offset in WrappedOffsets) Assert.IsTrue(document.ReadContents(RowAt(result, offset)));
+            Assert.IsFalse(document.ReadContents(RowAt(result, 22)));
+
+            result = document.Decode("Wrapped.T", EncodingRules.Der);
+            Assert.AreEqual("a b c d", string.Join(" ", result.Roots[0].Children.Select(c => c.Name)));
+            Assert.AreEqual("OCTET STRING, contents as nodes", RowAt(result, 2).TypeText);
+            Assert.AreEqual("4 17 32", string.Join(" ", WrappedOffsets.Select(o => RowAt(result, o).Children.Single().Offset)));
+            Assert.AreEqual("SEQUENCE", RowAt(result, 32).Name);
+            // The value is the one of the type all the same.
+            Assert.IsNotNull(result.Json);
+
+            // And without the type the same values are still read.
+            result = document.Decode(null, EncodingRules.Der);
+            Assert.AreEqual(3, All(result.Roots).Count(r => r.ContentsRead));
+        }
     }
 }
 #endif

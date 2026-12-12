@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- MiniBer Explorer, the Windows program and the web page (in the repository, not in the packages): the contents of a primitive value can be read as nodes, when asked. Some values hold a whole encoding, as the OCTET STRING of an X.509 extension and the BIT STRING of a public key do: *Read contents as nodes* (Ctrl+R in the program, a button beside the selected value in the page) shows the nodes inside the row, with their bytes marked like the others. Nothing is read this way unless asked, and what was read can be taken back.
+
 ### Changed
 
 - Generated classes: `Decode` throws `Asn1ParseException` when a BIT STRING with named bits has a bit set after the first 64, which its `[Flags]` enum can't hold. Before, the bit was lost without a word.

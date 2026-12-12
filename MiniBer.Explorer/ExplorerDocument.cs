@@ -20,6 +20,9 @@ namespace MiniBer.Explorer
 
         private readonly List<KeyValuePair<string, string>> modules = [];
 
+        // The offsets of the values whose contents were asked to be read as nodes.
+        private readonly HashSet<int> contentsRead = [];
+
         /// <summary>The encoded bytes.</summary>
         public byte[] Data { get; private set; } = [];
 
@@ -44,6 +47,7 @@ namespace MiniBer.Explorer
             ArgumentNullException.ThrowIfNull(data);
             Data = data;
             Format = format;
+            contentsRead.Clear();
         }
 
         public void AddModule(string name, string text)
@@ -191,9 +195,88 @@ namespace MiniBer.Explorer
             }
             else
             {
-                result.Roots.AddRange(nodes.Select(ItemOf));
+                result.Roots.AddRange(nodes.Select(n => ItemOf(n)));
             }
+            ReadAskedContents(result.Roots);
             return result;
+        }
+
+        // ---------------------------------------------------------------
+        // Contents read as nodes, when asked.
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Reads the contents of a primitive value as nodes, and shows them inside its row: some
+        /// values carry a whole encoding, as the OCTET STRING of an X.509 extension does. Nothing
+        /// is read this way unless asked. What was asked is kept until other data is set: the
+        /// rows that <see cref="Decode"/> gives afterwards have these nodes too.
+        /// </summary>
+        /// <param name="item">A row whose <see cref="TreeItem.CanReadContents"/> is true.</param>
+        /// <returns>False if the contents are not nodes: the row is left as it is.</returns>
+        public bool ReadContents(TreeItem item)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            if (!item.CanReadContents || !AddContents(item)) return false;
+            contentsRead.Add(item.Offset);
+            return true;
+        }
+
+        /// <summary>
+        /// Takes back <see cref="ReadContents"/>: the rows that <see cref="Decode"/> gives
+        /// afterwards show the value with its bytes alone.
+        /// </summary>
+        public void CloseContents(TreeItem item)
+        {
+            ArgumentNullException.ThrowIfNull(item);
+            contentsRead.Remove(item.Offset);
+        }
+
+        // The nodes of the values that were asked for, also inside other nodes read this way.
+        private void ReadAskedContents(List<TreeItem> items)
+        {
+            foreach (var item in items)
+            {
+                if (item.CanReadContents && contentsRead.Contains(item.Offset)) AddContents(item);
+                ReadAskedContents(item.Children);
+            }
+        }
+
+        private bool AddContents(TreeItem item)
+        {
+            int start = item.Offset + item.HeaderLength;
+            // A BIT STRING holds an encoding after the octet of the unused bits, which is zero.
+            // Without a type, a BIT STRING under another tag is not known to be one: it is tried
+            // both ways.
+            var nodes = item.IsBitString ? null : ContentsNodes(start, item.Length);
+            int skipped = 0;
+            if (nodes == null && item.Length > 1 && Data[start] == 0)
+            {
+                nodes = ContentsNodes(start + 1, item.Length - 1);
+                skipped = 1;
+            }
+            if (nodes == null) return false;
+
+            foreach (var node in nodes) item.Children.Add(ItemOf(node, start + skipped));
+            item.ContentsRead = true;
+            item.TypeText = item.TypeText.Length > 0 ? item.TypeText + ", contents as nodes" : "contents as nodes";
+            item.Details.Add(new("Contents", skipped == 0
+                ? "Read as nodes, as asked"
+                : "Read as nodes, as asked, after the octet of the unused bits"));
+            return true;
+        }
+
+        // The nodes that some bytes of the data are, all of them; null if they are not nodes.
+        private Nodes? ContentsNodes(int start, int length)
+        {
+            try
+            {
+                var nodes = Decoder.Decode(Data.AsSpan(start, length).ToArray());
+                return nodes.Count > 0 ? nodes : null;
+            }
+            catch (Exception ex) when (ex is Asn1ParseException or UnexpectedEndOfStreamException)
+            {
+                return null;
+            }
         }
 
         /// <summary>
@@ -327,13 +410,15 @@ namespace MiniBer.Explorer
                 Offset = node?.Offset ?? -1,
                 HeaderLength = node != null ? HeaderLength(node) : 0,
                 Length = node?.Length ?? 0,
+                IsPrimitive = node != null && !node.IsConstructed,
+                IsBitString = element.Kind == Asn1TypeKind.BitString,
             };
             item.Details.Add(new("Name", item.Name));
             item.Details.Add(new("Type", Shorten(element.Type.ToString(), 200)));
             if (value.Length > 0) item.Details.Add(new("Value", value));
             if (node != null)
             {
-                AddNodeDetails(item, node);
+                AddNodeDetails(item, node, 0);
             }
             else
             {
@@ -406,7 +491,9 @@ namespace MiniBer.Explorer
         // Rows from the nodes alone, without a type.
         // ---------------------------------------------------------------
 
-        private static TreeItem ItemOf(Node node)
+        // Nodes read in the contents of a value say where they are in those contents: shift is
+        // where the contents are in the data.
+        private static TreeItem ItemOf(Node node, int shift = 0)
         {
             string type = node.Class == Classes.Universal ? Keyword((UniversalTypes)node.TagNumber) : node.Tag.ToString();
             string value = ValueOf(node, DetailLength);
@@ -415,16 +502,18 @@ namespace MiniBer.Explorer
                 Name = type,
                 TypeText = node.Class == Classes.Universal ? "" : (node.IsConstructed ? "constructed" : "primitive"),
                 ValueText = OneLine(ValueOf(node, RowLength)),
-                Offset = node.Offset,
+                Offset = node.Offset + shift,
                 HeaderLength = HeaderLength(node),
                 Length = node.Length,
+                IsPrimitive = !node.IsConstructed,
+                IsBitString = node.Class == Classes.Universal && node.TagNumber == (int)UniversalTypes.BitString,
             };
             item.Details.Add(new("Type", type));
             if (value.Length > 0) item.Details.Add(new("Value", value));
-            AddNodeDetails(item, node);
+            AddNodeDetails(item, node, shift);
             if (node.Nodes != null)
             {
-                foreach (var inner in node.Nodes) item.Children.Add(ItemOf(inner));
+                foreach (var inner in node.Nodes) item.Children.Add(ItemOf(inner, shift));
             }
             return item;
         }
@@ -494,10 +583,10 @@ namespace MiniBer.Explorer
 
         private static int HeaderLength(Node node) => (node.IdentifierOctets?.Count ?? 0) + (node.LengthOctets?.Count ?? 0);
 
-        private static void AddNodeDetails(TreeItem item, Node node)
+        private static void AddNodeDetails(TreeItem item, Node node, int shift)
         {
             item.Details.Add(new("Tag", $"{node.Tag}, {(node.IsConstructed ? "constructed" : "primitive")}"));
-            item.Details.Add(new("Offset", node.Offset.ToString(CultureInfo.InvariantCulture)));
+            item.Details.Add(new("Offset", (node.Offset + shift).ToString(CultureInfo.InvariantCulture)));
             byte[] header = [.. node.IdentifierOctets ?? [], .. node.LengthOctets ?? []];
             item.Details.Add(new("Header", Hex(header, 0, header.Length, 16)));
             item.Details.Add(new("Length", node.IndefiniteLength

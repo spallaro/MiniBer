@@ -65,6 +65,10 @@
         <aside>
             <h2>Selected value</h2>
             <dl id="details"></dl>
+            <p id="contents-box" hidden>
+                <button type="button" id="contents" title="Some values hold a whole encoding, as the OCTET STRING of an X.509 extension does: this reads the contents of the selected value as nodes, if they are">Read contents as nodes</button>
+                <span id="contents-note" class="bad" hidden>The contents of this value are not encoded nodes.</span>
+            </p>
             <h2>Checks</h2>
             <ul id="checks"></ul>
         </aside>

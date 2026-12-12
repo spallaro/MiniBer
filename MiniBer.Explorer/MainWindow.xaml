@@ -67,6 +67,8 @@
                 <MenuItem x:Name="CopyValueItem" Header="Copy _value" InputGestureText="Ctrl+C" Click="OnCopyValue" />
                 <MenuItem x:Name="CopyBytesItem" Header="Copy _bytes as hexadecimal" InputGestureText="Ctrl+Shift+C" Click="OnCopyBytes" />
                 <MenuItem x:Name="CopyContentsItem" Header="Copy _contents as hexadecimal" Click="OnCopyContents" />
+                <Separator />
+                <MenuItem x:Name="ContentsItem" Header="Read contents as _nodes" InputGestureText="Ctrl+R" Click="OnContents" />
             </MenuItem>
             <MenuItem Header="_View">
                 <MenuItem Header="_Expand all" Click="OnExpandAll" />
@@ -150,10 +152,11 @@
                             <TreeView x:Name="Tree" SelectedItemChanged="OnSelected" BorderThickness="0"
                                       ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                                 <TreeView.ContextMenu>
-                                    <ContextMenu>
+                                    <ContextMenu Opened="OnTreeMenuOpened">
                                         <MenuItem Header="Copy value" Click="OnCopyValue" />
                                         <MenuItem Header="Copy bytes as hexadecimal" Click="OnCopyBytes" />
                                         <MenuItem Header="Copy contents as hexadecimal" Click="OnCopyContents" />
+                                        <MenuItem x:Name="ContentsMenuItem" Header="Read contents as nodes" Click="OnContents" />
                                         <Separator />
                                         <MenuItem Header="Expand all" Click="OnExpandAll" />
                                         <MenuItem Header="Collapse all" Click="OnCollapseAll" />

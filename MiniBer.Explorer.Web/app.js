@@ -7,7 +7,7 @@
 // The page: what the document reads is put on it, and what is done on it changes the document.
 
 import * as miniber from "miniber";
-import { ExplorerDocument, all, findAt, fromFile, pathTo, sample, tryFromText } from "./document.js";
+import { ExplorerDocument, all, canReadContents, findAt, fromFile, pathTo, sample, tryFromText } from "./document.js";
 
 // More bytes than these are read, but not all written in the page.
 const shownBytes = 16 * 1024;
@@ -169,6 +169,9 @@ function showSelection() {
     const item = state.selected;
     $("details").replaceChildren(...(item === null ? [] : item.details.flatMap(
         ([name, value]) => [element("dt", "", name), element("dd", "", value)])));
+    $("contents-box").hidden = item === null || !(item.contentsRead || canReadContents(item));
+    $("contents").textContent = item?.contentsRead ? "Show contents as bytes" : "Read contents as nodes";
+    $("contents-note").hidden = true;
 
     for (const byte of state.marked) byte.className = "";
     state.marked = [];
@@ -356,6 +359,48 @@ function toggle(item) {
     else state.open.add(item);
     showTree();
 }
+
+// Where each row is: the places of the rows it is inside of, and its own. Reading the contents
+// of a value as nodes gives new rows for the same values: this is how one is found again.
+function places(items, prefix = "", into = new Map()) {
+    items.forEach((item, index) => {
+        into.set(item, prefix + index);
+        places(item.children, prefix + index + ".", into);
+    });
+    return into;
+}
+
+// Nothing is read this way unless asked: bytes that are not an encoding can look like one.
+$("contents").addEventListener("click", () => {
+    const item = state.selected;
+    if (item === null) return;
+    if (item.contentsRead) {
+        explorer.closeContents(item);
+    } else if (!explorer.readContents(item)) {
+        $("contents-note").hidden = false;
+        return;
+    }
+    const before = places(state.result.roots);
+    const open = new Set([...state.open].map(row => before.get(row)));
+    const selected = before.get(item);
+
+    state.result = explorer.decode(state.typeName === "" ? null : state.typeName, rules[$("rules").value]);
+    state.open = new Set();
+    state.selected = state.result.roots[0] ?? null;
+    for (const [row, place] of places(state.result.roots)) {
+        if (open.has(place)) state.open.add(row);
+        if (place === selected) state.selected = row;
+    }
+    // The nodes that were read are shown, all of them.
+    if (state.selected?.contentsRead) {
+        for (const row of all([state.selected])) state.open.add(row);
+    }
+    showTree();
+    showSelection();
+    showChecks();
+    showStatus();
+    $("tree").focus();
+});
 
 // The bytes: a click selects the value the byte belongs to.
 $("hex").addEventListener("click", event => {

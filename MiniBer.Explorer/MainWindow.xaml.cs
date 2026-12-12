@@ -491,6 +491,40 @@ namespace MiniBer.Explorer
             CopyValueItem.IsEnabled = SelectedValue() != null;
             CopyBytesItem.IsEnabled = SelectedHex(true) != null;
             CopyContentsItem.IsEnabled = SelectedHex(false) != null;
+            SetContentsItem(ContentsItem, "Read contents as _nodes", "Show contents as _bytes");
+        }
+
+        private void OnTreeMenuOpened(object sender, RoutedEventArgs e) =>
+            SetContentsItem(ContentsMenuItem, "Read contents as nodes", "Show contents as bytes");
+
+        // The same item reads the contents of the selected value as nodes, and takes them away.
+        private void SetContentsItem(MenuItem item, string read, string close)
+        {
+            item.Header = selected?.ContentsRead == true ? close : read;
+            item.IsEnabled = selected != null && (selected.ContentsRead || selected.CanReadContents);
+        }
+
+        // Nothing is read this way unless asked: bytes that are not an encoding can look like one.
+        private void OnContents(object sender, RoutedEventArgs e)
+        {
+            if (selected == null || decoded == null) return;
+            int offset = selected.Offset;
+            if (selected.ContentsRead)
+            {
+                document.CloseContents(selected);
+            }
+            else if (!selected.CanReadContents)
+            {
+                return;
+            }
+            else if (!document.ReadContents(selected))
+            {
+                Warn("The contents of this value are not encoded nodes.");
+                return;
+            }
+            ShowDecoded();
+            var rows = ExplorerDocument.All(decoded.Roots).Where(r => r.Offset == offset).ToList();
+            if ((rows.Find(r => r.ContentsRead || r.CanReadContents) ?? rows.FirstOrDefault()) is TreeItem row) SelectRow(row);
         }
 
         private void OnCopyValue(object sender, RoutedEventArgs e) => Copy(SelectedValue());
@@ -544,6 +578,7 @@ namespace MiniBer.Explorer
             else if (modifiers == ModifierKeys.None && e.Key == Key.F5) OnReload(sender, e);
             else if (modifiers == ModifierKeys.Control && e.Key == Key.C) OnCopyValue(sender, e);
             else if (modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && e.Key == Key.C) OnCopyBytes(sender, e);
+            else if (modifiers == ModifierKeys.Control && e.Key == Key.R) OnContents(sender, e);
             else return;
             e.Handled = true;
         }

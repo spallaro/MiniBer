@@ -352,6 +352,105 @@ test("a certificate is read with the modules of its RFC", { skip }, () => {
     }
 });
 
+// A SEQUENCE of: an OCTET STRING that holds a SEQUENCE with an INTEGER and an OCTET STRING that
+// holds an INTEGER; a BIT STRING that holds a SEQUENCE; an OCTET STRING of text; and a BIT STRING
+// under the tag [0], that holds a SEQUENCE.
+const wrapped = "30 23 04 0A 30 08 02 01 05 04 03 02 01 07 03 06 00 30 03 02 01 01 04 05 68 65 6C 6C 6F 80 06 00 30 03 02 01 02";
+
+test("contents are read as nodes only when asked", { skip }, () => {
+    const { all, canReadContents, findAt, pathTo } = explorer;
+    const rowAt = (result, offset) => [...all(result.roots)].find(r => r.offset === offset);
+    const detail = (row, name) => row.details.find(d => d[0] === name)?.[1];
+    const document = opened(null, wrapped);
+
+    let result = document.decode(null, rules.Ber);
+    assert.equal([...all(result.roots)].length, 5);
+    assert.ok([...all(result.roots)].every(r => !r.contentsRead));
+    // A constructed value has its nodes already.
+    assert.equal(canReadContents(result.roots[0]), false);
+    assert.equal(document.readContents(result.roots[0]), false);
+
+    let octets = rowAt(result, 2);
+    assert.ok(canReadContents(octets));
+    assert.equal(document.readContents(octets), true);
+    assert.equal(octets.contentsRead, true);
+    assert.equal(octets.children[0].offset, 4);
+
+    // The rows given afterwards have the nodes too, with the offsets they have in the data.
+    result = document.decode(null, rules.Der);
+    octets = rowAt(result, 2);
+    assert.equal(octets.contentsRead, true);
+    assert.equal(canReadContents(octets), false);
+    assert.equal(octets.typeText, "contents as nodes");
+    assert.equal(detail(octets, "Contents"), "Read as nodes, as asked");
+    const sequence = octets.children[0];
+    assert.equal(`${sequence.name} ${sequence.offset} ${sequence.headerLength} ${sequence.length}`, "SEQUENCE 4 2 8");
+    assert.deepEqual(sequence.children.map(c => c.offset), [6, 9]);
+    assert.equal(detail(sequence.children[0], "Offset"), "6");
+
+    // Also inside what was read this way.
+    assert.equal(document.readContents(rowAt(result, 9)), true);
+    result = document.decode(null, rules.Ber);
+    const integer = rowAt(result, 9).children[0];
+    assert.equal(`${integer.offset} ${integer.name} ${integer.valueText}`, "11 INTEGER 7");
+    assert.equal(findAt(result.roots, 13), integer);
+    assert.equal(pathTo(result.roots, integer).length, 4);
+
+    // A BIT STRING holds an encoding after the octet of the unused bits.
+    assert.equal(document.readContents(rowAt(result, 14)), true);
+    assert.equal(rowAt(result, 14).children[0].offset, 17);
+    assert.match(detail(rowAt(result, 14), "Contents"), /unused bits/);
+    // Under another tag it is not known to be one: the octet is passed over if it must be.
+    const tagged = rowAt(result, 29);
+    assert.equal(tagged.typeText, "primitive");
+    assert.equal(document.readContents(tagged), true);
+    assert.equal(tagged.children[0].offset, 32);
+    assert.equal(tagged.typeText, "primitive, contents as nodes");
+
+    // Contents that are not nodes: the row is left as it is, and nothing is kept.
+    const text = rowAt(result, 22);
+    assert.ok(canReadContents(text));
+    assert.equal(document.readContents(text), false);
+    assert.equal(text.children.length, 0);
+    assert.equal(rowAt(document.decode(null, rules.Ber), 22).contentsRead, false);
+
+    // Taken back: the value with its bytes alone, and so what was read inside it.
+    document.closeContents(rowAt(result, 2));
+    result = document.decode(null, rules.Ber);
+    assert.equal(rowAt(result, 2).children.length, 0);
+    assert.equal(rowAt(result, 9), undefined);
+    assert.equal(rowAt(result, 14).contentsRead, true);
+
+    // Other data: nothing of what was asked for the data before.
+    document.setData(bytes(wrapped), "hexadecimal");
+    assert.ok([...all(document.decode(null, rules.Ber).roots)].every(r => !r.contentsRead));
+});
+
+test("contents are read as nodes also with a type", { skip }, () => {
+    const { all } = explorer;
+    const rowAt = (result, offset) => [...all(result.roots)].find(r => r.offset === offset);
+    const document = opened(
+        "Wrapped DEFINITIONS ::= BEGIN T ::= SEQUENCE { a OCTET STRING, b BIT STRING, c OCTET STRING, d [0] IMPLICIT BIT STRING } END",
+        wrapped);
+
+    let result = document.decode("Wrapped.T", rules.Der);
+    assert.ok(result.checks.every(c => c.ok));
+    for (const offset of [2, 14, 29]) assert.equal(document.readContents(rowAt(result, offset)), true);
+    assert.equal(document.readContents(rowAt(result, 22)), false);
+
+    result = document.decode("Wrapped.T", rules.Der);
+    assert.deepEqual(result.roots[0].children.map(c => c.name), ["a", "b", "c", "d"]);
+    assert.equal(rowAt(result, 2).typeText, "OCTET STRING, contents as nodes");
+    assert.deepEqual([2, 14, 29].map(o => rowAt(result, o).children[0].offset), [4, 17, 32]);
+    assert.equal(rowAt(result, 32).name, "SEQUENCE");
+    // The value is the one of the type all the same.
+    assert.notEqual(result.json, null);
+
+    // And without the type the same values are still read.
+    result = document.decode(null, rules.Der);
+    assert.equal([...all(result.roots)].filter(r => r.contentsRead).length, 3);
+});
+
 test("the page is published with the library beside it", { skip }, async () => {
     const { publish } = await import(new URL("publish.mjs", web).href);
     const folder = mkdtempSync(join(tmpdir(), "miniber-explorer-"));

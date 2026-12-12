@@ -144,14 +144,28 @@ function asText(file) {
  * @property {number} offset Where the value starts in the data; -1 if it is not in the data.
  * @property {number} headerLength The bytes of tag and length.
  * @property {number} length The bytes of the contents.
+ * @property {boolean} isPrimitive Whether its contents are bytes, not other values.
+ * @property {boolean} isBitString Whether its contents begin with the number of unused bits.
+ * @property {boolean} contentsRead Whether the rows inside it are nodes read in its contents, as asked.
  * @property {[string, string][]} details
  * @property {TreeItem[]} children
  */
+
+/**
+ * Whether reading the contents of a row as nodes can be asked: a primitive value of the data,
+ * with contents, that shows nothing inside it. It does not say that the contents are nodes.
+ * @param {TreeItem} item
+ */
+export function canReadContents(item) {
+    return item.isPrimitive && item.offset >= 0 && item.length > 0 && item.children.length === 0;
+}
 
 /** The data and the ASN.1 modules that are open, and what the library reads in them. */
 export class ExplorerDocument {
     #lib;
     #modules = [];
+    // The offsets of the values whose contents were asked to be read as nodes.
+    #contentsRead = new Set();
 
     /** The encoded bytes. */
     data = new Uint8Array(0);
@@ -181,6 +195,7 @@ export class ExplorerDocument {
     setData(data, format) {
         this.data = data;
         this.format = format;
+        this.#contentsRead.clear();
     }
 
     addModule(name, text) {
@@ -361,7 +376,77 @@ export class ExplorerDocument {
         } else {
             result.roots.push(...nodes.toArray().map(node => this.#itemOfNode(node)));
         }
+        this.#readAskedContents(result.roots);
         return result;
+    }
+
+    // ---------------------------------------------------------------
+    // Contents read as nodes, when asked.
+    // ---------------------------------------------------------------
+
+    /**
+     * Reads the contents of a primitive value as nodes, and shows them inside its row: some
+     * values carry a whole encoding, as the OCTET STRING of an X.509 extension does. Nothing is
+     * read this way unless asked. What was asked is kept until other data is set: the rows that
+     * decode gives afterwards have these nodes too.
+     * @param {TreeItem} item A row that canReadContents is true of.
+     * @returns {boolean} False if the contents are not nodes: the row is left as it is.
+     */
+    readContents(item) {
+        if (!canReadContents(item) || !this.#addContents(item)) return false;
+        this.#contentsRead.add(item.offset);
+        return true;
+    }
+
+    /**
+     * Takes back readContents: the rows that decode gives afterwards show the value with its
+     * bytes alone.
+     * @param {TreeItem} item
+     */
+    closeContents(item) {
+        this.#contentsRead.delete(item.offset);
+    }
+
+    // The nodes of the values that were asked for, also inside other nodes read this way.
+    #readAskedContents(items) {
+        for (const item of items) {
+            if (canReadContents(item) && this.#contentsRead.has(item.offset)) this.#addContents(item);
+            this.#readAskedContents(item.children);
+        }
+    }
+
+    #addContents(item) {
+        const start = item.offset + item.headerLength;
+        // A BIT STRING holds an encoding after the octet of the unused bits, which is zero.
+        // Without a type, a BIT STRING under another tag is not known to be one: it is tried
+        // both ways.
+        let nodes = item.isBitString ? null : this.#contentsNodes(start, item.length);
+        let skipped = 0;
+        if (nodes === null && item.length > 1 && this.data[start] === 0) {
+            nodes = this.#contentsNodes(start + 1, item.length - 1);
+            skipped = 1;
+        }
+        if (nodes === null) return false;
+
+        for (const node of nodes) item.children.push(this.#itemOfNode(node, start + skipped));
+        item.contentsRead = true;
+        item.typeText = item.typeText.length > 0 ? item.typeText + ", contents as nodes" : "contents as nodes";
+        item.details.push(["Contents", skipped === 0
+            ? "Read as nodes, as asked"
+            : "Read as nodes, as asked, after the octet of the unused bits"]);
+        return true;
+    }
+
+    // The nodes that some bytes of the data are, all of them; null if they are not nodes.
+    #contentsNodes(start, length) {
+        const lib = this.#lib;
+        try {
+            const nodes = lib.decode(this.data.slice(start, start + length)).toArray();
+            return nodes.length > 0 ? nodes : null;
+        } catch (ex) {
+            if (!(ex instanceof lib.Asn1ParseError)) throw ex;
+            return null;
+        }
     }
 
     /**
@@ -466,12 +551,15 @@ export class ExplorerDocument {
             offset: node === null ? -1 : node.offset,
             headerLength: node === null ? 0 : headerLength(node),
             length: node === null ? 0 : node.length,
+            isPrimitive: node !== null && !node.isConstructed,
+            isBitString: element.kind === this.#lib.Asn1TypeKind.BitString,
+            contentsRead: false,
             details: [["Name", name], ["Type", shorten(element.type.toString(), 200)]],
             children: [],
         };
         if (value.length > 0) item.details.push(["Value", value]);
         if (node !== null) {
-            addNodeDetails(item, node);
+            addNodeDetails(item, node, 0);
         } else {
             item.details.push(["In the data", element.isDefault ? "No: the default value" : "No"]);
         }
@@ -553,7 +641,9 @@ export class ExplorerDocument {
     // Rows from the nodes alone, without a type.
     // ---------------------------------------------------------------
 
-    #itemOfNode(node) {
+    // Nodes read in the contents of a value say where they are in those contents: shift is
+    // where the contents are in the data.
+    #itemOfNode(node, shift = 0) {
         const lib = this.#lib;
         const universal = node.tagClass === lib.Classes.Universal;
         const type = universal ? this.#universalKeyword(node.tagNumber) : node.tag.toString();
@@ -562,16 +652,19 @@ export class ExplorerDocument {
             name: type,
             typeText: universal ? "" : (node.isConstructed ? "constructed" : "primitive"),
             valueText: oneLine(this.#valueOfNode(node, rowLength)),
-            offset: node.offset,
+            offset: node.offset + shift,
             headerLength: headerLength(node),
             length: node.length,
+            isPrimitive: !node.isConstructed,
+            isBitString: universal && node.tagNumber === lib.UniversalTypes.BitString,
+            contentsRead: false,
             details: [["Type", type]],
             children: [],
         };
         if (value.length > 0) item.details.push(["Value", value]);
-        addNodeDetails(item, node);
+        addNodeDetails(item, node, shift);
         if (node.nodes !== null) {
-            for (const inner of node.nodes.toArray()) item.children.push(this.#itemOfNode(inner));
+            for (const inner of node.nodes.toArray()) item.children.push(this.#itemOfNode(inner, shift));
         }
         return item;
     }
@@ -633,11 +726,11 @@ function headerLength(node) {
     return (node.identifierOctets?.length ?? 0) + (node.lengthOctets?.length ?? 0);
 }
 
-function addNodeDetails(item, node) {
+function addNodeDetails(item, node, shift) {
     const header = Uint8Array.of(...(node.identifierOctets ?? []), ...(node.lengthOctets ?? []));
     item.details.push(
         ["Tag", `${node.tag}, ${node.isConstructed ? "constructed" : "primitive"}`],
-        ["Offset", String(node.offset)],
+        ["Offset", String(node.offset + shift)],
         ["Header", hex(header, 16)],
         ["Length", node.indefiniteLength
             ? `${node.length} bytes, indefinite form`

@@ -453,3 +453,17 @@ dialog .buttons {
         max-height: 60vh;
     }
 }
+
+/* The button that reads the contents of the selected value as nodes. */
+#contents-box {
+    margin: 8px 0 0;
+}
+
+#contents-note {
+    display: block;
+    margin-top: 6px;
+}
+
+#contents-note[hidden] {
+    display: none;
+}
