@@ -20,7 +20,7 @@ was given, or fail with something other than the exceptions the documentation na
 or `RequireCer` that is not valid DER or CER is one too, as the rules are there to refuse it.
 
 By default the number of nodes of decoded data is not limited: for data from the outside, limit its size or pass
-`maxNodes`, as the README says. That is how the library works, not a vulnerability.
+`maxNodes`, as the [guide](https://github.com/spallaro/MiniBer/wiki/Untrusted-data-and-errors) says. That is how the library works, not a vulnerability.
 
 ## Published advisories
 

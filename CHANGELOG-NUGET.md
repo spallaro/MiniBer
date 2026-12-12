@@ -8,6 +8,7 @@ https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 ### Changed
 
 - Generated classes: `Decode` throws `Asn1ParseException` when a BIT STRING with named bits has a bit set after the first 64, which its `[Flags]` enum can't hold. Before, the bit was lost without a word.
+- The guide, with the API reference, is in the [wiki of the repository](https://github.com/spallaro/MiniBer/wiki), a page for each chapter. The README of the repository keeps the overview, a quick look and the list of the pages.
 - npm package: encoding is faster, about twice for nodes and three times for JSON on a certificate. Nothing changes in what is written.
 
 ### Fixed

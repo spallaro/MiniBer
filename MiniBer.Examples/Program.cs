@@ -4,7 +4,7 @@ using MiniBer.Schema;
 namespace MiniBer.Examples
 {
     /// <summary>
-    /// One example per chapter of the guide in README.md. Run with: dotnet run -f net8.0
+    /// One example per chapter of the guide in the wiki of the repository. Run with: dotnet run -f net8.0
     /// </summary>
     /// <remarks>
     /// With "--verify expected-output.txt" the output is compared with that file, and the exit code
