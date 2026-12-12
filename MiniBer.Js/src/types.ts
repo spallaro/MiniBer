@@ -110,6 +110,17 @@ export enum DecodeOptions {
      * refer to the given array, so it must not change while they are used.
      */
     NoCopy = 0b00010000,
+    /**
+     * The inner nodes of a node are read the first time Node.nodes is asked for, not when the data is
+     * decoded: decoding large data costs what is looked at, not all of it. Data that is not valid is
+     * found when the part that is not valid is read: the errors are those of decoding without the
+     * option (Asn1ParseError, UnexpectedEndOfStreamError), thrown by Node.nodes and by what reads it
+     * (searches, encode) instead of by decode. A part that is never read is never checked, also with
+     * RequireDer and RequireCer, and its nodes are not counted in maxNodes. The nodes of an
+     * indefinite-length encoding are read with it, to find where it ends. Decoding with a schema reads
+     * every node it needs at once: there the option has no effect.
+     */
+    Lazy = 0b00100000,
 }
 
 /**

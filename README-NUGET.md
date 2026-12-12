@@ -49,6 +49,13 @@ MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.NoCopy);
 MiniBer.Decoder.Decode(buffer, offset, count, MiniBer.DecodeOptions.NoCopy);
 ```
 
+And only as far as it is looked at: with `Lazy` the inner nodes of a node are read the first time `Nodes` is asked for, which is also when data that is not valid throws, with the same exceptions:
+
+```csharp
+var nodes = MiniBer.Decoder.Decode(data, MiniBer.DecodeOptions.Lazy);
+var entry = nodes[0].Nodes![4];   // the second level is read here
+```
+
 For data from the outside, the nesting and the number of values can be limited:
 
 ```csharp

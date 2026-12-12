@@ -14,6 +14,11 @@ import { readNodes } from "./tlvReader.js";
 import { Classes, ContentTypes, DecodeOptions, EncodingRules, UniversalTypes, enumName, isStringType } from "./types.js";
 
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** @internal What reads the inner nodes of a node decoded with DecodeOptions.Lazy. */
+export interface LazyReader {
+    readInner(start: number, length: number): Nodes;
+}
 const utf8Encoder = new TextEncoder();
 
 /**
@@ -28,7 +33,10 @@ export class Node {
     /** @internal */ _tagNumber = 0;
     /** @internal */ _tagClass: Classes = Classes.Universal;
     /** @internal */ _contentType: ContentTypes = ContentTypes.Primitive;
-    /** @internal */ _nodes: Nodes | null = null;
+    // The inner nodes; or, for a node decoded with DecodeOptions.Lazy whose inner nodes have not been
+    // read yet, what reads them (the same object for all the nodes of a decode that are at the same
+    // depth: a node is no larger for it).
+    private inner: Nodes | LazyReader | null = null;
     /** @internal */ _offset = 0;
     /** @internal */ _length = 0;
     /** @internal */ _indefiniteLength = false;
@@ -82,9 +90,36 @@ export class Node {
         return this._contentType === ContentTypes.Constructed;
     }
 
-    /** Inner nodes: null for a primitive node, and for a constructed node without contents. */
+    /**
+     * Inner nodes: null for a primitive node, and for a constructed node without contents. A node
+     * decoded with DecodeOptions.Lazy reads its inner nodes the first time they are asked for: that
+     * is when contents that are not valid throw Asn1ParseError or UnexpectedEndOfStreamError, as
+     * decoding the data without the option does.
+     */
     get nodes(): Nodes | null {
         return this._nodes;
+    }
+
+    /** @internal */
+    get _nodes(): Nodes | null {
+        const inner = this.inner;
+        if (inner === null || inner instanceof Nodes) {
+            return inner;
+        }
+        // Nothing is kept of contents that are not valid: asking again throws again.
+        const read = inner.readInner(this.contentsStart, this.contentsLength);
+        this.inner = read;
+        return read;
+    }
+
+    /** @internal */
+    set _nodes(value: Nodes | null) {
+        this.inner = value;
+    }
+
+    /** @internal The inner nodes are in the contents, to be read when they are asked for. */
+    _setInnerToRead(reader: LazyReader): void {
+        this.inner = reader;
     }
 
     /** Offset of the node (its first identifier octet) on the original data. */

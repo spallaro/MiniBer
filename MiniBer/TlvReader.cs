@@ -96,6 +96,19 @@ namespace MiniBer
             public readonly byte[] Data = data;
             public readonly int BaseOffset = baseOffset;
             public readonly bool NoData = decodeOptions.HasFlag(DecodeOptions.NoData);
+            public readonly bool Lazy = decodeOptions.HasFlag(DecodeOptions.Lazy);
+
+            // With DecodeOptions.Lazy: what a node at each depth keeps to have its inner nodes read later.
+            private readonly List<Level> levels = [];
+
+            public Level LevelAt(int depth)
+            {
+                while (levels.Count < depth)
+                {
+                    levels.Add(new Level(this, levels.Count + 1));
+                }
+                return levels[depth - 1];
+            }
             public readonly EncodingRules? Strict = StrictRules.FromOptions(decodeOptions);
             public readonly int MaxDepth = maxDepth;
         }
@@ -103,6 +116,12 @@ namespace MiniBer
         /// <summary>
         /// Reads all the nodes in data[pos..end).
         /// </summary>
+        private sealed class Level(Context reader, int depth)
+        {
+            public readonly Context Reader = reader;
+            public readonly int Depth = depth;
+        }
+
         private static void ReadAll(
             Context ctx,
             ref int pos,
@@ -218,14 +237,61 @@ namespace MiniBer
             if (node.IsConstructed &&
                 node.Length > 0)
             {
-                var children = new Nodes();
-                ReadAll(ctx, ref pos, contentsEnd, depth + 1, children);
-                node.Nodes = children;
+                if (ctx.Lazy)
+                {
+                    // Read when Node.Nodes is asked for: by the caller, or by a check of the strict rules
+                    // that needs them (the order of a SET, the segments of a string).
+                    node.SetInnerToRead(ctx.LevelAt(depth));
+                }
+                else
+                {
+                    var children = new Nodes();
+                    ReadAll(ctx, ref pos, contentsEnd, depth + 1, children);
+                    node.Nodes = children;
+                }
             }
 
             pos = contentsEnd;
             CheckContents(ctx, node);
             return node;
+        }
+
+        /// <summary>
+        /// Reads the inner nodes of a node decoded with DecodeOptions.Lazy, the first time they are asked for.
+        /// </summary>
+        /// <param name="node">The node.</param>
+        /// <param name="reader">What Node.SetInnerToRead was given.</param>
+        /// <param name="start">Where the contents of the node start in the data.</param>
+        /// <param name="length">The length of the contents.</param>
+        internal static Nodes ReadInner(Node node, object reader, int start, int length)
+        {
+            var level = (Level)reader;
+            var ctx = level.Reader;
+            int depth = level.Depth;
+            // One thread at a time: the count of the nodes is shared, and a node gives the same inner
+            // nodes to everyone.
+            lock (ctx)
+            {
+                if (node.TryGetInnerRead(out var read) && read != null)
+                {
+                    return read;
+                }
+                int count = ctx.NodeCount;
+                try
+                {
+                    var children = new Nodes();
+                    int pos = start;
+                    ReadAll(ctx, ref pos, start + length, depth + 1, children);
+                    node.Nodes = children;
+                    return children;
+                }
+                catch
+                {
+                    // Nothing is kept of contents that are not valid: asking again throws again.
+                    ctx.NodeCount = count;
+                    throw;
+                }
+            }
         }
 
         private static void CheckContents(Context ctx, Node node)

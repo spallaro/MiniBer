@@ -5,7 +5,7 @@
  */
 import { Asn1ParseError, UnexpectedEndOfStreamError } from "./errors.js";
 import { INT32_MAX, noBytes } from "./internal.js";
-import { Node, Nodes } from "./node.js";
+import { Node, Nodes, type LazyReader } from "./node.js";
 import { checkContents, checkHeader, rulesFromOptions } from "./strictRules.js";
 import { Classes, ContentTypes, DecodeOptions, EncodingRules } from "./types.js";
 
@@ -16,6 +16,9 @@ import { Classes, ContentTypes, DecodeOptions, EncodingRules } from "./types.js"
 
 interface Context {
     readonly data: Uint8Array;
+    // With DecodeOptions.Lazy: what a node at each depth keeps to have its inner nodes read later.
+    readonly levels: LazyReader[];
+    readonly lazy: boolean;
     readonly baseOffset: number;
     readonly noData: boolean;
     readonly strict: EncodingRules | null;
@@ -62,14 +65,44 @@ export function readNodes(data: Uint8Array | null | undefined, start: number, co
         data,
         baseOffset: baseOffset - start,
         noData: (decodeOptions & DecodeOptions.NoData) !== 0,
+        lazy: (decodeOptions & DecodeOptions.Lazy) !== 0,
         strict,
         maxDepth,
         maxNodes,
         nodeCount: 0,
         pos: start,
+        levels: [],
     };
     readAll(ctx, start + count, 1, nodes);
     return nodes;
+}
+
+/** What reads the inner nodes of the nodes at a depth, decoded with DecodeOptions.Lazy. */
+function levelAt(ctx: Context, depth: number): LazyReader {
+    while (ctx.levels.length < depth) {
+        const level = ctx.levels.length + 1;
+        ctx.levels.push({
+            readInner(from: number, length: number): Nodes {
+                // The first time the inner nodes are asked for. The reader may be in the middle of other
+                // nodes (a check of the strict rules that needs the inner nodes): it goes on from where
+                // it was.
+                const pos = ctx.pos;
+                const nodeCount = ctx.nodeCount;
+                try {
+                    const children = Nodes._of([]);
+                    ctx.pos = from;
+                    readAll(ctx, from + length, level + 1, children);
+                    return children;
+                } catch (ex) {
+                    ctx.nodeCount = nodeCount;
+                    throw ex;
+                } finally {
+                    ctx.pos = pos;
+                }
+            },
+        });
+    }
+    return ctx.levels[depth - 1]!;
 }
 
 /** Reads all the nodes up to end. */
@@ -140,9 +173,15 @@ function readNode(ctx: Context, end: number, depth: number): Node {
     node._setContentsRange(data, ctx.pos, node._length);
     const contentsEnd = ctx.pos + node._length;
     if (node.isConstructed && node._length > 0) {
-        const children = Nodes._of([]);
-        readAll(ctx, contentsEnd, depth + 1, children);
-        node._nodes = children;
+        if (ctx.lazy) {
+            // Read when Node.nodes is asked for: by the caller, or by a check of the strict rules that
+            // needs them (the order of a SET, the segments of a string).
+            node._setInnerToRead(levelAt(ctx, depth));
+        } else {
+            const children = Nodes._of([]);
+            readAll(ctx, contentsEnd, depth + 1, children);
+            node._nodes = children;
+        }
     }
     ctx.pos = contentsEnd;
     if (ctx.strict !== null) {

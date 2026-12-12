@@ -23,10 +23,21 @@ const file = new URL("../../MiniBer.UnitTests/TestData/NodeVectors.txt", import.
 // Cases.
 // ---------------------------------------------------------------
 
-function decodeCase(data, output) {
+/** Reads every node, also those DecodeOptions.Lazy leaves for later. */
+function readAll(nodes) {
+    let count = 0;
+    for (const node of nodes.descendants()) {
+        count += node.length >= 0 ? 1 : 0;
+    }
+    return count;
+}
+
+function decodeCase(data, output, more = DecodeOptions.None) {
     let nodes = null;
     try {
-        nodes = decode(data);
+        const decoded = decode(data, more);
+        readAll(decoded);
+        nodes = decoded;
         output.push("none: " + nodes.length);
         dump(nodes, 1, true, output);
     } catch (error) {
@@ -35,10 +46,10 @@ function decodeCase(data, output) {
     if (nodes !== null) {
         encodings(nodes, output);
     }
-    output.push("requireDer: " + strict(data, DecodeOptions.RequireDer));
-    output.push("requireCer: " + strict(data, DecodeOptions.RequireCer));
+    output.push("requireDer: " + strict(data, DecodeOptions.RequireDer | more));
+    output.push("requireCer: " + strict(data, DecodeOptions.RequireCer | more));
     try {
-        const headers = decode(data, DecodeOptions.NoData);
+        const headers = decode(data, DecodeOptions.NoData | more);
         output.push("noData: " + headers.length);
         dump(headers, 1, false, output);
         output.push("noData.ber: " + encoded(headers, EncodingRules.Ber));
@@ -77,7 +88,9 @@ function encoded(nodes, rules) {
 
 function strict(data, options) {
     try {
-        return "ok " + decode(data, options).length;
+        const nodes = decode(data, options);
+        readAll(nodes);
+        return "ok " + nodes.length;
     } catch (error) {
         return errorText(error);
     }
@@ -397,3 +410,30 @@ function run(kind, prefix, action) {
 
 run("decode", "> decode ", (text, output) => decodeCase(hex(text.split(" ")), output));
 run("build", "> build ", (text, output) => buildCase(text, output));
+
+// With DecodeOptions.Lazy the nodes are read when they are asked for: once they are all read, they
+// are the nodes of decoding without the option, and data that is not valid is refused with the
+// same errors.
+test("decode: lazily, the same nodes and the same errors", () => {
+    const lines = readFileSync(file, "utf8").replace(/\r\n/g, "\n").split("\n").filter(l => l.startsWith("> decode "));
+    let otherError = 0;
+    for (const line of lines) {
+        const data = hex(line.substring(9).split(" "));
+        const whole = [];
+        const lazy = [];
+        decodeCase(data, whole);
+        decodeCase(data, lazy, DecodeOptions.Lazy);
+        assert.equal(lazy.filter(l => l.includes("error")).length, whole.filter(l => l.includes("error")).length, line);
+        if (whole.join("\n") === lazy.join("\n")) {
+            continue;
+        }
+        // Data with more than one thing wrong: which one is found first depends on the order the nodes
+        // are read in, and reading lazily reads a level before the levels inside it.
+        otherError++;
+        for (let i = 0; i < whole.length; i++) {
+            assert.ok(whole[i] === lazy[i] || (whole[i].includes(": error") && lazy[i].includes(": error")), `${line}\n${whole[i]}\n${lazy[i]}`);
+        }
+    }
+    assert.ok(lines.length > 500);
+    assert.equal(otherError, 10, "the cases the .NET library finds another error in");
+});

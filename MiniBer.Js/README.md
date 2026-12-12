@@ -69,6 +69,7 @@ decode(data, DecodeOptions.RequireDer);                    // the data must be D
 decode(data, DecodeOptions.RequireCer);                    // the same, for CER
 decode(data, DecodeOptions.NoData);                        // the data has only tags and lengths
 decode(data, DecodeOptions.NoCopy);                        // the nodes refer to the array given, without copying it
+decode(data, DecodeOptions.Lazy);                          // the inner nodes of a node are read when node.nodes is asked for
 decode(data, { options: DecodeOptions.RequireDer, maxDepth: 16, maxNodes: 10_000 });
 
 try {
@@ -81,6 +82,8 @@ try {
 ```
 
 Data that is not valid throws `Asn1ParseError` (`UnexpectedEndOfStreamError`, which is one too, when the data ends too soon), with the offset of the node at fault. Nothing else is thrown for what is in the data. Nesting deeper than `maxDepth` (64 unless said otherwise) is refused, and so are more nodes than `maxNodes` (no limit unless said).
+
+With `DecodeOptions.Lazy`, `decode` reads the first level of the data, and the inner nodes of a node are read the first time `node.nodes` is asked for: decoding large data costs what is looked at, not all of it. Once read, the nodes are those of decoding without the option. Data that is not valid is found when the part that is not valid is read: the errors are the same, but they come from `node.nodes`, and from what reads it (searches, `encode`), instead of from `decode`; a part that is never read is never checked, and its nodes are not counted in `maxNodes`. With a schema the option has no effect.
 
 ## Building and encoding
 

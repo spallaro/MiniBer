@@ -47,6 +47,39 @@ namespace MiniBer.UnitTests
             Assert.AreEqual(expected.Length, actual.Count);
         }
 
+        /// <summary>
+        /// With DecodeOptions.Lazy the nodes are read when they are asked for: once they are all read,
+        /// they are the nodes of decoding without the option, and data that is not valid is refused
+        /// with the same exceptions.
+        /// </summary>
+        [TestMethod]
+        public void Vectors_DecodedLazily_AreTheSame()
+        {
+            string path = Path.Combine(AppContext.BaseDirectory, "TestData", "NodeVectors.txt");
+            int cases = 0, otherError = 0;
+            foreach (string line in File.ReadAllLines(path).Where(l => l.StartsWith("> decode ", StringComparison.Ordinal)))
+            {
+                byte[] data = Hex(line.Substring(9).Split(' '));
+                var whole = new List<string>();
+                var lazy = new List<string>();
+                DecodeCase(data, whole);
+                DecodeCase(data, lazy, DecodeOptions.Lazy);
+                cases++;
+                Assert.AreEqual(whole.Count(l => l.Contains("error")), lazy.Count(l => l.Contains("error")), line);
+                if (whole.SequenceEqual(lazy))
+                {
+                    continue;
+                }
+                // Data with more than one thing wrong: which one is found first depends on the order the
+                // nodes are read in, and reading lazily reads a level before the levels inside it.
+                otherError++;
+                var different = whole.Zip(lazy, (w, l) => (w, l)).Where(p => p.w != p.l).ToList();
+                Assert.IsTrue(different.All(p => p.w.Contains(": error") && p.l.Contains(": error")), line + "\n" + string.Join("\n", different));
+            }
+            Assert.IsTrue(cases > 500, "the cases are read");
+            Assert.IsTrue(otherError * 20 < cases, $"{otherError} cases of {cases} with another error");
+        }
+
         private static List<string> Run(string[] lines)
         {
             var output = new List<string>();
@@ -74,12 +107,15 @@ namespace MiniBer.UnitTests
         // Cases.
         // ---------------------------------------------------------------
 
-        private static void DecodeCase(byte[] data, List<string> output)
+        private static void DecodeCase(byte[] data, List<string> output, DecodeOptions with = DecodeOptions.None)
         {
             Nodes? nodes = null;
             try
             {
-                nodes = Decoder.Decode(data);
+                var decoded = Decoder.Decode(data, with);
+                // Every node is read, also those DecodeOptions.Lazy leaves for later.
+                _ = decoded.Descendants().Count();
+                nodes = decoded;
                 output.Add("none: " + nodes.Count.ToString(CultureInfo.InvariantCulture));
                 Dump(nodes, 1, values: true, output);
             }
@@ -91,11 +127,11 @@ namespace MiniBer.UnitTests
             {
                 Encodings(nodes, output);
             }
-            output.Add("requireDer: " + Strict(data, DecodeOptions.RequireDer));
-            output.Add("requireCer: " + Strict(data, DecodeOptions.RequireCer));
+            output.Add("requireDer: " + Strict(data, DecodeOptions.RequireDer | with));
+            output.Add("requireCer: " + Strict(data, DecodeOptions.RequireCer | with));
             try
             {
-                var headers = Decoder.Decode(data, DecodeOptions.NoData);
+                var headers = Decoder.Decode(data, DecodeOptions.NoData | with);
                 output.Add("noData: " + headers.Count.ToString(CultureInfo.InvariantCulture));
                 Dump(headers, 1, values: false, output);
                 output.Add("noData.ber: " + Encoded(headers, EncodingRules.Ber));
@@ -149,7 +185,10 @@ namespace MiniBer.UnitTests
         {
             try
             {
-                return "ok " + Decoder.Decode(data, options).Count.ToString(CultureInfo.InvariantCulture);
+                var nodes = Decoder.Decode(data, options);
+                // Every node is read, also those DecodeOptions.Lazy leaves for later.
+                _ = nodes.Descendants().Count();
+                return "ok " + nodes.Count.ToString(CultureInfo.InvariantCulture);
             }
             catch (Exception ex)
             {

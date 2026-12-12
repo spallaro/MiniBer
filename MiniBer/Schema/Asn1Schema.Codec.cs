@@ -68,7 +68,8 @@ namespace MiniBer.Schema
             IReadOnlyDictionary<string, Asn1Type>? definedBy = null)
         {
             Ensure.NotNull(type, nameof(type));
-            var nodes = Decoder.Decode(data, offset, count, options, maxDepth, maxNodes);
+            // The schema reads the nodes it needs at once: reading them later would only move the errors.
+            var nodes = Decoder.Decode(data, offset, count, options & ~DecodeOptions.Lazy, maxDepth, maxNodes);
             if (nodes.Count != 1)
             {
                 throw new Asn1ParseException(nodes.Count == 0

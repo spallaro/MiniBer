@@ -59,8 +59,37 @@ namespace MiniBer
         /// <summary>
         /// Inner nodes of the node.
         /// </summary>
-        /// <remarks>Null for a primitive node, and for a constructed node without contents.</remarks>
-        public Nodes? Nodes { get; internal set; }
+        /// <remarks>
+        /// Null for a primitive node, and for a constructed node without contents. A node decoded with
+        /// <see cref="DecodeOptions.Lazy"/> reads its inner nodes the first time they are asked for: that is
+        /// when contents that are not valid throw <see cref="Asn1ParseException"/> or
+        /// <see cref="UnexpectedEndOfStreamException"/>, as decoding the data without the option does.
+        /// </remarks>
+        public Nodes? Nodes
+        {
+            get
+            {
+                object? inner = Volatile.Read(ref children);
+                return inner == null || inner is Nodes ? (Nodes?)inner : TlvReader.ReadInner(this, inner, contentsStart, contentsLength);
+            }
+            internal set => Volatile.Write(ref children, value);
+        }
+
+        // The inner nodes; or, for a node decoded with DecodeOptions.Lazy whose inner nodes have not been
+        // read yet, what the reader needs to read them (the same object for all the nodes of a decode
+        // that are at the same depth: a node is no larger for it).
+        private object? children;
+
+        /// <summary>The inner nodes are in the contents, to be read when they are asked for.</summary>
+        internal void SetInnerToRead(object reader) => Volatile.Write(ref children, reader);
+
+        /// <summary>The inner nodes, if they are already read: reading them is not started.</summary>
+        internal bool TryGetInnerRead(out Nodes? nodes)
+        {
+            object? inner = Volatile.Read(ref children);
+            nodes = inner as Nodes;
+            return inner == null || nodes != null;
+        }
 
         /// <summary>
         /// Offset of the node (its first identifier octet) on the original data.

@@ -60,5 +60,20 @@ namespace MiniBer
         /// this option the nodes never depend on the array given to the decoder.
         /// </remarks>
         NoCopy = 0b00010000,
+
+        /// <summary>
+        /// The inner nodes of a node are read the first time <see cref="Node.Nodes"/> is asked for,
+        /// not when the data is decoded: decoding large data costs what is looked at, not all of it.
+        /// </summary>
+        /// <remarks>
+        /// Data that is not valid is found when the part that is not valid is read: the exceptions are
+        /// those of decoding without the option (<see cref="Asn1ParseException"/>,
+        /// <see cref="UnexpectedEndOfStreamException"/>), thrown by <see cref="Node.Nodes"/> and by what
+        /// reads it (searches, the encoder) instead of by the decoder. A part that is never read is never
+        /// checked, also with RequireDer and RequireCer, and its nodes are not counted in the maximum number
+        /// of nodes. The nodes of an indefinite-length encoding are read with it, to find where it ends.
+        /// Decoding with a schema reads every node it needs at once: there the option has no effect.
+        /// </remarks>
+        Lazy = 0b00100000,
     }
 }

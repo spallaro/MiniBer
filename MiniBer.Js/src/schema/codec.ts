@@ -1468,7 +1468,8 @@ export function decodeData(schema: Asn1Schema, data: Uint8Array | null | undefin
     settings: DecodeOptions | SchemaDecodeSettings | undefined): Asn1Element {
     const resolved = typeOf(schema, type);
     const all = settingsOf(settings);
-    const nodes = decodeNodes(data, all);
+    // The schema reads the nodes it needs at once: reading them later would only move the errors.
+    const nodes = decodeNodes(data, { ...all, options: (all.options ?? DecodeOptions.None) & ~DecodeOptions.Lazy });
     if (nodes.length !== 1) {
         throw new Asn1ParseError(nodes.length === 0
             ? "No value in the data."

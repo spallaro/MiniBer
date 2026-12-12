@@ -7,6 +7,7 @@ https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
 ### Added
 
+- `DecodeOptions.Lazy`: the decoder reads the first level of the data, and the inner nodes of a node are read the first time `Node.Nodes` is asked for. Decoding large data costs what is looked at, not all of it. Data that is not valid is found when the part that is not valid is read, with the exceptions of decoding without the option; a part that is never read is never checked. With a schema the option has no effect. The same option is in the npm package (`node.nodes`).
 - In the repository, not in the packages: MiniBer Explorer for the web (`MiniBer.Explorer.Web`), the page that shows what the library reads in encoded data, as MiniBer Explorer does on Windows. It is made with MiniBer for JavaScript and reads everything in the browser.
 - In the repository, not in the packages: MiniBer Explorer for the web has an Example tab, with a TypeScript program that reads the open data with the generated types, as the Windows program has one in C#.
 

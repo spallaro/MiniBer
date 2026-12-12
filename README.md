@@ -46,6 +46,7 @@ The nodes read and write the encoded data, and know nothing of ASN.1 modules. Th
 * **Safe on untrusted data**: malformed lengths and excessive nesting throw `Asn1ParseException`, instead of exhausting memory or the stack.
 * **Flexible Compatibility**: builds for `.NET 10`, `.NET 8`, `.NET 6`, `.NET Framework 4.7.2` and `.NET Framework 4.6.2`, with no dependencies.
 * **AOT Ready**: works with projects published using AOT (Ahead-Of-Time) on .NET 8 and 10, supports trimming on .NET 6 and later.
+* **Large data**: decoded where it is, without a copy, and only as far as it is looked at (`DecodeOptions.Lazy`).
 * **Lightweight**: zero external dependencies.
 * **JavaScript and TypeScript**: the same library as an npm package, `miniber`, written in TypeScript.
 
@@ -174,6 +175,16 @@ Nodes part = Decoder.Decode(file, 128, 4096, DecodeOptions.NoCopy);    // a valu
 ```
 
 The option works wherever `DecodeOptions` are taken: `Asn1Schema.Decode`, generated classes, `TryParseSubNodes`. A `ReadOnlyMemory<byte>` that is not an array (native or pooled memory) is always copied, because the nodes need an array.
+
+**Only what is looked at.** The decoder reads every node of the data. With `DecodeOptions.Lazy` it reads the first level, and the inner nodes of a node are read the first time `Nodes` is asked for: decoding large data costs what is looked at, not all of it.
+
+```csharp
+Nodes nodes = Decoder.Decode(file, DecodeOptions.Lazy);    // the first level alone
+Node entry = nodes[0].Nodes![4];                           // the second level is read here
+Nodes fields = entry.Nodes!;                               // and the inner nodes of this one here: the others are not read
+```
+
+Once read, the nodes are those of decoding without the option, and a node gives the same inner nodes every time, also to several threads. Data that is not valid is found when the part that is not valid is read: the exceptions are the same (`Asn1ParseException`, `UnexpectedEndOfStreamException`), but they come from `Nodes`, and from what reads it (searches, the encoder), instead of from `Decode`. So a part that is never read is never checked, also with `RequireDer` and `RequireCer`, and its nodes are not counted in the maximum number of nodes. The nodes inside an indefinite-length encoding are read with it, to find where it ends; a check that needs the inner nodes of a node (the order of a SET, the segments of a constructed string) reads them. With a schema (`Asn1Schema.Decode`, generated classes) every node that is needed is read at once: there the option has no effect.
 
 ### 3. Navigating nodes
 
@@ -1117,6 +1128,7 @@ The package targets .NET 10, 8 and 6, and .NET Framework 4.7.2 and 4.6.2, with n
 | `RequireCer` | Data must be valid CER. Can't be combined with `RequireDer`. |
 | `CheckConstraints` | With a schema: values must satisfy the constraints of their types. |
 | `NoCopy` | The data is read where it is: the nodes refer to the given array, which must not change while they are used. |
+| `Lazy` | The inner nodes of a node are read the first time `Nodes` is asked for: data that is not valid is found then, with the same exceptions. No effect with a schema. |
 
 ### Object MiniBer.Encoder
 | Method | Return type | Description |
