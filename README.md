@@ -1381,7 +1381,7 @@ The two libraries are tested on the same data. `MiniBer.UnitTests/TestData/NodeV
 ```powershell
 $env:PATH += ";C:\Program Files (x86)\Microsoft Visual Studio\Installer"
 dotnet publish MiniBer.Examples -c Release -f net8.0 -r win-x64 -o aot
-.ot\MiniBer.Examples.exe --verify MiniBer.Examples\expected-output.txt
+.\aot\MiniBer.Examples.exe --verify MiniBer.Examples\expected-output.txt
 ```
 
 On Windows the native link step needs the Visual Studio C++ build tools, and `vswhere.exe` on the `PATH` (the first line; a Visual Studio Developer PowerShell already has it). No AOT or trim warning is expected.
