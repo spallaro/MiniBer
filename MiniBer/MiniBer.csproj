@@ -44,7 +44,7 @@
     <PackageProjectUrl>https://github.com/spallaro/MiniBer</PackageProjectUrl>
     <RepositoryUrl>https://github.com/spallaro/MiniBer</RepositoryUrl>
     <RepositoryType>git</RepositoryType>
-    <PackageTags>tlv;ber;der;cer;asn;asn1;asn.1</PackageTags>
+    <PackageTags>asn1;asn.1;asn;ber;der;cer;tlv;x690;jer;xer;json;xml;x509;parser;encoder;decoder;source-generator</PackageTags>
     <PackageIcon>MiniBer.png</PackageIcon>
     <Authors>Sebastiano Pallaro</Authors>
     <!-- A fixed string, not the current year: the build output must not depend on the date. -->

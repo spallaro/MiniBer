@@ -10,7 +10,7 @@
     "url": "git+https://github.com/spallaro/MiniBer.git",
     "directory": "MiniBer.Js"
   },
-  "keywords": ["asn1", "asn.1", "ber", "der", "cer", "tlv", "x690"],
+  "keywords": ["asn1", "asn.1", "asn", "ber", "der", "cer", "tlv", "x690", "jer", "xer", "json", "xml", "x509", "parser", "encoder", "decoder", "typescript"],
   "type": "module",
   "exports": {
     ".": {
