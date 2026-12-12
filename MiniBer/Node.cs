@@ -20,25 +20,57 @@ namespace MiniBer
         /// <remarks>See X.690 8.1.2.</remarks>
         public int TagNumber { get; internal set; }
 
+        // A node is kept small, because data can be made of very many of them: what it says about itself
+        // is in a few bytes, and what is asked for seldom (the octets of its header as lists, the type
+        // it was implicitly tagged from) is in an object of its own, made when needed.
+        private byte tagClass;
+        private byte contentType;
+        private byte flags;
+
+        private const byte IndefiniteFlag = 0x01;
+        private const byte NoDataFlag = 0x02;
+        private const byte SetOfFlag = 0x04;
+        // The header, and the contents, are a range of the decoded buffer.
+        private const byte HeaderFromSourceFlag = 0x08;
+        private const byte ContentsFromSourceFlag = 0x10;
+
+        private bool Has(byte flag) => (flags & flag) != 0;
+
+        private void Set(byte flag, bool value) => flags = (byte)(value ? flags | flag : flags & ~flag);
+
+        private sealed class Seldom
+        {
+            public IReadOnlyList<byte>? IdentifierOctets;
+            public IReadOnlyList<byte>? LengthOctets;
+            public UniversalTypes? ImplicitBaseType;
+        }
+
+        private Seldom? seldom;
+
+        // For the nodes that are being built: a decoded node makes it with SeldomOfDecoded.
+        private Seldom SeldomToSet => seldom ??= new Seldom();
+
         /// <summary>
         /// The original identifier octets.
         /// </summary>
         /// <remarks>See X.690 8.1.2.</remarks>
         public IReadOnlyList<byte>? IdentifierOctets
         {
-            get => HeaderOctets(ref identifierOctets, identifierFromSource, headerStart, identifierCount);
-            internal set
-            {
-                identifierOctets = value;
-                identifierFromSource = false;
-            }
+            get => Has(HeaderFromSourceFlag)
+                ? HeaderOctets(ref SeldomOfDecoded().IdentifierOctets, headerStart, IdentifierCount)
+                : seldom?.IdentifierOctets;
+            internal set => SeldomToSet.IdentifierOctets = value;
         }
 
         /// <summary>
         /// Class of the node.
         /// </summary>
         /// <remarks>See X.690 8.1.2.</remarks>
-        public Classes Class { get; internal set; }
+        public Classes Class
+        {
+            get => (Classes)tagClass;
+            internal set => tagClass = (byte)value;
+        }
 
         /// <summary>
         /// Tag of the node (Class and TagNumber).
@@ -49,7 +81,11 @@ namespace MiniBer
         /// Content type of the node.
         /// </summary>
         /// <remarks>See X.690 8.1.2.</remarks>
-        public ContentTypes ContentType { get; internal set; }
+        public ContentTypes ContentType
+        {
+            get => (ContentTypes)contentType;
+            internal set => contentType = (byte)value;
+        }
 
         /// <summary>
         /// True if ContentType is Constructed.
@@ -70,7 +106,7 @@ namespace MiniBer
             get
             {
                 object? inner = Volatile.Read(ref children);
-                return inner == null || inner is Nodes ? (Nodes?)inner : TlvReader.ReadInner(this, inner, contentsStart, contentsLength);
+                return inner == null || inner is Nodes ? (Nodes?)inner : TlvReader.ReadInner(this, inner, ContentsStart, Length);
             }
             internal set => Volatile.Write(ref children, value);
         }
@@ -108,7 +144,11 @@ namespace MiniBer
         /// <remarks>
         /// See X.690 8.1.3.6. When true, Length is the length of the contents, without the end-of-contents octets.
         /// </remarks>
-        public bool IndefiniteLength { get; internal set; }
+        public bool IndefiniteLength
+        {
+            get => Has(IndefiniteFlag);
+            internal set => Set(IndefiniteFlag, value);
+        }
 
         /// <summary>
         /// The original length octets.
@@ -116,84 +156,115 @@ namespace MiniBer
         /// <remarks>See X.690 8.1.3.</remarks>
         public IReadOnlyList<byte>? LengthOctets
         {
-            get => HeaderOctets(ref lengthOctets, lengthFromSource, headerStart + identifierCount, lengthCount);
-            internal set
-            {
-                lengthOctets = value;
-                lengthFromSource = false;
-            }
+            get => Has(HeaderFromSourceFlag)
+                ? HeaderOctets(ref SeldomOfDecoded().LengthOctets, headerStart + IdentifierCount, LengthOctetCount)
+                : seldom?.LengthOctets;
+            internal set => SeldomToSet.LengthOctets = value;
         }
 
         // Identifier and length octets of a decoded node stay in the decoded buffer: the lists are
-        // built only when asked for. A decoded node is then a single object, not one plus two lists
-        // and their arrays, which matters with data made of very many small values.
-        private IReadOnlyList<byte>? identifierOctets;
-        private IReadOnlyList<byte>? lengthOctets;
-        private byte[]? headerSource;
+        // built only when asked for, and how many they are is read from the octets themselves. A decoded
+        // node is then a single object, not one plus two lists and their arrays.
+        private byte[]? source;
         private int headerStart;
-        private int identifierCount;
-        private int lengthCount;
-        private bool identifierFromSource;
-        private bool lengthFromSource;
 
-        private IReadOnlyList<byte>? HeaderOctets(ref IReadOnlyList<byte>? list, bool fromSource, int start, int count)
+        private Seldom SeldomOfDecoded()
         {
-            // Same pattern as Contents: built once, every reader gets the same list.
+            // Same pattern as Contents: made once, every reader gets the same one.
+            var current = Volatile.Read(ref seldom);
+            if (current != null)
+            {
+                return current;
+            }
+            var made = new Seldom();
+            return Interlocked.CompareExchange(ref seldom, made, null) ?? made;
+        }
+
+        private IReadOnlyList<byte> HeaderOctets(ref IReadOnlyList<byte>? list, int start, int count)
+        {
+            // Built once, every reader gets the same list.
             var current = Volatile.Read(ref list);
-            var src = headerSource;
-            if (current != null || !fromSource || src == null)
+            if (current != null)
             {
                 return current;
             }
             var octets = new byte[count];
-            Array.Copy(src, start, octets, 0, count);
+            Array.Copy(source!, start, octets, 0, count);
             IReadOnlyList<byte> built = new System.Collections.ObjectModel.ReadOnlyCollection<byte>(octets);
             return Interlocked.CompareExchange(ref list, built, null) ?? built;
         }
 
         /// <summary>
-        /// Sets the identifier and length octets as a range of the decoded buffer, without copying it.
+        /// Sets identifier and length octets as a range of the decoded buffer, without copying them.
         /// </summary>
-        internal void SetHeader(byte[] data, int start, int identifierOctetCount, int lengthOctetCount)
+        internal void SetHeader(byte[] data, int start)
         {
-            headerSource = data;
+            source = data;
             headerStart = start;
-            identifierCount = identifierOctetCount;
-            lengthCount = lengthOctetCount;
-            identifierOctets = null;
-            lengthOctets = null;
-            identifierFromSource = true;
-            lengthFromSource = true;
+            flags |= HeaderFromSourceFlag;
         }
 
         /// <summary>
-        /// True for a node read from data by the decoder (not built with the factory methods).
+        /// True for decoded nodes; false for nodes built with the factory methods.
         /// </summary>
-        internal bool IsDecoded => headerSource != null;
+        internal bool IsDecoded => Has(HeaderFromSourceFlag);
 
         /// <summary>
         /// Number of identifier octets, without building the list.
         /// </summary>
-        internal int IdentifierCount =>
-            Volatile.Read(ref identifierOctets)?.Count ?? (identifierFromSource ? identifierCount : 0);
+        internal int IdentifierCount
+        {
+            get
+            {
+                if (!Has(HeaderFromSourceFlag))
+                {
+                    return seldom?.IdentifierOctets?.Count ?? 0;
+                }
+                // 8.1.2.4: with tag number 31 in the first octet, the others follow, up to the first
+                // one without bit 8.
+                var data = source!;
+                int pos = headerStart;
+                if ((data[pos] & 0b00011111) == 0b00011111)
+                {
+                    do
+                    {
+                        pos++;
+                    }
+                    while ((data[pos] & 0b10000000) != 0);
+                }
+                return pos - headerStart + 1;
+            }
+        }
 
         /// <summary>
         /// Number of length octets, without building the list.
         /// </summary>
-        internal int LengthOctetCount =>
-            Volatile.Read(ref lengthOctets)?.Count ?? (lengthFromSource ? lengthCount : 0);
+        internal int LengthOctetCount
+        {
+            get
+            {
+                if (!Has(HeaderFromSourceFlag))
+                {
+                    return seldom?.LengthOctets?.Count ?? 0;
+                }
+                // 8.1.3: the short form and the indefinite form are one octet; the long form says in
+                // the first how many follow.
+                byte first = source![headerStart + IdentifierCount];
+                return first <= 0b10000000 ? 1 : 1 + (first & 0b01111111);
+            }
+        }
 
         internal byte IdentifierOctetAt(int index) =>
-            Volatile.Read(ref identifierOctets) is IReadOnlyList<byte> list ? list[index] : headerSource![headerStart + index];
+            Has(HeaderFromSourceFlag) ? source![headerStart + index] : seldom!.IdentifierOctets![index];
 
         internal byte LengthOctetAt(int index) =>
-            Volatile.Read(ref lengthOctets) is IReadOnlyList<byte> list ? list[index] : headerSource![headerStart + identifierCount + index];
+            Has(HeaderFromSourceFlag) ? source![headerStart + IdentifierCount + index] : seldom!.LengthOctets![index];
 
         // Contents are copied from the decoded buffer only when requested.
         private byte[]? contents;
-        private byte[]? source;
-        private int contentsStart;
-        private int contentsLength;
+
+        // Where the contents of a decoded node start in the decoded buffer: after the header.
+        private int ContentsStart => headerStart + IdentifierCount + LengthOctetCount;
 
         /// <summary>
         /// Data contents.
@@ -210,38 +281,66 @@ namespace MiniBer
                 {
                     return current;
                 }
-                var src = source;
-                if (src == null)
+                if (!Has(ContentsFromSourceFlag))
                 {
                     return null;
                 }
-                var copy = new byte[contentsLength];
-                Array.Copy(src, contentsStart, copy, 0, contentsLength);
+                var copy = new byte[Length];
+                Array.Copy(source!, ContentsStart, copy, 0, copy.Length);
                 return Interlocked.CompareExchange(ref contents, copy, null) ?? copy;
             }
             internal set
             {
                 contents = value;
-                source = null;
+                flags = (byte)(flags & ~ContentsFromSourceFlag);
             }
         }
 
         /// <summary>
-        /// Sets the contents as a range of the decoded buffer, without copying it.
+        /// The contents are in the decoded buffer, after the header, for Length octets: they are not copied.
         /// </summary>
-        internal void SetContents(byte[] data, int start, int length)
+        internal void SetContentsFromSource()
         {
             contents = null;
-            source = data;
-            contentsStart = start;
-            contentsLength = length;
+            flags |= ContentsFromSourceFlag;
         }
 
         /// <summary>
         /// True for nodes decoded with DecodeOptions.NoData: Length was declared, but the
         /// contents were not in the data.
         /// </summary>
-        internal bool NoData { get; set; }
+        internal bool NoData
+        {
+            get => Has(NoDataFlag);
+            set => Set(NoDataFlag, value);
+        }
+
+        /// <summary>
+        /// True for nodes built with SetOf(): DER and CER sort their components by encoding,
+        /// instead of by tag (X.690 11.6 and 10.3).
+        /// </summary>
+        internal bool IsSetOf
+        {
+            get => Has(SetOfFlag);
+            private set => Set(SetOfFlag, value);
+        }
+
+        /// <summary>
+        /// For nodes built with Implicit(): the universal type of the original node, so the
+        /// encoder can apply its rules (SET sorting, string segmentation) under the new tag.
+        /// Null for decoded nodes, whose base type is unknown without a schema.
+        /// </summary>
+        internal UniversalTypes? ImplicitBaseType
+        {
+            get => Volatile.Read(ref seldom)?.ImplicitBaseType;
+            private set
+            {
+                if (value != null || seldom != null)
+                {
+                    SeldomToSet.ImplicitBaseType = value;
+                }
+            }
+        }
 
         /// <summary>
         /// Number of identifier and length octets.
@@ -277,8 +376,8 @@ namespace MiniBer
                 // A decoded node: its contents are read where they are, in the buffer the node already
                 // refers to (the decoder's own copy, or the caller's array with NoCopy), without
                 // copying them again.
-                nodes = source != null
-                    ? TlvReader.Read(source, contentsStart, contentsLength, Offset + HeaderLength,
+                nodes = Has(ContentsFromSourceFlag)
+                    ? TlvReader.Read(source!, ContentsStart, Length, Offset + HeaderLength,
                         decodeOptions | DecodeOptions.NoCopy, Decoder.DefaultMaxDepth)
                     : TlvReader.Read(
                         data: Contents,

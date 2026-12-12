@@ -158,9 +158,8 @@ namespace MiniBer
 
             int headerStart = pos;
             ReadIdentifier(data, ref pos, end, node);
-            int identifierCount = pos - headerStart;
             ReadLength(data, ref pos, end, node);
-            node.SetHeader(data, headerStart, identifierCount, pos - headerStart - identifierCount);
+            node.SetHeader(data, headerStart);
 
             if (ctx.Strict is EncodingRules strictHeader)
             {
@@ -214,7 +213,7 @@ namespace MiniBer
                 }
 
                 node.Length = pos - contentsStart;
-                node.SetContents(data, contentsStart, node.Length);
+                node.SetContentsFromSource();
                 if (children.Count > 0)
                 {
                     node.Nodes = children;
@@ -231,7 +230,7 @@ namespace MiniBer
                 throw new UnexpectedEndOfStreamException();
             }
 
-            node.SetContents(data, pos, node.Length);
+            node.SetContentsFromSource();
             int contentsEnd = pos + node.Length;
 
             if (node.IsConstructed &&

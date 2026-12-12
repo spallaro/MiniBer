@@ -22,19 +22,6 @@ namespace MiniBer
     public partial class Node
     {
         /// <summary>
-        /// True for nodes built with SetOf(): DER and CER sort their components by encoding,
-        /// instead of by tag (X.690 11.6 and 10.3).
-        /// </summary>
-        internal bool IsSetOf { get; private set; }
-
-        /// <summary>
-        /// For nodes built with Implicit(): the universal type of the original node, so the
-        /// encoder can apply its rules (SET sorting, string segmentation) under the new tag.
-        /// Null for decoded nodes, whose base type is unknown without a schema.
-        /// </summary>
-        internal UniversalTypes? ImplicitBaseType { get; private set; }
-
-        /// <summary>
         /// The universal type whose encoding rules apply to this node: its own tag if universal,
         /// otherwise the type it was implicitly tagged from (if known).
         /// </summary>
