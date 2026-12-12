@@ -49,13 +49,11 @@ const pages = {
     "Decoding": {
         count: 4,
         before: {
-            // The forms of the call, with data that is DER.
-            1: "var data = Uint8Array.of(0x01, 0x01, 0xFF, 0x02, 0x01, 0x05, 0x05, 0x00); var offset = 3, count = 3;",
             2: "var file = Uint8Array.from([0x30, 0x7E, ...Array(4).fill([5, 0]).flat(), 0x30, 0x74, ...Array(58).fill([5, 0]).flat(), ...Array(2048).fill([5, 0]).flat()]);",
         },
         after: {
             0: `same(nodes.length, "5");`,
-            1: `same(hex(encode(decode(data.subarray(offset, offset + count)))), "02 01 05");`,
+            1: `var part = decode(der.subarray(2, 5)).get(0); same([decode(der).get(0).nodes.length, part.readInt32(), part.offset].join("|"), "2|5|0"); expectThrow(() => decode(data, DecodeOptions.RequireDer), "Asn1ParseError", "Not valid DER: tag numbers below 31 must use a single identifier octet (8.1.2.2) (offset 3).");`,
             3: `same(fields.length, "58");`,
         },
     },
