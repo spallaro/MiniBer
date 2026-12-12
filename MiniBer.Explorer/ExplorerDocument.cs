@@ -176,8 +176,18 @@ namespace MiniBer.Explorer
             if (element != null)
             {
                 result.Roots.Add(ItemOf(element));
-                result.Json = Schema!.ToJson(element, indented: true);
-                result.Xml = Schema.ToXml(element, indented: true);
+                try
+                {
+                    string json = Schema!.ToJson(element, indented: true);
+                    result.Xml = Schema.ToXml(element, indented: true);
+                    result.Json = json;
+                }
+                catch (Asn1ParseException ex)
+                {
+                    // A value that is read as its type but can't be written: a REAL that is not a number.
+                    result.Xml = null;
+                    result.Checks.Add(new Check(false, "JSON and XML can't be written: " + ex.Message));
+                }
             }
             else
             {

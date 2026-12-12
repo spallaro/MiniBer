@@ -6,6 +6,10 @@
 
 - In the repository, not in the packages: MiniBer Explorer for the web (`MiniBer.Explorer.Web`), the page that shows what the library reads in encoded data, as MiniBer Explorer does on Windows. It is made with MiniBer for JavaScript and reads everything in the browser.
 
+### Fixed
+
+- In the repository, not in the packages: MiniBer Explorer for Windows stopped with an error on a value with a REAL that is not a number. The value is shown, and a check says that JSON and XML can't be written.
+
 ## 4.4.2
 
 ### Changed

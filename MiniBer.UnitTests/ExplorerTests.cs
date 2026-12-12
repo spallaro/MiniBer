@@ -655,6 +655,21 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void Value_ThatCantBeWritten_IsStillShown()
+        {
+            // r has a base that is reserved: it is a REAL by its tag, but not a number.
+            var document = new ExplorerDocument();
+            document.AddModule("M.asn", "M DEFINITIONS AUTOMATIC TAGS ::= BEGIN B ::= SEQUENCE { e INTEGER, r REAL } END");
+            document.SetData(new byte[] { 0x30, 0x07, 0x80, 0x01, 0x01, 0x81, 0x02, 0xFF, 0xFF }, "hexadecimal");
+            var result = document.Decode("M.B", EncodingRules.Ber);
+            StringAssert.StartsWith(result.Checks.Single(c => !c.Passed).Text, "JSON and XML can't be written:");
+            Assert.AreEqual("B", result.Roots[0].Name);
+            Assert.AreEqual(2, result.Roots[0].Children.Count);
+            Assert.IsNull(result.Json);
+            Assert.IsNull(result.Xml);
+        }
+
+        [TestMethod]
         public void Data_ThatIsNotOfTheType_IsShownAsNodes()
         {
             var document = SampleDocument("30 03 02 01 05");
