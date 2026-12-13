@@ -25,6 +25,8 @@ With a schema parsed at run time, values can also be read with the C# `dynamic` 
 
 **JavaScript and TypeScript.** The same library is on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. The guide is one for the two libraries: see [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) in the wiki.
 
+**Go.** The same library for Go is in a repository of its own, [miniber-go](https://github.com/spallaro/miniber-go) (`go get github.com/spallaro/miniber-go/v4`): the same three levels, with Go types generated from the ASN.1 modules, the same version number, and tested on the same data. See [Go](https://github.com/spallaro/MiniBer/wiki/Go) in the wiki.
+
 **MiniBer Explorer.** The repository also has a program to look into encoded data with the library: the structure, the bytes, the checks, JSON and XML. It is a Windows program and a web page that reads everything in the browser; see [MiniBer Explorer](#miniber-explorer).
 
 ## Architecture
@@ -49,6 +51,7 @@ The nodes read and write the encoded data, and know nothing of ASN.1 modules. Th
 * **Large data**: decoded where it is, without a copy, and only as far as it is looked at (`DecodeOptions.Lazy`).
 * **Lightweight**: zero external dependencies.
 * **JavaScript and TypeScript**: the same library as an npm package, `miniber`, written in TypeScript.
+* **Go**: the same library as a Go module, [miniber-go](https://github.com/spallaro/miniber-go).
 
 ## Installation
 
@@ -163,6 +166,7 @@ And also:
 * [Upgrading](https://github.com/spallaro/MiniBer/wiki/Upgrading): from version 3 and from version 2.
 * [MiniBer Explorer](https://github.com/spallaro/MiniBer/wiki/MiniBer-Explorer): the Windows program and the web page that show what the library reads.
 * [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript): the npm package, and how the names and the types of C# become those of JavaScript.
+* [Go](https://github.com/spallaro/MiniBer/wiki/Go): MiniBer for Go, and how the names of C# become those of Go; the chapters have their examples in Go too.
 * [Building and testing](https://github.com/spallaro/MiniBer/wiki/Building-and-testing): the examples, the tests, the packages, the data the two libraries are tested on.
 
 The wiki describes the latest version; the changes of each version are in the [CHANGELOG](CHANGELOG.md), and how to report a security problem in [SECURITY.md](SECURITY.md).
