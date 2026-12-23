@@ -1,4 +1,6 @@
-﻿namespace MiniBer.UnitTests
+﻿using MiniBer.Schema;
+
+namespace MiniBer.UnitTests
 {
     /// <summary>
     /// Regression tests for the decoder fixes of version 2.0.0.
@@ -322,6 +324,37 @@
 
             Assert.IsNotNull(found);
             Assert.AreEqual(0x02, found.TagNumber);
+        }
+
+        [TestMethod]
+        public void Encode_EmptyUniversalZeroInsideIndefiniteLength_Throws()
+        {
+            // 00 00 inside an indefinite length would be read as its end: the node would be lost.
+            var nodes = Decoder.Decode([0x30, 0x02, 0x00, 0x00]);
+
+            CollectionAssert.AreEqual(new byte[] { 0x30, 0x02, 0x00, 0x00 }, Encoder.Encode(nodes, EncodingRules.Ber));
+            CollectionAssert.AreEqual(new byte[] { 0x30, 0x02, 0x00, 0x00 }, Encoder.Encode(nodes, EncodingRules.Der));
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => Encoder.Encode(nodes, EncodingRules.Cer));
+            StringAssert.Contains(ex.Message, "end-of-contents");
+
+            // With contents it is not the end-of-contents octets: it is written.
+            var withContents = Decoder.Decode([0x30, 0x03, 0x00, 0x01, 0x05]);
+            CollectionAssert.AreEqual(
+                new byte[] { 0x30, 0x80, 0x00, 0x01, 0x05, 0x00, 0x00 }, Encoder.Encode(withContents, EncodingRules.Cer));
+        }
+
+        [TestMethod]
+        [DataRow("T{X} ::= SEQUENCE { a CLASS { &id INTEGER } } U ::= T{INTEGER}")]
+        [DataRow("T{X} ::= SEQUENCE { a X } U ::= T{CLASS { &id INTEGER }}")]
+        public void Schema_ClassInsideParameterizedType_ThrowsAsn1SchemaException(string body)
+        {
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() =>
+                Asn1Schema.Parse("M DEFINITIONS ::= BEGIN " + body + " END"));
+
+            StringAssert.Contains(ex.Message, "Information object classes are not supported here.");
+            Assert.AreEqual("M", ex.ModuleName);
+            Assert.AreEqual(1, ex.Line);
+            Assert.IsTrue(ex.Column > 0);
         }
     }
 

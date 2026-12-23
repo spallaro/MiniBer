@@ -27,7 +27,13 @@ namespace MiniBer.Schema
         /// <summary>
         /// An assignment that can't be parsed as a whole: it is skipped with a diagnostic.
         /// </summary>
-        private sealed class UnsupportedAssignment(string message) : Exception(message);
+        internal sealed class UnsupportedAssignment(string message, string? moduleName = null, int line = 0, int column = 0) : Exception(message)
+        {
+            // Where it is, for the one that is thrown while a parameterized type is read.
+            public string? ModuleName { get; } = moduleName;
+            public int Line { get; } = line;
+            public int Column { get; } = column;
+        }
 
         private Asn1Parser(List<Asn1Token> tokens, List<Asn1Diagnostic> diagnostics)
         {
@@ -1807,7 +1813,7 @@ namespace MiniBer.Schema
                 }
 
                 case "CLASS":
-                    throw new UnsupportedAssignment("Information object classes are not supported: skipped.");
+                    throw new UnsupportedAssignment("Information object classes are not supported: skipped.", module?.Name, t.Line, t.Column);
             }
 
             if (t.IsValueReference && Peek(1).Is("<"))

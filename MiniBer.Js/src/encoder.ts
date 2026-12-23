@@ -3,6 +3,7 @@
  * Released under the terms of MIT license.
  * Please see LICENSE.md for more details.
  */
+import { Asn1ParseError } from "./errors.js";
 import { ByteWriter, noBytes } from "./internal.js";
 import { Node, Nodes } from "./node.js";
 import { Tag } from "./tag.js";
@@ -75,7 +76,7 @@ function write(node: Node, rules: EncodingRules, output: ByteWriter, depth: numb
     if (indefinite) {
         writeIdentifier(node, rules, true, output);
         output.push(0x80);
-        writeConstructedContents(node, rules, output, depth);
+        writeConstructedContents(node, rules, output, depth, true);
         output.push(0x00);
         output.push(0x00);
     } else {
@@ -105,7 +106,17 @@ export function constructedContents(node: Node, rules: EncodingRules, depth: num
     return output.toBytes();
 }
 
-function writeConstructedContents(node: Node, rules: EncodingRules, output: ByteWriter, depth: number): void {
+/**
+ * Inside an indefinite length, a node written as 00 00 would be read as the end of the contents
+ * (8.1.5): it is refused.
+ */
+function refuseEndOfContents(output: ByteWriter, start: number): void {
+    if (output.length - start >= 2 && output.at(start) === 0x00 && output.at(start + 1) === 0x00) {
+        throw new Asn1ParseError("A [UNIVERSAL 0] node without contents can't be written inside an indefinite length: its octets are the end-of-contents octets (8.1.5).");
+    }
+}
+
+function writeConstructedContents(node: Node, rules: EncodingRules, output: ByteWriter, depth: number, indefinite = false): void {
     const children: Nodes | null = node.nodes;
     if (children === null) {
         output.pushBytes(node.contents ?? noBytes());
@@ -114,7 +125,9 @@ function writeConstructedContents(node: Node, rules: EncodingRules, output: Byte
     const sort = rules !== EncodingRules.Ber && node._effectiveUniversalType === UniversalTypes.Set;
     if (!sort) {
         for (const child of children) {
+            const childStart = output.length;
             write(child, rules, output, depth + 1);
+            if (indefinite) refuseEndOfContents(output, childStart);
         }
         return;
     }
@@ -124,6 +137,7 @@ function writeConstructedContents(node: Node, rules: EncodingRules, output: Byte
     for (const child of children) {
         const childStart = output.length;
         write(child, rules, output, depth + 1);
+        if (indefinite) refuseEndOfContents(output, childStart);
         encodings.push(output.copyFrom(childStart));
     }
     output.truncate(start);

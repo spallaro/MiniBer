@@ -19,7 +19,7 @@ import type { SchemaDecodeSettings } from "./codec.js";
 import { Asn1Element } from "./element.js";
 import { elementOf, fromJson, toJson } from "./json.js";
 import { fromXml, toXml } from "./xml.js";
-import { Asn1Parser, nameUnnamed, trimEnd } from "./parser.js";
+import { Asn1Parser, UnsupportedAssignment, nameUnnamed, trimEnd } from "./parser.js";
 
 /** The classes every module has without defining or importing them (X.681 annex A and B). */
 const builtinClasses = `
@@ -100,7 +100,13 @@ export class Asn1Schema {
             names.add(module.name);
         }
         const schema = new Asn1Schema(modules, diagnostics);
-        new Resolver(schema).run();
+        try {
+            new Resolver(schema).run();
+        } catch (ex) {
+            if (!(ex instanceof UnsupportedAssignment)) throw ex;
+            // Inside a parameterized type, read when it is used: there is no assignment to skip.
+            throw new Asn1SchemaError(ex.message.replace(": skipped.", " here."), ex.moduleName, ex.line, ex.column);
+        }
         return schema;
     }
 

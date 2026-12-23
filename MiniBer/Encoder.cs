@@ -103,7 +103,7 @@ namespace MiniBer
             {
                 WriteIdentifier(node, rules, constructed: true, output);
                 output.Add(0x80);
-                WriteConstructedContents(node, rules, output, depth);
+                WriteConstructedContents(node, rules, output, depth, indefinite: true);
                 output.Add(0x00);
                 output.Add(0x00);
             }
@@ -135,7 +135,7 @@ namespace MiniBer
             return [.. output];
         }
 
-        private static void WriteConstructedContents(Node node, EncodingRules rules, List<byte> output, int depth)
+        private static void WriteConstructedContents(Node node, EncodingRules rules, List<byte> output, int depth, bool indefinite = false)
         {
             if (node.Nodes == null)
             {
@@ -148,7 +148,12 @@ namespace MiniBer
             {
                 foreach (var child in node.Nodes)
                 {
+                    int childStart = output.Count;
                     Write(child, rules, output, depth + 1);
+                    if (indefinite)
+                    {
+                        RefuseEndOfContents(output, childStart);
+                    }
                 }
                 return;
             }
@@ -160,6 +165,10 @@ namespace MiniBer
             {
                 int childStart = output.Count;
                 Write(child, rules, output, depth + 1);
+                if (indefinite)
+                {
+                    RefuseEndOfContents(output, childStart);
+                }
                 var encoding = new byte[output.Count - childStart];
                 output.CopyTo(childStart, encoding, 0, encoding.Length);
                 encodings.Add(encoding);
@@ -169,6 +178,19 @@ namespace MiniBer
             foreach (var encoding in encodings)
             {
                 output.AddRange(encoding);
+            }
+        }
+
+        /// <summary>
+        /// Inside an indefinite length, a node written as 00 00 would be read as the end of the
+        /// contents (8.1.5): it is refused.
+        /// </summary>
+        private static void RefuseEndOfContents(List<byte> output, int start)
+        {
+            if (output.Count - start >= 2 && output[start] == 0x00 && output[start + 1] == 0x00)
+            {
+                throw new Asn1ParseException(
+                    "A [UNIVERSAL 0] node without contents can't be written inside an indefinite length: its octets are the end-of-contents octets (8.1.5).");
             }
         }
 

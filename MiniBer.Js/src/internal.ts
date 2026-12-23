@@ -79,6 +79,11 @@ export class ByteWriter {
         return this.count;
     }
 
+    /** The byte written at the given position. */
+    at(position: number): number {
+        return this.buffer[position]!;
+    }
+
     private reserve(more: number): void {
         const needed = this.count + more;
         if (needed <= this.buffer.length) return;

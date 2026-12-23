@@ -88,7 +88,16 @@ namespace MiniBer.Schema
             }
 
             var schema = new Asn1Schema(modules, diagnostics);
-            new Resolver(schema).Run();
+            try
+            {
+                new Resolver(schema).Run();
+            }
+            catch (Asn1Parser.UnsupportedAssignment ex)
+            {
+                // Inside a parameterized type, read when it is used: there is no assignment to skip.
+                throw new Asn1SchemaException(
+                    ex.Message.Replace(": skipped.", " here."), ex.ModuleName, ex.Line, ex.Column);
+            }
             return schema;
         }
 

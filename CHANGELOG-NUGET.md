@@ -3,6 +3,13 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Fixed
+
+- `Asn1Schema.Parse` throws `Asn1SchemaException`, with the position, for an information object class written where a type is expected inside a parameterized type, as in `T{X} ::= SEQUENCE { a CLASS { ... } }` once `T` is used. Before, an exception that is not of the library came out. Also in MiniBer for JavaScript, where it was an `Error` that is not `Asn1SchemaError`.
+- `Encoder.Encode` with CER, or with BER for a node that keeps its indefinite length, throws `Asn1ParseException` for an inner node `[UNIVERSAL 0]` without contents. Its octets, `00 00`, are those that end an indefinite length: the data written before was read back without that node and with two octets left over. Also in MiniBer for JavaScript (`Asn1ParseError`).
+
 ## 4.5.2
 
 ### Fixed

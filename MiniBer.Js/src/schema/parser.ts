@@ -16,7 +16,11 @@ import {
 } from "./model.js";
 
 /** An assignment that can't be parsed as a whole: it is skipped with a diagnostic. */
-class UnsupportedAssignment extends Error {
+export class UnsupportedAssignment extends Error {
+    // Where it is, for the one that is thrown while a parameterized type is read.
+    constructor(message: string, readonly moduleName: string | null = null, readonly line = 0, readonly column = 0) {
+        super(message);
+    }
 }
 
 /** The text without the given character at its end, however many times it is there. */
@@ -1466,7 +1470,7 @@ export class Asn1Parser {
                 return instance;
             }
             case "CLASS":
-                throw new UnsupportedAssignment("Information object classes are not supported: skipped.");
+                throw new UnsupportedAssignment("Information object classes are not supported: skipped.", this.module?.name ?? null, t.line, t.column);
             default:
                 break;
         }
