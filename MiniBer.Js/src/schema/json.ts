@@ -10,7 +10,7 @@ import { forMessage } from "../internal.js";
 import { Node } from "../node.js";
 import { DecodeOptions, EncodingRules } from "../types.js";
 import {
-    BuildFrame, TableShape, buildNode, decodeNode, identifyIn, nodeFromText, plainContained, tableOfComponent, typeFromTable,
+    BuildFrame, TableShape, buildNode, decodeNode, identifyIn, maxContainedDepth, nodeFromText, plainContained, tableOfComponent, typeFromTable,
     typeOf,
 } from "./codec.js";
 import { Asn1Choice, Asn1Element } from "./element.js";
@@ -607,6 +607,9 @@ function jsonIsString(type: Asn1Type): boolean {
 }
 
 class JsonToValues {
+    // Contents constraints inside contents constraints, the levels being read.
+    private containedLevels = 0;
+
     // The SEQUENCE and SET values being read, the innermost last, each with the components read so far.
     private readonly reading: BuildFrame[] = [];
 
@@ -681,10 +684,16 @@ class JsonToValues {
                 return bitsOf(bytesOf(value.text, path, value), bitLength, path, json);
             }
             case Asn1TypeKind.OctetString: {
-                const inside = plainContained(position);
+                const inside = this.containedLevels < maxContainedDepth ? plainContained(position) : null;
                 if (inside !== null && (json.kind !== JsonKinds.String || jsonIsString(inside))) {
-                    // OCTET STRING (CONTAINING Type): the value in it.
-                    return encodeNodes(nodeFromText(inside, this.read(json, inside, path), path, "JSON"), EncodingRules.Der);
+                    // OCTET STRING (CONTAINING Type): the value in it. A type can be the contents of
+                    // itself: after the levels decoding reads, the value is the octets.
+                    this.containedLevels++;
+                    try {
+                        return encodeNodes(nodeFromText(inside, this.read(json, inside, path), path, "JSON"), EncodingRules.Der);
+                    } finally {
+                        this.containedLevels--;
+                    }
                 }
                 if (json.kind !== JsonKinds.String) throw expectedError(path, "hexadecimal digits", json);
                 return bytesOf(json.text, path, json);

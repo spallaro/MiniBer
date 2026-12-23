@@ -393,7 +393,21 @@ namespace MiniBer.Generator
                 case Asn1TypeKind.SequenceOf:
                 case Asn1TypeKind.SetOf:
                 {
-                    var element = Map(t.ElementType!, owner, baseName + "Item");
+                    // T ::= SEQUENCE OF T: a list of lists of lists, without end.
+                    if (!mappingLists.Add(t))
+                    {
+                        throw new Asn1SchemaException(
+                            $"{t.Name ?? "A type"} is a list of itself: no C# type can be written for it.", t.Module.Name, t.Line, t.Column);
+                    }
+                    CsType element;
+                    try
+                    {
+                        element = Map(t.ElementType!, owner, baseName + "Item");
+                    }
+                    finally
+                    {
+                        mappingLists.Remove(t);
+                    }
                     return new CsType
                     {
                         Kind = ValueKind.List,
@@ -442,6 +456,11 @@ namespace MiniBer.Generator
         }
 
         private readonly List<Decl> topLevelInline = [];
+
+        /// <summary>
+        /// The SEQUENCE OF and SET OF types whose element type is being worked out.
+        /// </summary>
+        private readonly HashSet<Asn1Type> mappingLists = [];
 
         private static CsType DeclType(Decl decl) => new()
         {
@@ -661,7 +680,15 @@ namespace MiniBer.Generator
         private static string Summary(string text)
         {
             if (text.Length > 300) text = text.Remove(300) + "...";
-            return text.Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
+            // The text is written in a comment of one line. A string of the module can hold line
+            // ends, and what follows one would be read as C#: every character that ends a line for
+            // the compiler, and the other control characters, become a space.
+            var line = new System.Text.StringBuilder(text.Length);
+            foreach (char c in text)
+            {
+                line.Append(char.IsControl(c) || c == '\u2028' || c == '\u2029' ? ' ' : c);
+            }
+            return line.ToString().Replace("&", "&amp;").Replace("<", "&lt;").Replace(">", "&gt;");
         }
 
         private void EmitDecl(CodeWriter w, Decl decl)

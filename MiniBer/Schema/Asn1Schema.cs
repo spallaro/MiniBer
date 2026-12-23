@@ -25,6 +25,11 @@ namespace MiniBer.Schema
         private readonly List<Asn1Module> modules;
         private readonly List<Asn1Diagnostic> diagnostics;
 
+        /// <summary>
+        /// Reads the DEFAULT of a component as decoding does. Nothing where there is no decoding.
+        /// </summary>
+        partial void ReadDefault(Asn1Component c);
+
         private Asn1Schema(List<Asn1Module> modules, List<Asn1Diagnostic> diagnostics)
         {
             this.modules = modules;
@@ -219,6 +224,7 @@ namespace MiniBer.Schema
             private readonly HashSet<string> reportedMissingModules = [];
             private readonly HashSet<Asn1Type> expanded = [];
             private readonly HashSet<Asn1Type> expanding = [];
+            private int expandDepth;
 
             public void Run()
             {
@@ -418,6 +424,13 @@ namespace MiniBer.Schema
                     foreach (var type in module.types.Values) Walk(type, ResolveValueRange);
                 }
                 foreach (var type in InstanceTypes()) Walk(type, ResolveValueRange);
+
+                // A DEFAULT value in which the component itself is absent has no end (needs the values).
+                foreach (var module in schema.modules)
+                {
+                    foreach (var type in module.types.Values) Walk(type, CheckDefaultNesting);
+                }
+                foreach (var type in InstanceTypes()) Walk(type, CheckDefaultNesting);
 
                 // The text of the modules is no longer needed.
                 foreach (var module in schema.modules)
@@ -1714,7 +1727,12 @@ namespace MiniBer.Schema
                     {
                         throw Error($"COMPONENTS OF in a {type.Kind} must refer to a {type.Kind}.", c.ComponentsOf);
                     }
+                    if (++expandDepth > Asn1Parser.MaxNesting)
+                    {
+                        throw Error($"COMPONENTS OF nested more than {Asn1Parser.MaxNesting} levels.", c.ComponentsOf);
+                    }
                     Expand(of);
+                    expandDepth--;
                     // X.690 25.5: only the root components are included, as copies (they may be re-tagged).
                     foreach (var included in of.Components.Where(x => !x.IsExtensionAddition))
                     {
@@ -1742,8 +1760,48 @@ namespace MiniBer.Schema
                 // COMPONENTS OF can bring in a second component without a name: it is named as one written here.
                 Asn1Parser.NameUnnamed(components);
                 type.Components = components;
+                // The types written inside the components, while this one is still being expanded: one
+                // that includes the components of this type would hold itself, and be expanded without end.
+                foreach (var c in components)
+                {
+                    ExpandInside(c.Type);
+                }
                 expanding.Remove(type);
                 expanded.Add(type);
+            }
+
+            /// <summary>
+            /// Expands the SEQUENCE, SET or CHOICE written inside a type: the type itself, or what its
+            /// elements or its contents are. Not through references.
+            /// </summary>
+            private void ExpandInside(Asn1Type? type)
+            {
+                while (type != null && type.Kind != Asn1TypeKind.Reference)
+                {
+                    if (type.Kind is Asn1TypeKind.Sequence or Asn1TypeKind.Set or Asn1TypeKind.Choice)
+                    {
+                        Expand(type);
+                        return;
+                    }
+                    type = type.ElementType ?? type.Contained;
+                }
+            }
+
+            /// <summary>
+            /// Reads the DEFAULT values that are read as data is (those of the structured types), as
+            /// decoding does the first time one is needed: one that holds its own component, absent, is
+            /// found now.
+            /// </summary>
+            private void CheckDefaultNesting(Asn1Type type)
+            {
+                foreach (var c in type.Components)
+                {
+                    if (c.DefaultValue == null || !Asn1Component.IsStructuredDefault(c.Type.Resolve()))
+                    {
+                        continue;
+                    }
+                    schema.ReadDefault(c);
+                }
             }
 
             // --- 3. Tag modes, named numbers ---

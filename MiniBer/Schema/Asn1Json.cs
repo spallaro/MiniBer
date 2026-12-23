@@ -743,9 +743,19 @@ namespace MiniBer.Schema
                     }
                     return BitsOf(BytesOf(value.Text, path, value), bitLength, path, json);
                 }
-                case Asn1TypeKind.OctetString when PlainContained(position) is Asn1Type inside && (json.Kind != JsonValue.Kinds.String || JsonIsString(inside)):
-                    // OCTET STRING (CONTAINING Type): the value in it.
-                    return Encoder.Encode(NodeFromText(inside, JsonToValue(json, inside, path), path, "JSON"), EncodingRules.Der);
+                case Asn1TypeKind.OctetString when containedLevels < MaxContainedLevels && PlainContained(position) is Asn1Type inside &&
+                    (json.Kind != JsonValue.Kinds.String || JsonIsString(inside)):
+                    // OCTET STRING (CONTAINING Type): the value in it. A type can be the contents of
+                    // itself: after the levels decoding reads, the value is the octets.
+                    containedLevels++;
+                    try
+                    {
+                        return Encoder.Encode(NodeFromText(inside, JsonToValue(json, inside, path), path, "JSON"), EncodingRules.Der);
+                    }
+                    finally
+                    {
+                        containedLevels--;
+                    }
                 case Asn1TypeKind.OctetString:
                     return json.Kind == JsonValue.Kinds.String ? BytesOf(json.Text, path, json) : throw JsonError(path, "hexadecimal digits", json);
                 case Asn1TypeKind.ObjectIdentifier:

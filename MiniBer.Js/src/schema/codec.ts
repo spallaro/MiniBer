@@ -8,6 +8,7 @@ import { decode as decodeNodes } from "../decoder.js";
 import type { DecodeSettings } from "../decoder.js";
 import { compareEncodings, compareTags, encode as encodeNodes } from "../encoder.js";
 import { Asn1ParseError } from "../errors.js";
+import { Asn1SchemaError } from "./errors.js";
 import { sameBytes } from "../internal.js";
 import { Node, integerContents } from "../node.js";
 import { checkContents, rulesFromOptions } from "../strictRules.js";
@@ -601,7 +602,7 @@ function hasSizeConstraint(type: Asn1Type | null): boolean {
 // ---------------------------------------------------------------
 
 /** Contents constraints inside contents constraints: the levels the data can ask for. */
-const maxContainedDepth = 16;
+export const maxContainedDepth = 16;
 
 // What a node without nodes inside is read as: never changed.
 const noNodes: readonly Node[] = [];
@@ -640,7 +641,9 @@ export class SchemaDecoder {
         private readonly schema: Asn1Schema,
         private readonly strict: EncodingRules | null,
         private readonly definedBy: DefinedByTable | null,
-        private readonly checkConstraints: boolean) {
+        private readonly checkConstraints: boolean,
+        // The components whose DEFAULT value is being read, the innermost last.
+        private readonly readingDefaults: readonly Asn1Component[] = []) {
     }
 
     decode(position: Asn1Type, node: Node, name: string, path: string): Asn1Element {
@@ -966,7 +969,7 @@ export class SchemaDecoder {
                 fields.push(field);
                 i++;
             } else if (c.canBeAbsent) {
-                if (c.defaultValue !== null) fields.push(defaultElement(c, this.schema));
+                if (c.defaultValue !== null) fields.push(defaultElement(c, this.schema, this.readingDefaults));
             } else {
                 throw decodeError(path, i < children.length
                     ? `component ${c.name} (${c.type}) expected, found ${children[i]!.tag}`
@@ -1024,7 +1027,7 @@ export class SchemaDecoder {
         for (const c of t.components) {
             const field = found.get(c);
             if (field !== undefined) fields.push(field);
-            else if (c.defaultValue !== null) fields.push(defaultElement(c, this.schema));
+            else if (c.defaultValue !== null) fields.push(defaultElement(c, this.schema, this.readingDefaults));
             else if (!c.canBeAbsent) throw decodeError(path, `component ${c.name} (${c.type}) is missing`, n);
         }
         decoded.length = 0;
@@ -1162,13 +1165,36 @@ function checkEnumerated(t: Asn1Type, element: Asn1Element, path: string, n: Nod
     }
 }
 
-function defaultElement(c: Asn1Component, schema: Asn1Schema): Asn1Element {
+/**
+ * Reads the DEFAULT of a component as decoding does the first time it is needed, when the modules
+ * are read: a value that holds its own component stops with its error now.
+ * @internal
+ */
+export function readDefault(c: Asn1Component, schema: Asn1Schema): void {
+    try {
+        defaultElement(c, schema, []);
+    } catch (error) {
+        // Anything else is what decoding gives when the value is needed, as before.
+        if (error instanceof Asn1SchemaError) throw error;
+    }
+}
+
+/**
+ * The element of an absent component with a DEFAULT. reading are the components whose DEFAULT is
+ * being read: a value that is absent in its own DEFAULT would be read without end.
+ */
+function defaultElement(c: Asn1Component, schema: Asn1Schema, reading: readonly Asn1Component[]): Asn1Element {
     const definition = c.type.resolve();
+    if (isStructuredDefault(definition) && reading.includes(c)) {
+        const which = c.name.length === 0 ? "a component without a name" : `component ${c.name}`;
+        throw new Asn1SchemaError(
+            `The DEFAULT of ${which} holds the component itself: the value has no end.`, c.type.module.name, c.line, c.column);
+    }
     const node = isStructuredDefault(definition) ? defaultNodeOf(c) : null;
     if (node !== null) {
         try {
             // The value is read from its node, as one in the data is: so it has all of an element.
-            const read = new SchemaDecoder(schema, null, null, false).decode(c.type, node, c.name, c.name);
+            const read = new SchemaDecoder(schema, null, null, false, [...reading, c]).decode(c.type, node, c.name, c.name);
             mutable(read).isDefault = true;
             return read;
         } catch (error) {
@@ -1359,6 +1385,9 @@ function normalize(type: Asn1Type | null, value: unknown): unknown {
 
 /** @internal */
 export class SchemaEncoder {
+    // Contents constraints inside contents constraints, the levels being built.
+    private containedLevels = 0;
+
     // The SEQUENCE and SET values being built, the innermost last: an identifying component can be of an outer one.
     private readonly building: BuildFrame[] = [];
 
@@ -1408,10 +1437,17 @@ export class SchemaEncoder {
                 if (value instanceof Uint8Array) {
                     return Node.octetString(value);
                 }
-                const contained = value !== null ? containedOf(position) : null;
+                const contained = value !== null && this.containedLevels < maxContainedDepth ? containedOf(position) : null;
                 if (contained !== null && tableOf(contained) === null) {
-                    // OCTET STRING (CONTAINING Type), given the value: its DER encoding.
-                    return Node.octetString(encodeNodes(this.build(contained, value, path), EncodingRules.Der));
+                    // OCTET STRING (CONTAINING Type), given the value: its DER encoding. A type can
+                    // be the contents of itself: after the levels decoding reads, the octets must
+                    // be given.
+                    this.containedLevels++;
+                    try {
+                        return Node.octetString(encodeNodes(this.build(contained, value, path), EncodingRules.Der));
+                    } finally {
+                        this.containedLevels--;
+                    }
                 }
                 throw expected(path, "Uint8Array", value);
             }

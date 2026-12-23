@@ -719,5 +719,82 @@ namespace MiniBer.UnitTests
             CollectionAssert.AreEqual(new List<BigInteger> { 1, 2, 3 }, back.Items);
             Assert.IsNull(back.Notes);
         }
+
+        // ---------------------------------------------------------------
+        // Modules whose types or values have no end.
+        // ---------------------------------------------------------------
+
+        private static string Module(string body) => "M DEFINITIONS ::= BEGIN " + body + " END";
+
+        [TestMethod]
+        [DataRow("B ::= SEQUENCE { b SEQUENCE { COMPONENTS OF B } }", "COMPONENTS OF refers back to the type itself")]
+        [DataRow("B ::= SEQUENCE { b SEQUENCE OF SEQUENCE { COMPONENTS OF C } } C ::= SEQUENCE { COMPONENTS OF B }", "COMPONENTS OF refers back to the type itself")]
+        [DataRow("A ::= SEQUENCE { a A DEFAULT {} }", "The DEFAULT of component a holds the component itself")]
+        [DataRow("A ::= SEQUENCE { a A DEFAULT {}, b A DEFAULT {} }", "The DEFAULT of component a holds the component itself")]
+        [DataRow("A ::= SEQUENCE { a B DEFAULT {} } B ::= SEQUENCE { b A DEFAULT {} }", "holds the component itself")]
+        public void Parse_TypeOrValueWithoutEnd_ThrowsAsn1SchemaException(string body, string message)
+        {
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module(body)));
+
+            StringAssert.Contains(ex.Message, message);
+            Assert.AreEqual("M", ex.ModuleName);
+        }
+
+        [TestMethod]
+        public void Parse_InstanceOfWrittenManyTimes_ThrowsAsn1SchemaException()
+        {
+            // 200,000 levels: the stack of the process, before the levels were counted.
+            string text = Module("T ::= " + string.Concat(Enumerable.Repeat("INSTANCE OF ", 200000)) + "X");
+
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(text));
+
+            StringAssert.Contains(ex.Message, "nested more than 100 levels");
+        }
+
+        [TestMethod]
+        public void Parse_ComponentsOfInAChain_HasALimit()
+        {
+            string Chain(int count) => Module(
+                string.Concat(Enumerable.Range(0, count).Select(i => $"T{i} ::= SEQUENCE {{ COMPONENTS OF T{i + 1} }} ")) +
+                $"T{count} ::= SEQUENCE {{ a NULL }}");
+
+            Assert.AreEqual("a", Asn1Schema.Parse(Chain(100)).GetType("T0")!.Components.Single().Name);
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Chain(5000)));
+            StringAssert.Contains(ex.Message, "COMPONENTS OF nested more than 100 levels");
+        }
+
+        [TestMethod]
+        public void Parse_ComponentsOfInsideAnotherType_IsStillRead()
+        {
+            // The types written inside a type are expanded with it: these have an end.
+            var schema = Asn1Schema.Parse(Module(
+                "B ::= SEQUENCE { b P{B} OPTIONAL } P{T} ::= SEQUENCE { COMPONENTS OF T } " +
+                "X ::= SEQUENCE { x B OPTIONAL, COMPONENTS OF Y } " +
+                "Y ::= SEQUENCE { y SEQUENCE OF SEQUENCE { COMPONENTS OF Z } } " +
+                "Z ::= SEQUENCE { z INTEGER DEFAULT 3, w Y OPTIONAL }"));
+
+            CollectionAssert.AreEqual(new[] { "x", "y" }, schema.GetType("X")!.Components.Select(c => c.Name).ToArray());
+            var inner = schema.GetType("Y")!.Components[0].Type.ElementType!;
+            CollectionAssert.AreEqual(new[] { "z", "w" }, inner.Components.Select(c => c.Name).ToArray());
+        }
+
+        [TestMethod]
+        public void TypeThatIsItsOwnContents_IsReadForSixteenLevels()
+        {
+            var schema = Asn1Schema.Parse(Module("A ::= OCTET STRING (CONTAINING A)"));
+
+            // From JSON: the value in the value, for the levels decoding reads; then the octets.
+            byte[] encoded = schema.Encode(schema.FromJson("\"00\"", "A"));
+            byte[] expected = [0x00];
+            for (int i = 0; i <= 16; i++)
+            {
+                expected = Encoder.Encode(Node.OctetString(expected), EncodingRules.Der);
+            }
+            CollectionAssert.AreEqual(expected, encoded);
+
+            // From plain values: the octets must be given at some level.
+            Assert.ThrowsException<ArgumentException>(() => schema.Encode("A", new object[0]));
+            CollectionAssert.AreEqual(new byte[] { 0x04, 0x01, 0x07 }, schema.Encode("A", new byte[] { 7 }));
+        }
     }
 }

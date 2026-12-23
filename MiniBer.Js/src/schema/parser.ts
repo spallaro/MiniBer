@@ -1436,7 +1436,14 @@ export class Asn1Parser {
             case "INSTANCE": {
                 this.next();
                 this.expect("OF");
-                const named = this.parseUntaggedType(); // the class, written as a type would be
+                // The class, written as a type would be. INSTANCE OF INSTANCE OF ... is a level each time.
+                this.enter(t);
+                let named: Asn1Type;
+                try {
+                    named = this.parseUntaggedType();
+                } finally {
+                    this.nesting--;
+                }
                 if (named.kind !== Asn1TypeKind.Reference || named.target !== null || named.classReference !== null) {
                     // INSTANCE OF INTEGER, INSTANCE OF SEQUENCE { ... }: X.681 annex C wants a class.
                     throw this.error(`INSTANCE OF needs an information object class: ${named} is a type.`, t);

@@ -1160,11 +1160,23 @@ function toBigInt(value: bigint | number): bigint {
     return BigInt(value);
 }
 
+const hexOfOctet: readonly string[] = Array.from({ length: 256 }, (_, octet) => octet.toString(16).padStart(2, "0"));
+
 /** Big-endian two's complement, from a position to the end. */
 function twosComplement(c: Uint8Array, start: number): bigint {
     let value = 0n;
-    for (let i = start; i < c.length; i++) {
-        value = (value << 8n) | BigInt(c[i]!);
+    if (c.length - start <= 16) {
+        for (let i = start; i < c.length; i++) {
+            value = (value << 8n) | BigInt(c[i]!);
+        }
+    } else {
+        // A shift for every octet takes a time that grows with the square of the length: a long
+        // value is read from its hexadecimal digits, all at once.
+        const digits: string[] = ["0x"];
+        for (let i = start; i < c.length; i++) {
+            digits.push(hexOfOctet[c[i]!]!);
+        }
+        value = BigInt(digits.join(""));
     }
     return (c[start]! & 0x80) !== 0 ? value - (1n << BigInt(8 * (c.length - start))) : value;
 }
@@ -1174,19 +1186,27 @@ function twosComplement(c: Uint8Array, start: number): bigint {
  * @internal
  */
 export function integerContents(value: bigint): Uint8Array {
-    let octets = 1;
-    if (value >= 0n) {
-        while (value >> BigInt(8 * octets - 1) !== 0n) octets++;
-    } else {
-        while (value >> BigInt(8 * octets - 1) !== -1n) octets++;
+    // The octets are taken from the hexadecimal digits, all at once: a shift for every octet takes
+    // a time that grows with the square of the length. A negative value is the complement of
+    // -value - 1, which has the same number of octets.
+    const negative = value < 0n;
+    let digits = (negative ? -value - 1n : value).toString(16);
+    if (digits.length % 2 !== 0) digits = "0" + digits;
+    // An octet more when the first bit is set: it is the bit of the sign.
+    const extra = hexDigit(digits.charCodeAt(0)) >= 8 ? 1 : 0;
+    const ret = new Uint8Array(extra + digits.length / 2);
+    for (let i = 0; i < digits.length; i += 2) {
+        ret[extra + i / 2] = (hexDigit(digits.charCodeAt(i)) << 4) | hexDigit(digits.charCodeAt(i + 1));
     }
-    let rest = value >= 0n ? value : value + (1n << BigInt(8 * octets));
-    const ret = new Uint8Array(octets);
-    for (let i = octets - 1; i >= 0; i--) {
-        ret[i] = Number(rest & 0xffn);
-        rest >>= 8n;
+    if (negative) {
+        for (let i = 0; i < ret.length; i++) ret[i] = ret[i]! ^ 0xff;
     }
     return ret;
+}
+
+/** The value of a hexadecimal digit as BigInt.toString(16) writes it: 0-9, a-f. */
+function hexDigit(code: number): number {
+    return code <= 0x39 ? code - 0x30 : code - 0x57;
 }
 
 function bitStringSegment(c: Uint8Array, node: Node): BitString {

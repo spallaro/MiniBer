@@ -1774,7 +1774,17 @@ namespace MiniBer.Schema
                 {
                     Next();
                     Expect("OF");
-                    var named = ParseUntaggedType(); // the class, written as a type would be
+                    // The class, written as a type would be. INSTANCE OF INSTANCE OF ... is a level each time.
+                    Enter(t);
+                    Asn1Type named;
+                    try
+                    {
+                        named = ParseUntaggedType();
+                    }
+                    finally
+                    {
+                        nesting--;
+                    }
                     if (named.Kind != Asn1TypeKind.Reference || named.Target != null || named.classReference != null)
                     {
                         // INSTANCE OF INTEGER, INSTANCE OF SEQUENCE { ... }: X.681 annex C wants a class.

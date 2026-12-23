@@ -14,7 +14,7 @@ import {
 } from "./model.js";
 import { Node } from "../node.js";
 import { DecodeOptions, EncodingRules } from "../types.js";
-import { buildNode, decodeData, decodeNode, encodeValue } from "./codec.js";
+import { buildNode, decodeData, decodeNode, encodeValue, readDefault } from "./codec.js";
 import type { SchemaDecodeSettings } from "./codec.js";
 import { Asn1Element } from "./element.js";
 import { elementOf, fromJson, toJson } from "./json.js";
@@ -345,6 +345,9 @@ export class Asn1Schema {
 // Resolution.
 // ---------------------------------------------------------------
 
+// COMPONENTS OF a type that has COMPONENTS OF another: the levels, as many as types can be nested.
+const maxExpandDepth = 100;
+
 class Resolver {
     private readonly schema: Asn1Schema;
     private readonly modules: readonly Asn1Module[];
@@ -352,6 +355,7 @@ class Resolver {
     private readonly reportedMissingModules = new Set<string>();
     private readonly expanded = new Set<Asn1Type>();
     private readonly expanding = new Set<Asn1Type>();
+    private expandDepth = 0;
 
     constructor(schema: Asn1Schema) {
         this.schema = schema;
@@ -523,6 +527,10 @@ class Resolver {
         // 5. Value ranges of INTEGER types (needs the values).
         everywhere(resolveValueRange, false, false);
         for (const type of this.instanceTypes()) this.walk(type, resolveValueRange);
+        // A DEFAULT value in which the component itself is absent has no end (needs the values).
+        const checkDefaultNesting = (t: Asn1Type) => this.checkDefaultNesting(t);
+        everywhere(checkDefaultNesting, false, false);
+        for (const type of this.instanceTypes()) this.walk(type, checkDefaultNesting);
         // The text of the modules is no longer needed.
         for (const module of this.modules) {
             module.tokens = null;
@@ -1534,7 +1542,11 @@ class Resolver {
                 const kind = enumName(Asn1TypeKind, type.kind);
                 throw this.error(`COMPONENTS OF in a ${kind} must refer to a ${kind}.`, c.componentsOf);
             }
+            if (++this.expandDepth > maxExpandDepth) {
+                throw this.error(`COMPONENTS OF nested more than ${maxExpandDepth} levels.`, c.componentsOf);
+            }
             this.expand(of);
+            this.expandDepth--;
             // X.690 25.5: only the root components are included, as copies (they may be re-tagged).
             for (const included of of.components) {
                 if (!included.isExtensionAddition) {
@@ -1559,8 +1571,40 @@ class Resolver {
         // COMPONENTS OF can bring in a second component without a name: it is named as one written here.
         nameUnnamed(components);
         type.components = components;
+        // The types written inside the components, while this one is still being expanded: one that
+        // includes the components of this type would hold itself, and be expanded without end.
+        for (const c of components) {
+            this.expandInside(c.type);
+        }
         this.expanding.delete(type);
         this.expanded.add(type);
+    }
+
+    /**
+     * Expands the SEQUENCE, SET or CHOICE written inside a type: the type itself, or what its
+     * elements or its contents are. Not through references.
+     */
+    private expandInside(inside: Asn1Type | null): void {
+        let type = inside;
+        while (type !== null && type.kind !== Asn1TypeKind.Reference) {
+            if (type.kind === Asn1TypeKind.Sequence || type.kind === Asn1TypeKind.Set || type.kind === Asn1TypeKind.Choice) {
+                this.expand(type);
+                return;
+            }
+            type = type.elementType ?? type.contained;
+        }
+    }
+
+    /**
+     * Reads the DEFAULT values that are read as data is (those of the structured types), as decoding
+     * does the first time one is needed: one that holds its own component, absent, is found now.
+     */
+    private checkDefaultNesting(type: Asn1Type): void {
+        for (const c of type.components) {
+            if (c.defaultValue !== null && isStructuredDefault(c.type.resolve())) {
+                readDefault(c, this.schema);
+            }
+        }
     }
 
     // --- 3. Tag modes, named numbers ---

@@ -6,6 +6,13 @@
 
 - `Asn1Schema.Parse` throws `Asn1SchemaException`, with the position, for an information object class written where a type is expected inside a parameterized type, as in `T{X} ::= SEQUENCE { a CLASS { ... } }` once `T` is used. Before, an exception that is not of the library came out. Also in MiniBer for JavaScript, where it was an `Error` that is not `Asn1SchemaError`.
 - `Encoder.Encode` with CER, or with BER for a node that keeps its indefinite length, throws `Asn1ParseException` for an inner node `[UNIVERSAL 0]` without contents. Its octets, `00 00`, are those that end an indefinite length: the data written before was read back without that node and with two octets left over. Also in MiniBer for JavaScript (`Asn1ParseError`).
+- `Asn1Schema.Parse` throws `Asn1SchemaException` for a `COMPONENTS OF` that refers back to its own type through a type written inside another, as in `B ::= SEQUENCE { b SEQUENCE { COMPONENTS OF B } }`, and for more than 100 of them one inside the other. Before, the first was read without end. Also in MiniBer for JavaScript.
+- `Asn1Schema.Parse` throws `Asn1SchemaException` for a `DEFAULT` that holds its own component, as in `A ::= SEQUENCE { a A DEFAULT {} }`: the value has no end. Before, the module was read and decoding with it ended the process. Also in MiniBer for JavaScript, where it was a `RangeError`.
+- `Asn1Schema.Parse` throws `Asn1SchemaException` for `INSTANCE OF` written more than 100 times in a row, as for the other types nested too deep. Also in MiniBer for JavaScript.
+- With a type that is its own contents, as in `A ::= OCTET STRING (CONTAINING A)`, `FromJson` and `Encode` given plain values read the value inside the value for 16 levels, as decoding does, and then take the octets. Before, they went on until the process ended. Also in MiniBer for JavaScript.
+- The generated classes keep on one line the text of a type in their comments: a line end written inside a string of the module, also U+0085, U+2028 and U+2029, no longer ends the comment.
+- The generator reports `MBG001` for a type that is a list of itself, as in `T ::= SEQUENCE OF T`, which has no C# type. Before, the compiler ended.
+- MiniBer for JavaScript: an INTEGER of many octets is read and written in a time that grows with its length, not with the square of it; 200,000 octets took ten seconds.
 
 ## 4.5.2
 

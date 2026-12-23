@@ -117,7 +117,19 @@ namespace MiniBer.Generator
                 }
 
                 var emitter = new Emitter(schema, rootNamespace);
-                foreach (var (hint, source) in emitter.Emit(files.Select(f => f.Text).ToList()))
+                List<(string, string)> sources;
+                try
+                {
+                    sources = emitter.Emit(files.Select(f => f.Text).ToList()).ToList();
+                }
+                catch (Asn1SchemaException ex)
+                {
+                    // A type no class can be written for.
+                    var file = ex.ModuleName != null && fileOfModule.TryGetValue(ex.ModuleName, out var f) ? f : files[0];
+                    context.ReportDiagnostic(Diagnostic.Create(SchemaError, At(file, ex.Line, ex.Column), ex.Message));
+                    return;
+                }
+                foreach (var (hint, source) in sources)
                 {
                     context.AddSource(hint, SourceText.From(source, System.Text.Encoding.UTF8));
                 }

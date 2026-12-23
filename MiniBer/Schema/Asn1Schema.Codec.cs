@@ -422,6 +422,15 @@ namespace MiniBer.Schema
         [ThreadStatic]
         private static List<KeyValuePair<Asn1Type, IReadOnlyDictionary<string, object?>>>? reading;
 
+        /// <summary>
+        /// Contents constraints inside contents constraints: the levels read when a value is given
+        /// as text or as plain values, as many as decoding reads.
+        /// </summary>
+        private const int MaxContainedLevels = 16;
+
+        [ThreadStatic]
+        private static int containedLevels;
+
         /// <summary>How a component holds the values whose type an object set gives.</summary>
         private enum TableShape
         {
@@ -802,8 +811,30 @@ namespace MiniBer.Schema
         // Decoder.
         // ---------------------------------------------------------------
 
-        private sealed class SchemaDecoder(Asn1Schema schema, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy, bool checkConstraints)
+        /// <summary>
+        /// Reads the DEFAULT of a component as decoding does the first time it is needed, when the
+        /// modules are read: a value that holds its own component stops with its error now.
+        /// </summary>
+        partial void ReadDefault(Asn1Component c)
         {
+            try
+            {
+                new SchemaDecoder(this, null, null, false).ReadDefault(c);
+            }
+            catch (Exception ex) when (ex is not Asn1SchemaException)
+            {
+                // What decoding gives when the value is needed, as before.
+            }
+        }
+
+        private sealed class SchemaDecoder(Asn1Schema schema, EncodingRules? strict, IReadOnlyDictionary<string, Asn1Type>? definedBy, bool checkConstraints,
+            Asn1Component[]? readingDefaults = null)
+        {
+            /// <summary>
+            /// The element of an absent component with a DEFAULT, as decoding gives it.
+            /// </summary>
+            internal Asn1Element ReadDefault(Asn1Component c) => DefaultElement(c);
+
             /// <summary>
             /// Contents constraints inside contents constraints: the levels the data can ask for.
             /// </summary>
@@ -1406,12 +1437,20 @@ namespace MiniBer.Schema
             private Asn1Element DefaultElement(Asn1Component c)
             {
                 var definition = c.Type.Resolve();
+                // readingDefaults are the components whose DEFAULT is being read: a value that is absent
+                // in its own DEFAULT would be read without end.
+                if (Asn1Component.IsStructuredDefault(definition) && readingDefaults != null && Array.IndexOf(readingDefaults, c) >= 0)
+                {
+                    throw new Asn1SchemaException(
+                        $"The DEFAULT of {(c.Name.Length == 0 ? "a component without a name" : "component " + c.Name)} holds the component itself: the value has no end.",
+                        c.Type.Module.Name, c.Line, c.Column);
+                }
                 if (Asn1Component.IsStructuredDefault(definition) && DefaultNodeOf(c) is Node node)
                 {
                     try
                     {
                         // The value is read from its node, as one in the data is: so it has all of an element.
-                        var read = new SchemaDecoder(schema, null, null, false).Decode(c.Type, node, c.Name, c.Name);
+                        var read = new SchemaDecoder(schema, null, null, false, [.. readingDefaults ?? [], c]).Decode(c.Type, node, c.Name, c.Name);
                         read.IsDefault = true;
                         return read;
                     }
@@ -1546,10 +1585,21 @@ namespace MiniBer.Schema
                     case Asn1TypeKind.BitString:
                         return Node.BitString(WithoutTrailingZeroBits(t, position, ToBitString(t, value, path)));
                     case Asn1TypeKind.OctetString:
-                        if (value is not byte[] && value != null && ContainedOf(position) is Asn1Type contained && TableOf(contained) == null)
+                        if (value is not byte[] && value != null && containedLevels < MaxContainedLevels &&
+                            ContainedOf(position) is Asn1Type contained && TableOf(contained) == null)
                         {
-                            // OCTET STRING (CONTAINING Type), given the value: its DER encoding.
-                            return Node.OctetString(Encoder.Encode(Build(contained, value, path), EncodingRules.Der));
+                            // OCTET STRING (CONTAINING Type), given the value: its DER encoding. A type
+                            // can be the contents of itself: after the levels decoding reads, the
+                            // octets must be given.
+                            containedLevels++;
+                            try
+                            {
+                                return Node.OctetString(Encoder.Encode(Build(contained, value, path), EncodingRules.Der));
+                            }
+                            finally
+                            {
+                                containedLevels--;
+                            }
                         }
                         return value is byte[] bytes ? Node.OctetString(bytes) : throw Expected(path, "byte[]", value);
                     case Asn1TypeKind.ObjectIdentifier:

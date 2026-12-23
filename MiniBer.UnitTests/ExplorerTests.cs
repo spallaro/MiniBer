@@ -826,6 +826,50 @@ namespace MiniBer.UnitTests
             result = document.Decode(null, EncodingRules.Der);
             Assert.AreEqual(3, All(result.Roots).Count(r => r.ContentsRead));
         }
+
+        // ---------------------------------------------------------------
+        // What writes the C# classes, given modules written to harm.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        [DataRow("\n")]
+        [DataRow("\r")]
+        [DataRow("\u0085")]
+        [DataRow("\u2028")]
+        [DataRow("\u2029")]
+        public void Emitter_LineEndInAStringOfTheModule_StaysInTheComment(string lineEnd)
+        {
+            // The type is written in a comment of one line: what follows a line end would be C#.
+            string module = "M DEFINITIONS ::= BEGIN T ::= SEQUENCE { a UTF8String DEFAULT \"x" + lineEnd +
+                "} public static class Injected { } //\" } END";
+            var schema = MiniBer.Schema.Asn1Schema.Parse(module);
+
+            var files = new MiniBer.Generator.Emitter(schema, "Root").Emit([module]).ToList();
+
+            foreach (var (_, source) in files.Skip(1)) // the first file holds the text of the modules, in a string
+            {
+                foreach (string line in source.Split('\n', '\r', '\u0085', '\u2028', '\u2029'))
+                {
+                    Assert.IsFalse(line.TrimStart().StartsWith("} public static class Injected", StringComparison.Ordinal), line);
+                }
+                StringAssert.Contains(source, "public static class Injected { } //"); // still there, in the comment
+            }
+        }
+
+        [TestMethod]
+        [DataRow("T ::= SEQUENCE OF T")]
+        [DataRow("F ::= SET OF SEQUENCE OF F")]
+        [DataRow("A ::= SEQUENCE OF B B ::= SET OF A")]
+        public void Emitter_ListOfItself_ThrowsAsn1SchemaException(string body)
+        {
+            string module = "M DEFINITIONS ::= BEGIN " + body + " END";
+            var schema = MiniBer.Schema.Asn1Schema.Parse(module);
+
+            var ex = Assert.ThrowsException<MiniBer.Schema.Asn1SchemaException>(() =>
+                new MiniBer.Generator.Emitter(schema, "Root").Emit([module]).ToList());
+
+            StringAssert.Contains(ex.Message, "is a list of itself");
+        }
     }
 }
 #endif
