@@ -2,6 +2,9 @@
 <html lang="en">
 <head>
     <meta charset="utf-8">
+    <!-- What the page may load: its own files, and nothing from anywhere else; nothing is sent. The hash is of the
+         import map below, the only script written in the page: publish.mjs changes both. -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'sha256-KqAfpvXRntzm5aFQywbDQUo/cz9hDTL+iNx3pW51ytM='; style-src 'self'; img-src 'self' data:; base-uri 'none'; form-action 'none'">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>MiniBer Explorer</title>
     <meta name="description" content="Look into ASN.1 data encoded with BER, DER or CER: structure, bytes, checks, JSON and XML. Everything is read in the browser.">

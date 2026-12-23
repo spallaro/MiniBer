@@ -58,6 +58,13 @@ export class JsonValue {
 /** Levels of nesting read in JSON and in XML. @internal */
 export const maxTextDepth = 64;
 
+/**
+ * The values a text can hold, the arrays and objects and what is in them: each one takes many times
+ * the memory of its text.
+ * @internal
+ */
+export const maxTextValues = 1000000;
+
 /** The text between the quotes forMessage puts around it. @internal */
 export function unquoted(text: string): string {
     let result = forMessage(text);
@@ -131,12 +138,17 @@ class JsonReader {
         return this.pos < this.json.length && this.json[this.pos] === ch;
     }
 
+    private count = 0;
+
     private read(depth: number): JsonValue {
         const json = this.json;
         if (depth > maxTextDepth) {
             throw jsonError(`more than ${maxTextDepth} levels of nesting`, this.pos);
         }
         this.skipWhiteSpace();
+        if (++this.count > maxTextValues) {
+            throw jsonError(`more than ${maxTextValues} values`, this.pos);
+        }
         if (this.pos >= json.length) {
             throw jsonError("the text ends before a value", this.pos);
         }
@@ -481,12 +493,12 @@ function writeJson(w: JsonWriter, e: Asn1Element, position: Asn1Type): void {
             w.raw(e.boolean ? "true" : "false");
             return;
         case Asn1TypeKind.Integer:
-            w.raw(e.integer.toString());
+            w.raw(e._integerText());
             return;
         case Asn1TypeKind.Enumerated:
             // The name of the item; an item of a later version has none: its number.
             if (e.namedValue !== null) w.string(e.namedValue);
-            else w.raw(e.integer.toString());
+            else w.raw(e._integerText());
             return;
         case Asn1TypeKind.Null:
             w.raw("null");

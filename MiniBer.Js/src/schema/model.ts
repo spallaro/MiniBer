@@ -426,6 +426,8 @@ export class Asn1Module {
     // Until the modules are resolved: objects and object sets are read then, when their classes
     // are known, from the tokens of the module.
     /** @internal */ readonly pendingSets: Asn1PendingSet[] = [];
+    // Their names: asked for every assignment of the module.
+    /** @internal */ readonly pendingSetNames = new Set<string>();
     /** @internal */ readonly parameterized = new Map<string, Asn1ParameterizedType>();
     /** @internal */ readonly parameterizedObjects = new Map<string, Asn1ParameterizedType>();
     /** @internal */ readonly parameterizedValues = new Map<string, Asn1ParameterizedType>();

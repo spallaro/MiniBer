@@ -8,6 +8,7 @@
 //     node MiniBer.Explorer.Web/publish.mjs <folder>
 // The library is the compiled one of MiniBer.Js (npm run build there, first).
 
+import { createHash } from "node:crypto";
 import { cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +16,22 @@ import { fileURLToPath } from "node:url";
 const here = fileURLToPath(new URL(".", import.meta.url));
 const library = fileURLToPath(new URL("../MiniBer.Js/dist", import.meta.url));
 const inRepository = '"miniber": "../MiniBer.Js/dist/index.js"';
+const importMap = /<script type="importmap">(.*?)<\/script>/s;
+const importMapHash = /'sha256-[A-Za-z0-9+\/]+=*'/;
+
+/**
+ * The hash the Content-Security-Policy of a page must have for its import map, the only script
+ * written in the page: with another, the browser doesn't read the map, and the page doesn't work.
+ * @param {string} page The text of index.html.
+ * @returns {string} 'sha256-...', with the quotes.
+ */
+export function hashOfImportMap(page) {
+    const found = importMap.exec(page);
+    if (found === null) {
+        throw new Error("index.html has no import map.");
+    }
+    return `'sha256-${createHash("sha256").update(found[1], "utf8").digest("base64")}'`;
+}
 
 /**
  * @param {string} folder The folder to write in; it is created if it doesn't exist.
@@ -28,8 +45,13 @@ export function publish(folder) {
     if (!page.includes(inRepository)) {
         throw new Error("index.html doesn't say where the library is in the way this script expects.");
     }
+    if (!page.includes(hashOfImportMap(page))) {
+        throw new Error("The Content-Security-Policy of index.html doesn't have the hash of its import map.");
+    }
+    // The import map changes, and its hash in the policy with it.
+    const published = page.replace(inRepository, '"miniber": "./lib/index.js"');
     mkdirSync(folder, { recursive: true });
-    writeFileSync(join(folder, "index.html"), page.replace(inRepository, '"miniber": "./lib/index.js"'));
+    writeFileSync(join(folder, "index.html"), published.replace(importMapHash, hashOfImportMap(published)));
     const files = ["explorer.css", "app.js", "document.js"];
     for (const file of files) {
         cpSync(join(here, file), join(folder, file));

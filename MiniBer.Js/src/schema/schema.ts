@@ -5,6 +5,7 @@
  */
 import { Tag } from "../tag.js";
 import { UniversalTypes, enumName } from "../types.js";
+import { Asn1ParseError } from "../errors.js";
 import { Asn1Diagnostic, Asn1SchemaError } from "./errors.js";
 import { isLetterOrDigit, isLower } from "./lexer.js";
 import {
@@ -14,7 +15,8 @@ import {
 } from "./model.js";
 import { Node } from "../node.js";
 import { DecodeOptions, EncodingRules } from "../types.js";
-import { buildNode, decodeData, decodeNode, encodeValue, readDefault } from "./codec.js";
+import { pushAll } from "../internal.js";
+import { buildNode, checkContainedSubtypes, decodeData, decodeNode, encodeValue, readDefault } from "./codec.js";
 import type { SchemaDecodeSettings } from "./codec.js";
 import { Asn1Element } from "./element.js";
 import { elementOf, fromJson, toJson } from "./json.js";
@@ -87,7 +89,7 @@ export class Asn1Schema {
             if (typeof text !== "string") {
                 throw new TypeError("The texts of the modules must be strings.");
             }
-            modules.push(...Asn1Parser.parse(text, diagnostics));
+            pushAll(modules, Asn1Parser.parse(text, diagnostics));
         }
         const names = new Set<string>();
         for (const module of modules) {
@@ -163,12 +165,18 @@ export class Asn1Schema {
      * DEFAULT value written in BER is left out). For a byte-for-byte copy of BER data use
      * encode(element.node, EncodingRules.Ber). Elements are read-only: to change a value, give encode
      * an object mixing decoded elements and new values.
+     * @throws Asn1ParseError A value of the element is not a value of its type: decoding doesn't check
+     * the characters of a string.
      */
     encodeElement(element: Asn1Element, rules: EncodingRules = EncodingRules.Der): Uint8Array {
         if (!(element instanceof Asn1Element)) {
             throw new TypeError("The element must be an Asn1Element.");
         }
-        return encodeValue(this, element.type, element, rules, false);
+        try {
+            return encodeValue(this, element.type, element, rules, false);
+        } catch (ex) {
+            throw fromData(ex);
+        }
     }
 
     /**
@@ -192,9 +200,14 @@ export class Asn1Schema {
     /** A value of the given type as JSON: the value is given as for encode. */
     toJson(type: string | Asn1Type, value: unknown, indented?: boolean): string;
     toJson(first: Asn1Element | string | Asn1Type, second?: unknown, third?: boolean): string {
-        return first instanceof Asn1Element
-            ? toJson(first, second === true)
-            : toJson(elementOf(this, first, second), third === true);
+        if (!(first instanceof Asn1Element)) {
+            return toJson(elementOf(this, first, second), third === true);
+        }
+        try {
+            return toJson(first, second === true);
+        } catch (ex) {
+            throw fromData(ex);
+        }
     }
 
     /**
@@ -223,15 +236,23 @@ export class Asn1Schema {
      * supported in strings: the escapes of X.693 for them are not implemented.
      * @param element A decoded value.
      * @param indented Line breaks and two spaces per level, for people; otherwise no white space.
-     * @throws RangeError A string holds a character that XML can't.
+     * @throws Asn1ParseError A string of the element holds a character that XML can't.
      */
     toXml(element: Asn1Element, indented?: boolean): string;
-    /** A value of the given type as XML: the value is given as for encode. */
+    /**
+     * A value of the given type as XML: the value is given as for encode.
+     * @throws RangeError A string holds a character that XML can't.
+     */
     toXml(type: string | Asn1Type, value: unknown, indented?: boolean): string;
     toXml(first: Asn1Element | string | Asn1Type, second?: unknown, third?: boolean): string {
-        return first instanceof Asn1Element
-            ? toXml(first, second === true)
-            : toXml(elementOf(this, first, second), third === true);
+        if (!(first instanceof Asn1Element)) {
+            return toXml(elementOf(this, first, second), third === true);
+        }
+        try {
+            return toXml(first, second === true);
+        } catch (ex) {
+            throw fromData(ex);
+        }
     }
 
     /**
@@ -531,6 +552,16 @@ class Resolver {
         const checkDefaultNesting = (t: Asn1Type) => this.checkDefaultNesting(t);
         everywhere(checkDefaultNesting, false, false);
         for (const type of this.instanceTypes()) this.walk(type, checkDefaultNesting);
+        // A constraint can't include the type it is written for (needs the values).
+        const constrained: Asn1Type[] = [];
+        const addConstrained = (t: Asn1Type) => {
+            if (t.constraint !== null) constrained.push(t);
+        };
+        for (const module of this.modules) {
+            for (const type of module.types.values()) this.walk(type, addConstrained);
+        }
+        for (const type of this.instanceTypes()) this.walk(type, addConstrained);
+        checkContainedSubtypes(this.schema, constrained);
         // The text of the modules is no longer needed.
         for (const module of this.modules) {
             module.tokens = null;
@@ -596,6 +627,10 @@ class Resolver {
     // Every object, those written in place inside sets and other objects included.
     private readonly allObjects: Asn1Object[] = [];
     private readonly allSets: Asn1ObjectSet[] = [];
+
+    // The same, to tell at once if one is there.
+    private readonly knownObjects = new Set<Asn1Object>();
+    private readonly knownSets = new Set<Asn1ObjectSet>();
 
     /** A class with a definition among the given modules, by the name written in a module. */
     private findClass(name: string, qualifier: string | null, module: Asn1Module): Asn1Class | null {
@@ -732,6 +767,7 @@ class Resolver {
             for (const item of module.objects.values()) this.collect(item);
             for (const set of module.objectSets.values()) this.collectSet(set);
             module.pendingSets.length = 0;
+            module.pendingSetNames.clear();
         }
     }
 
@@ -744,9 +780,15 @@ class Resolver {
 
     private expandParameterized(): void {
         const pending: Asn1Type[] = [];
-        const find = (root: Asn1Type) => this.walk(root, t => {
-            if (t.argumentsStart >= 0 && t.target === null && t.kind === Asn1TypeKind.Reference) pending.push(t);
+        // For each one, the parameterized types it is used inside of, itself counted.
+        const depths: number[] = [];
+        const findAt = (root: Asn1Type, depth: number) => this.walk(root, t => {
+            if (t.argumentsStart >= 0 && t.target === null && t.kind === Asn1TypeKind.Reference) {
+                pending.push(t);
+                depths.push(depth);
+            }
         });
+        const find = (root: Asn1Type) => findAt(root, 1);
         for (const module of this.modules) {
             for (const type of classTypes(module)) find(type);
             for (const type of module.types.values()) find(type);
@@ -766,11 +808,16 @@ class Resolver {
                     throw this.error(
                         `Parameterized types expanded more than ${maxExpansions} times: ${use.referenceName}{...} never ends.`, use);
                 }
+                if (depths[next]! > maxInstantiationDepth) {
+                    throw this.error(
+                        `Parameterized types used one in the other for more than ${maxInstantiationDepth} levels: ` +
+                        `${use.referenceName}{...} never ends.`, use);
+                }
                 try {
                     const before = this.instances.size;
                     use.target = this.instantiate(use, definition);
                     if (this.instances.size > before) {
-                        find(use.target); // the parameterized types it uses in turn
+                        findAt(use.target, depths[next]! + 1); // the parameterized types it uses in turn
                     }
                     continue;
                 } catch (ex) {
@@ -981,8 +1028,8 @@ class Resolver {
 
     private collectArguments(given: Asn1Argument[]): void {
         for (const argument of given) {
-            if (argument.objectSet !== null && !this.allSets.includes(argument.objectSet)) this.collectSet(argument.objectSet);
-            if (argument.object !== null && argument.reference === null && !this.allObjects.includes(argument.object)) {
+            if (argument.objectSet !== null && !this.knownSets.has(argument.objectSet)) this.collectSet(argument.objectSet);
+            if (argument.object !== null && argument.reference === null && !this.knownObjects.has(argument.object)) {
                 this.collect(argument.object);
             }
         }
@@ -1183,6 +1230,7 @@ class Resolver {
 
     private collect(item: Asn1Object): void {
         this.allObjects.push(item);
+        this.knownObjects.add(item);
         for (const setting of item.settings) {
             if (setting.object !== null) this.collect(setting.object);
             if (setting.objectSet !== null) this.collectSet(setting.objectSet);
@@ -1191,9 +1239,10 @@ class Resolver {
 
     private collectSet(set: Asn1ObjectSet): void {
         this.allSets.push(set);
+        this.knownSets.add(set);
         for (const top of set.elements) {
             for (const element of top.all()) {
-                if (element.object !== null && !this.allObjects.includes(element.object)) this.collect(element.object);
+                if (element.object !== null && !this.knownObjects.has(element.object)) this.collect(element.object);
             }
         }
     }
@@ -1271,6 +1320,11 @@ class Resolver {
         }
     }
 
+    private objectsInSets = 0;
+
+    // What each object gives for the UNIQUE field of its class: looked for once.
+    private readonly uniqueValues = new Map<Asn1Object, Asn1Value | null>();
+
     private flatten(set: Asn1ObjectSet, done: Set<Asn1ObjectSet>, visiting: Set<Asn1ObjectSet>): Asn1Object[] {
         if (done.has(set)) {
             return set.objects;
@@ -1279,6 +1333,12 @@ class Resolver {
             throw new Asn1SchemaError(`Object set ${set.name} refers back to itself.`, set.module.name, set.line, set.column);
         }
         visiting.add(set);
+        if (visiting.size > maxSetNesting) {
+            // Each set is read inside the one that includes it: the stack of the process has an end.
+            throw new Asn1SchemaError(
+                `Object sets that include other object sets, more than ${maxSetNesting} levels: ${set.name ?? "a set"} never ends.`,
+                set.module.name, set.line, set.column);
+        }
         const objects: Asn1Object[] = [];
         const seen = new Set<Asn1Object>();
         for (const element of set.elements) {
@@ -1294,6 +1354,13 @@ class Resolver {
                 }
             }
         }
+        // A set can include another, which includes another: each one lists all its objects, and a
+        // chain of them takes a memory that grows with the square of its length.
+        this.objectsInSets += objects.length;
+        if (this.objectsInSets > maxObjectsInSets) {
+            throw new Asn1SchemaError(
+                `The object sets hold more than ${maxObjectsInSets} objects in all.`, set.module.name, set.line, set.column);
+        }
         set.objects = objects;
         visiting.delete(set);
         done.add(set);
@@ -1308,8 +1375,12 @@ class Resolver {
         visiting: Set<Asn1ObjectSet>): Asn1Object[] {
         let result: Asn1Object[] = [];
         const leftOut = set.name !== null ? " " + set.name : "";
+        const seen = new SameObjects(this.uniqueValues);
         const add = (item: Asn1Object) => {
-            if (!result.some(o => same(o, item))) result.push(item);
+            if (!seen.has(item)) {
+                result.push(item);
+                seen.add(item);
+            }
         };
         if (element.allOfClass) {
             // ALL: the objects of the class that have a name in the modules given. Others can be met
@@ -1325,13 +1396,13 @@ class Resolver {
         } else if (element.intersection !== null) {
             result = this.evaluate(element.intersection[0]!, set, done, visiting);
             for (const part of element.intersection.slice(1)) {
-                const other = this.evaluate(part, set, done, visiting);
-                result = result.filter(o => other.some(x => same(x, o)));
+                const other = new SameObjects(this.uniqueValues, this.evaluate(part, set, done, visiting));
+                result = result.filter(o => other.has(o));
             }
         } else if (element.object !== null) {
             result.push(element.object);
         } else if (element.set !== null) {
-            result.push(...this.flatten(element.set, done, visiting));
+            pushAll(result, this.flatten(element.set, done, visiting));
             set.isExtensible ||= element.set.isExtensible;
         } else {
             const named = element.argumentsStart < 0 ? this.findNamed(element.reference!, set.module, m => m.objects) : null;
@@ -1351,11 +1422,11 @@ class Resolver {
                     if (given !== null) {
                         // object.&field: the object, or the objects of the set, given for the field.
                         if (given.object !== null) result.push(given.object);
-                        if (given.objectSet !== null) result.push(...this.flatten(given.objectSet, done, visiting));
+                        if (given.objectSet !== null) pushAll(result, this.flatten(given.objectSet, done, visiting));
                     }
                 }
             } else if (inner !== null) {
-                result.push(...this.flatten(inner, done, visiting));
+                pushAll(result, this.flatten(inner, done, visiting));
                 set.isExtensible ||= inner.isExtensible; // objects not listed can be met in it too
             } else {
                 // Not defined, skipped, or of a module that was not given.
@@ -1366,8 +1437,8 @@ class Resolver {
             }
         }
         if (element.except !== null) {
-            const without = this.evaluate(element.except, set, done, visiting);
-            result = result.filter(o => !without.some(x => same(x, o)));
+            const without = new SameObjects(this.uniqueValues, this.evaluate(element.except, set, done, visiting));
+            result = result.filter(o => !without.has(o));
         }
         return result;
     }
@@ -1550,9 +1621,17 @@ class Resolver {
             // X.690 25.5: only the root components are included, as copies (they may be re-tagged).
             for (const included of of.components) {
                 if (!included.isExtensionAddition) {
+                    // A type can include another twice over, which includes another twice over: the
+                    // components double at every level.
+                    if (components.length >= maxComponents) {
+                        throw this.error(`A type with COMPONENTS OF can't have more than ${maxComponents} components.`, type);
+                    }
                     components.push(included.with(included.type.clone(), c.isExtensionAddition));
                 }
             }
+        }
+        if (components.length > maxComponents && type.parsedComponents.some(c => c.componentsOf !== null)) {
+            throw this.error(`A type with COMPONENTS OF can't have more than ${maxComponents} components.`, type);
         }
         // X.680 25.3: AUTOMATIC TAGS tags the components [0], [1]... if none of the root components
         // written in this type has a tag.
@@ -1632,6 +1711,15 @@ class Resolver {
         }
         if (type.namedNumbers.length > 0) {
             this.resolveNamedNumbers(type);
+            if (type.kind === Asn1TypeKind.BitString) {
+                // The number of a bit is its place in the string: a value with the bit set has all
+                // the octets before it.
+                for (const bit of type.namedNumbers) {
+                    if (bit.number < 0n || bit.number > BigInt(maxNamedBit)) {
+                        throw this.error(`${bit.name}: the number of a named bit must be from 0 to ${maxNamedBit}.`, type);
+                    }
+                }
+            }
         }
     }
 
@@ -1890,7 +1978,7 @@ class Resolver {
                 const start = instance.value.objectIdentifier;
                 const one = instance.value.number;
                 if (arcs.length === 0 && start !== null) {
-                    arcs.push(...start.split(".").map(BigInt));
+                    pushAll(arcs, start.split(".").map(BigInt));
                 } else if (one !== null && one >= 0n) {
                     arcs.push(one);
                 } else {
@@ -1923,7 +2011,7 @@ class Resolver {
                 }
                 const target = this.findValueOrThrow(e, e.text, module);
                 this.resolveValueAssignment(target, visiting);
-                arcs.push(...this.oidOf(target, e.text, e, module).split(".").map(BigInt));
+                pushAll(arcs, this.oidOf(target, e.text, e, module).split(".").map(BigInt));
                 continue;
             }
             const numberValue = visiting !== null ? this.findValue(e.text, module) : null;
@@ -1941,6 +2029,15 @@ class Resolver {
         }
         if (arcs.length === 0 || !relative && arcs.length < 2) {
             throw this.errorAt("An OBJECT IDENTIFIER needs at least two components.", value, module);
+        }
+        // A value can start with another, which starts with another: each one is written whole, and
+        // a chain of them takes a memory that grows with the square of its length.
+        if (arcs.length > maxOidComponents) {
+            throw this.errorAt(`An OBJECT IDENTIFIER value of more than ${maxOidComponents} components is not supported.`, value, module);
+        }
+        // What no encoding can hold.
+        if (arcs.some(a => a > maxOidComponent)) {
+            throw this.errorAt(`${relative ? "RELATIVE-OID" : "OBJECT IDENTIFIER"} arc too large (maximum 64 octets).`, value, module);
         }
         return arcs.join(".");
     }
@@ -2036,19 +2133,83 @@ function isUntaggedChoiceLike(type: Asn1Type): boolean {
 }
 
 /**
- * Two objects are the same if they are one object, or have the same value in the UNIQUE field of
- * their class (an object written in place twice).
+ * Objects, to tell if one is among them. Two objects are the same if they are one object, or have
+ * the same value in the UNIQUE field of their class (an object written in place twice). Found at
+ * once, however many the objects are: a set that includes a set that includes a set compares each
+ * object with all the others otherwise.
  */
-function same(a: Asn1Object, b: Asn1Object): boolean {
-    if (a === b) {
-        return true;
+class SameObjects {
+    private readonly items = new Set<Asn1Object>();
+    private readonly identifiers = new Map<Asn1Class, Set<string>>();
+    private readonly numbers = new Map<Asn1Class, Set<bigint>>();
+
+    constructor(private readonly uniqueValues: Map<Asn1Object, Asn1Value | null>, objects: Iterable<Asn1Object> = []) {
+        for (const item of objects) this.add(item);
     }
-    const unique = a.class === b.class ? a.class.fields.find(f => f.isUnique) : undefined;
-    const x = unique !== undefined ? a.get(unique.name)?.value ?? null : null;
-    const y = unique !== undefined ? b.get(unique.name)?.value ?? null : null;
-    return x !== null && y !== null &&
-        (x.objectIdentifier !== null && x.objectIdentifier === y.objectIdentifier || x.number !== null && x.number === y.number);
+
+    private uniqueValue(item: Asn1Object): Asn1Value | null {
+        let value = this.uniqueValues.get(item);
+        if (value === undefined) {
+            const unique = item.class.fields.find(f => f.isUnique);
+            value = unique !== undefined ? item.get(unique.name)?.value ?? null : null;
+            this.uniqueValues.set(item, value);
+        }
+        return value;
+    }
+
+    has(item: Asn1Object): boolean {
+        if (this.items.has(item)) {
+            return true;
+        }
+        const value = this.uniqueValue(item);
+        return value !== null &&
+            (value.objectIdentifier !== null && this.identifiers.get(item.class)?.has(value.objectIdentifier) === true ||
+                value.number !== null && this.numbers.get(item.class)?.has(value.number) === true);
+    }
+
+    add(item: Asn1Object): void {
+        if (this.items.has(item)) {
+            return;
+        }
+        this.items.add(item);
+        const value = this.uniqueValue(item);
+        if (value !== null && value.objectIdentifier !== null) {
+            let known = this.identifiers.get(item.class);
+            if (known === undefined) this.identifiers.set(item.class, known = new Set());
+            known.add(value.objectIdentifier);
+        }
+        if (value !== null && value.number !== null) {
+            let known = this.numbers.get(item.class);
+            if (known === undefined) this.numbers.set(item.class, known = new Set());
+            known.add(value.number);
+        }
+    }
 }
+
+// The objects the object sets of the modules can hold, counted in each set that lists them.
+const maxObjectsInSets = 1000000;
+
+// A set that includes a set that includes a set, written before them: how far it is followed.
+const maxSetNesting = 100;
+
+// The components a type can have, once those of COMPONENTS OF are in it.
+const maxComponents = 10000;
+
+// The largest number a named bit can have: a string of 128 KiB.
+const maxNamedBit = 1048575;
+
+// The components an OBJECT IDENTIFIER or RELATIVE-OID value can have in a module.
+const maxOidComponents = 256;
+
+// The largest component: 64 octets of 7 bits.
+const maxOidComponent = 2n ** 448n - 1n;
+
+/**
+ * A parameterized type used in a parameterized type, used in another: how many levels are read.
+ * What is given for a parameter can hold the parameter of the level before more than once, and be
+ * twice as large at every level; real modules have a few levels.
+ */
+const maxInstantiationDepth = 16;
 
 /** A resolved value assignment whose value stayed null because of a missing module. */
 function fromUnresolved(assignment: Asn1ValueAssignment): boolean {
@@ -2114,6 +2275,16 @@ function wellKnownSecond(root: bigint, name: string): number | null {
 }
 
 /**
+ * What was thrown while writing a decoded element. Its values came from the data: one that can't be
+ * written is an error of the data, with the same message.
+ */
+function fromData(ex: unknown): unknown {
+    return ex instanceof RangeError || ex instanceof TypeError
+        ? new Asn1ParseError(ex.message, { cause: ex })
+        : ex;
+}
+
+/**
  * Parameterized types that never stop expanding (A{T} ::= SEQUENCE { a A{SEQUENCE OF T} }) are
  * refused. Real modules use each parameterized type in a few ways.
  */
@@ -2123,5 +2294,5 @@ function defines(module: Asn1Module, name: string): boolean {
     return module.types.has(name) || module.values.has(name) || module.classes.has(name) ||
         module.parameterized.has(name) || module.parameterizedObjects.has(name) ||
         module.parameterizedValues.has(name) || module.parameterizedClasses.has(name) || module.unsupportedNames.has(name) ||
-        module.pendingSets.some(p => p.name === name);
+        module.pendingSetNames.has(name);
 }

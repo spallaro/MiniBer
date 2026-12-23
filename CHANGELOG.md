@@ -1,5 +1,40 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Changed
+
+- With `RequireDer` or `RequireCer`, a REAL in decimal form is valid only in the one form of X.690 11.3.2: NR3, a mantissa without leading or trailing zeros, `.E`, and the exponent without what can be left out (`15.E-1`, `1.E+0`). Without those options a decimal REAL is read only if it is a number of ISO 6093: `NaN`, `Infinity` and the like, which the parser of the framework took, throw `Asn1ParseException`. Also in MiniBer for JavaScript.
+- With `RequireDer` or `RequireCer`, EXTERNAL, EMBEDDED PDV and CHARACTER STRING in primitive form are refused, as a primitive SEQUENCE is; TIME, DATE, TIME-OF-DAY, DATE-TIME, DURATION, OID-IRI and RELATIVE-OID-IRI must be primitive, the first five with contents of visible ASCII characters and not empty, the last two of valid UTF-8; universal tag numbers that no type has (15, and 37 and above) are refused. Also in MiniBer for JavaScript.
+- With `RequireCer`, a string in segments whose last segment is empty is refused (X.690 9.2). Also in MiniBer for JavaScript.
+- `NoData` together with `RequireDer` or `RequireCer` checks what identifier and length octets say by themselves: the form of each universal type, the length of BOOLEAN, INTEGER, ENUMERATED, NULL and BIT STRING, the strings of CER longer than 1000 octets, the end-of-contents octets out of place. Before, only the form of the lengths was checked. Also in MiniBer for JavaScript.
+- `Asn1Schema.Decode` with `RequireDer` or `RequireCer` refuses a component equal to its `DEFAULT` also when it is a UTCTime or GeneralizedTime (whatever way the module writes the time), a RELATIVE-OID, or an OCTET STRING whose `DEFAULT` is written in binary digits; `Encode` leaves those out. Also in MiniBer for JavaScript.
+- `Asn1Schema.Parse` has limits where a short module gave a schema without end: 10,000 components in a type that has `COMPONENTS OF`, 16 levels of parameterized types used one in the other, 1,000,000 objects in all the object sets, 100 levels of object sets or values that refer to one another, 256 components in an OBJECT IDENTIFIER value, 4096 digits in a number, 1,048,575 as the number of a named bit. Beyond them it throws `Asn1SchemaException`. Also in MiniBer for JavaScript.
+- `FromJson` and `FromXml` read 1,000,000 values at most (elements, for XML): beyond them they throw `Asn1ParseException`. Also in MiniBer for JavaScript.
+- `FromXml` refuses a text with more than 64 levels of elements also where the deeper ones are of a later version of the type: those were passed over, whatever their depth. Also in MiniBer for JavaScript.
+
+### Fixed
+
+- The limits `maxDepth` and `maxNodes` of `Asn1Schema.Decode` hold also for the value inside an `OCTET STRING (CONTAINING T)` or `BIT STRING (CONTAINING T)`: its levels go on from the string, its nodes count with the others. `Node.TryParseSubNodes` has an overload with the two limits. Also in MiniBer for JavaScript.
+- `ToJson` and `ToXml` throw `Asn1ParseException` at once for an INTEGER or ENUMERATED of more than 4096 characters, the most that `FromJson` and `FromXml` read. Before, a number of megabytes was turned into digits, in a time that grows with the square of its length. Also in MiniBer for JavaScript.
+- An arc of an OBJECT IDENTIFIER or RELATIVE-OID given as text (`Node.ObjectIdentifier`, JSON, XML, a module) with more digits than 64 octets can hold is refused before it is read as a number: a megabyte of digits took minutes. Also in MiniBer for JavaScript.
+- `FromXml` refuses a text with more than 64 levels of elements while it reads it, before anything is built from it, and reads hexadecimal digits in a time in proportion to their number. Also in MiniBer for JavaScript.
+- `ToXml` and `ToJson` of an element decoded from data throw `Asn1ParseException`, not `ArgumentException`, when the data holds what can't be written, as a UTF8String with the character U+0001 for XML. So does `Encode` of such an element. Values given by the caller still throw `ArgumentException`. Also in MiniBer for JavaScript.
+- Error messages quote at most 64 characters of a name or a value given as text. Also in MiniBer for JavaScript.
+- `Asn1Schema.Parse` throws `Asn1SchemaException` for a constraint that includes the type it is written for, as in `D ::= INTEGER (D)`. Constraints that include the same type many times, and CHOICE types with the same CHOICE in many alternatives, are looked at once: every level of them doubled the time of decoding. Also in MiniBer for JavaScript.
+- `Asn1Schema.Parse` reads in a time in proportion to the text many components without a name, and long chains of object sets and of OBJECT IDENTIFIER values. Object sets written each before the one it includes, 100,000 of them, no longer end the process. Also in MiniBer for JavaScript.
+- `Asn1Schema.Parse` takes as digits those of ASCII alone: a digit of another script, as U+0663 where a number is expected, throws `Asn1SchemaException`, not `FormatException`. Also in MiniBer for JavaScript.
+- The generated classes compile when a type has the name of a member that its class has already, as `Decode` or `ToJson`: the class takes another name (`Decode2`). The generated decoder of a type that is `NULL` checks the data, as the others do.
+- MiniBer Explorer, the Windows program: text with many `-----BEGIN` lines and no end is read in a time in proportion to its length, and no longer ends the program; data with more than 200,000 values is not shown, and says so; an error that nothing else takes is shown in a message, and the program stays open.
+- MiniBer for JavaScript: `decode` given a `Buffer` of Node.js copies the data, as it does for a `Uint8Array`, unless `NoCopy` is asked. Before, the nodes kept the octets of the `Buffer`, and changed when it did.
+- MiniBer for JavaScript: a SEQUENCE or SET decoded with very many components of a later version, 300,000 of them, is written again by `encodeElement` and by the codecs of the generated types. Before, they threw a `RangeError` of the engine.
+- MiniBer for JavaScript: `fromXml` refuses an XML declaration that is not at the start of the text, and `]]>` in text, as an XML reader does.
+- MiniBer for JavaScript: an encoding started while another is being written, by a getter of a node, no longer changes the header that was being written.
+- MiniBer for JavaScript: `generateTypeScript` gives files names that are different also for a file system that takes `Foo.ts` and `FOO.ts` as one file: the modules `Foo` and `FOO`, or a module `Asn1Schema` and the file `asn1Schema.ts`, no longer write over each other. The schema in the generated code is the one the code was written from also when a comment of a module holds a carriage return alone.
+- MiniBer for JavaScript: `miniber generate` with `--out` that names a file, or a folder that can't be written, ends with one line that says so, not with a stack trace.
+- MiniBer for JavaScript: the npm package is compiled again when it is packed, so that it can't hold the code of an earlier build.
+- In the repository, not in the packages: MiniBer Explorer for the web writes the names of the files and the text of the modules in the comments of the example without the characters that end a comment, and quotes the names of the files in the `miniber generate` command it suggests; data with more than 200,000 values is not shown, and says so; the page has a content security policy that lets it load only its own files.
+
 ## 4.6.0
 
 ### Fixed

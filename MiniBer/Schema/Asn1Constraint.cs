@@ -33,6 +33,34 @@ namespace MiniBer.Schema
             public string? Reason { get; set; }
 
             public int Depth { get; set; }
+
+            // The answers found in this test for the types included, by type and value, each with
+            // what was not allowed.
+            private Dictionary<Asn1Type, Dictionary<object, KeyValuePair<Answer, string?>>>? answers;
+
+            private static readonly object NoValue = new();
+
+            public bool Known(Asn1Type type, object? value, out Answer answer)
+            {
+                if (answers != null && answers.TryGetValue(type, out var ofType) && ofType.TryGetValue(value ?? NoValue, out var found))
+                {
+                    answer = found.Key;
+                    if (answer == Answer.No) Reason = found.Value;
+                    return true;
+                }
+                answer = Answer.Unknown;
+                return false;
+            }
+
+            public void Remember(Asn1Type type, object? value, Answer answer)
+            {
+                answers ??= [];
+                if (!answers.TryGetValue(type, out var ofType))
+                {
+                    answers[type] = ofType = [];
+                }
+                ofType[value ?? NoValue] = new KeyValuePair<Answer, string?>(answer, answer == Answer.No ? Reason : null);
+            }
         }
 
         /// <param name="value">A BigInteger, a string, a bool, a byte[], a BitString, or the Asn1Element
@@ -40,6 +68,14 @@ namespace MiniBer.Schema
         /// <param name="alphabet">Inside FROM: the value is one character, and a string stands for
         /// the set of its characters.</param>
         internal abstract Answer Test(object? value, bool alphabet, Context context);
+
+        /// <summary>
+        /// Adds the types this constraint includes for the value itself (contained subtypes), in the
+        /// order they are written: not those for its size or for what is inside it.
+        /// </summary>
+        internal virtual void AddContained(List<Contained> found)
+        {
+        }
 
         // ---------------------------------------------------------------
         // Elements.
@@ -142,6 +178,9 @@ namespace MiniBer.Schema
 
         internal sealed class From(Asn1Constraint inner) : Asn1Constraint
         {
+            // The characters of a string of one character are the string.
+            internal override void AddContained(List<Contained> found) => inner.AddContained(found);
+
             internal override Answer Test(object? value, bool alphabet, Context context)
             {
                 if (value is not string text)
@@ -251,6 +290,12 @@ namespace MiniBer.Schema
         /// <summary>A contained subtype: the values of another type.</summary>
         internal sealed class Contained(string typeName, Asn1Module module) : Asn1Constraint
         {
+            internal string TypeName => typeName;
+
+            internal Asn1Module Module => module;
+
+            internal override void AddContained(List<Contained> found) => found.Add(this);
+
             internal override Answer Test(object? value, bool alphabet, Context context)
             {
                 var type = context.FindType(typeName, module);
@@ -260,6 +305,8 @@ namespace MiniBer.Schema
 
         internal sealed class Union(List<Asn1Constraint> parts) : Asn1Constraint
         {
+            internal override void AddContained(List<Contained> found) => parts.ForEach(part => part.AddContained(found));
+
             internal override Answer Test(object? value, bool alphabet, Context context)
             {
                 var result = Answer.No;
@@ -282,6 +329,8 @@ namespace MiniBer.Schema
 
         internal sealed class Intersection(List<Asn1Constraint> parts) : Asn1Constraint
         {
+            internal override void AddContained(List<Contained> found) => parts.ForEach(part => part.AddContained(found));
+
             internal override Answer Test(object? value, bool alphabet, Context context)
             {
                 var result = Answer.Yes;
@@ -298,6 +347,12 @@ namespace MiniBer.Schema
         /// <summary>"included EXCEPT excluded"; ALL EXCEPT has no included part.</summary>
         internal sealed class Except(Asn1Constraint? included, Asn1Constraint excluded) : Asn1Constraint
         {
+            internal override void AddContained(List<Contained> found)
+            {
+                included?.AddContained(found);
+                excluded.AddContained(found);
+            }
+
             internal override Answer Test(object? value, bool alphabet, Context context)
             {
                 var inside = included?.Test(value, alphabet, context) ?? Answer.Yes;
@@ -316,6 +371,8 @@ namespace MiniBer.Schema
         internal sealed class Extensible(Asn1Constraint root) : Asn1Constraint
         {
             internal Asn1Constraint Root { get; } = root;
+
+            internal override void AddContained(List<Contained> found) => Root.AddContained(found);
 
             internal override Answer Test(object? value, bool alphabet, Context context)
             {

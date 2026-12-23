@@ -111,7 +111,7 @@ namespace MiniBer.Generator
                 {
                     var kind = DeclKindOf(pair.Value);
                     if (kind == null) continue;
-                    var name = Names.Unique(Names.Pascal(pair.Key), used);
+                    var name = DeclName(Names.Pascal(pair.Key), kind.Value, used);
                     if (kind == DeclKind.Flags) used.Add(name + "Bits");
                     named[pair.Value] = new Decl
                     {
@@ -137,7 +137,7 @@ namespace MiniBer.Generator
                         continue;
                     }
                     var used = moduleNames[module];
-                    var name = Names.Unique(Names.Pascal(pair.Key), used);
+                    var name = DeclName(Names.Pascal(pair.Key), kind, used);
                     if (kind == DeclKind.Flags) used.Add(name + "Bits");
                     named[use] = new Decl
                     {
@@ -191,13 +191,36 @@ namespace MiniBer.Generator
         // Mapping.
         // ---------------------------------------------------------------
 
+        // The members every generated class has: a component can't have their names, nor can the class
+        // (a member can't be named as its type).
+        private static readonly string[] SequenceMembers =
+            ["Decode", "Encode", "FromElement", "ToValue", "AsnType", "UnknownExtensions", "ToJson", "FromJson", "ToXml", "FromXml"];
+
+        private static readonly string[] ChoiceMembers =
+            ["Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None", "ToJson", "FromJson", "ToXml", "FromXml"];
+
+        /// <summary>
+        /// The name of a declaration: the name asked for, with 2, 3... if it is taken, or if it is the
+        /// name of a member the class of that kind has (Decode ::= SEQUENCE { ... } is class Decode2).
+        /// </summary>
+        private static string DeclName(string name, DeclKind kind, HashSet<string> used)
+        {
+            string[] members = kind == DeclKind.Sequence ? SequenceMembers : kind == DeclKind.Choice ? ChoiceMembers : [];
+            var candidate = name;
+            for (int i = 2; Array.IndexOf(members, candidate) >= 0 || !used.Add(candidate); i++)
+            {
+                candidate = name + i;
+            }
+            return candidate;
+        }
+
         private void Fill(Decl decl)
         {
             decl.UsedNames.Add(decl.Name);
             switch (decl.Kind)
             {
                 case DeclKind.Sequence:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "UnknownExtensions", "ToJson", "FromJson", "ToXml", "FromXml" })
+                    foreach (var reserved in SequenceMembers)
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     bool unnamedSeen = false;
@@ -236,7 +259,7 @@ namespace MiniBer.Generator
                     break;
 
                 case DeclKind.Choice:
-                    foreach (var reserved in new[] { "Decode", "Encode", "FromElement", "ToValue", "AsnType", "Choice", "UnknownAlternative", "Set", "None", "ToJson", "FromJson", "ToXml", "FromXml" })
+                    foreach (var reserved in ChoiceMembers)
                         decl.UsedNames.Add(reserved);
                     decl.Extensible = decl.Type.IsExtensible;
                     decl.AlternativesEnum = Names.Unique("Alternatives", decl.UsedNames);
@@ -438,14 +461,14 @@ namespace MiniBer.Generator
             {
                 var module = beside ?? t.Module;
                 var used = moduleNames[module];
-                var unique = Names.Unique(name, used);
+                var unique = DeclName(name, kind, used);
                 if (kind == DeclKind.Flags) used.Add(unique + "Bits");
                 decl = new Decl { Kind = kind, Name = unique, FullName = $"global::{Namespace(module)}.{unique}", Type = t, Module = module };
                 topLevelInline.Add(decl);
             }
             else
             {
-                var unique = Names.Unique(name, owner.UsedNames);
+                var unique = DeclName(name, kind, owner.UsedNames);
                 if (kind == DeclKind.Flags) owner.UsedNames.Add(unique + "Bits");
                 decl = new Decl { Kind = kind, Name = unique, FullName = $"{owner.FullName}.{unique}", Type = t, Module = owner.Module, Owner = owner };
                 owner.Nested.Add(decl);
@@ -563,7 +586,8 @@ namespace MiniBer.Generator
             ValueKind.Bytes => $"{e}.Bytes",
             ValueKind.Bits => $"{e}.Bits",
             ValueKind.Time => $"{e}.Time",
-            ValueKind.Null => "global::MiniBer.Schema.Asn1Null.Value",
+            // The element is asked for, though NULL has one value: the data is decoded, and checked.
+            ValueKind.Null => $"global::{"{ns}"}.{Holder}.NullOf({e})",
             ValueKind.Node => $"(global::MiniBer.Node){e}.Value!",
             ValueKind.OctetText => $"global::{"{ns}"}.{Holder}.TextFromOctets({e}.Bytes, {type.Universal})",
             ValueKind.Class => $"{type.Name}.FromElement({e})",
@@ -625,6 +649,9 @@ namespace MiniBer.Generator
             w.Line();
             w.Line("internal static string TextFromOctets(byte[] octets, int universalType) =>");
             w.Line("    global::MiniBer.Node.Create(global::MiniBer.Tag.Universal((global::MiniBer.UniversalTypes)universalType), octets).ReadString((global::MiniBer.UniversalTypes)universalType);");
+            w.Line();
+            w.Line("internal static global::MiniBer.Schema.Asn1Null NullOf(global::MiniBer.Schema.Asn1Element e) =>");
+            w.Line("    e.Kind == global::MiniBer.Schema.Asn1TypeKind.Null ? global::MiniBer.Schema.Asn1Null.Value : throw new global::MiniBer.Asn1ParseException(\"NULL expected.\");");
             w.Line();
             w.Line("internal static byte[] OctetsFromText(string text, int universalType) =>");
             w.Line("    global::MiniBer.Node.String((global::MiniBer.UniversalTypes)universalType, text).Contents!;");

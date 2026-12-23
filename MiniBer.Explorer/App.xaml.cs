@@ -4,6 +4,7 @@
  * Please see LICENSE.md for more details.
  */
 using System.Windows;
+using System.Windows.Threading;
 
 namespace MiniBer.Explorer
 {
@@ -41,9 +42,48 @@ namespace MiniBer.Explorer
                 else if (e.Args[i] == "--select" && i + 1 < e.Args.Length && int.TryParse(e.Args[++i], out int offset)) select = offset;
                 else files.Add(e.Args[i]);
             }
+            unattended = screenshot != null;
+            DispatcherUnhandledException += OnUnhandledException;
             var window = new MainWindow();
             window.Start(files, type, sample, select, tab, about, screenshot);
             window.Show();
+        }
+
+        // With --screenshot no one is there to close a message.
+        private bool unattended;
+
+        private bool showingError;
+
+        /// <summary>
+        /// An exception no one took: the message is shown and the program stays open, with what was
+        /// in it. (What ends the process itself, as the end of the stack, can't be taken here.)
+        /// </summary>
+        private void OnUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
+        {
+            e.Handled = true;
+            if (unattended)
+            {
+                Console.Error.WriteLine(e.Exception);
+                Shutdown(1);
+                return;
+            }
+            if (showingError)
+            {
+                return; // one message at a time: what is drawn again can fail again
+            }
+            showingError = true;
+            try
+            {
+                string message = e.Exception.Message;
+                if (message.Length > 500) message = message.Substring(0, 500) + "...";
+                MessageBox.Show(
+                    $"Something went wrong, and what was being done was left undone.\n\n{e.Exception.GetType().Name}: {message}",
+                    "MiniBer Explorer", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            finally
+            {
+                showingError = false;
+            }
         }
 
         /// <summary>Light or dark, whatever the system says; any other name follows the system.</summary>

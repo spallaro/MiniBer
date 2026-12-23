@@ -5,6 +5,7 @@
  */
 import { BitString } from "../bitString.js";
 import { Asn1ParseError } from "../errors.js";
+import { pushAll, shortened } from "../internal.js";
 import { Node } from "../node.js";
 import { Tag } from "../tag.js";
 import { DecodeOptions, EncodingRules } from "../types.js";
@@ -215,7 +216,7 @@ function fromPlain(shape: Shape, value: unknown, path: string): unknown {
                 }
                 return position;
             });
-            const length = Math.max(...positions) + 1;
+            const length = positions.reduce((most, position) => Math.max(most, position), -1) + 1;
             const data = new Uint8Array((length + 7) >> 3);
             for (const p of positions) data[p >> 3]! |= 0x80 >> (p % 8);
             return new BitString(data, data.length * 8 - length);
@@ -240,7 +241,7 @@ function fromPlain(shape: Shape, value: unknown, path: string): unknown {
                     if (!Array.isArray(given) || !given.every(x => x instanceof Node)) {
                         throw new TypeError(`${path}.${key}: expected an array of nodes.`);
                     }
-                    fields.unknownExtensions.push(...(given as Node[]));
+                    pushAll(fields.unknownExtensions, given as Node[]);
                 } else if (!members.some(x => x.decodedKey === key)) { // those are not used to encode
                     throw new RangeError(`${path}: ${key} is not a property of ${shape.type}.`);
                 }
@@ -261,7 +262,7 @@ function fromPlain(shape: Shape, value: unknown, path: string): unknown {
             if (key === unknownAlternativeKey && shape.isExtensible && given instanceof Node) {
                 return given;
             }
-            throw new RangeError(`${path}: ${key} is not an alternative of ${shape.type}.`);
+            throw new RangeError(`${path}: ${shortened(key)} is not an alternative of ${shape.type}.`);
         }
         default:
             return value;

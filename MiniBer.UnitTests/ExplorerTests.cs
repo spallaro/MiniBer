@@ -63,6 +63,84 @@ namespace MiniBer.UnitTests
         }
 
         [TestMethod]
+        public void Text_WithManyPemLinesWithoutAnEnd_IsReadInATimeInProportion()
+        {
+            // 20,000 begin lines: each was matched against all the text after it, until a timeout that no one took.
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            Assert.IsFalse(InputReader.TryFromText(string.Concat(Enumerable.Repeat("-----BEGIN A-----\n", 20000)), out _, out _));
+            Assert.IsFalse(InputReader.TryFromText(string.Concat(Enumerable.Repeat("-----BEGIN A-----\n", 20000)) +
+                string.Concat(Enumerable.Repeat("-----END B-----\n", 20000)), out _, out _));
+            Assert.IsFalse(InputReader.TryFromText(new string('-', 200000), out _, out _));
+            Assert.IsFalse(InputReader.TryFromText(string.Concat(Enumerable.Repeat("-----BEGIN -----END ", 20000)), out _, out _));
+
+            // The block that has its end is found among those that don't.
+            string text = string.Concat(Enumerable.Repeat("-----BEGIN A-----\n", 20000)) +
+                "-----BEGIN B-----\nMAMCAQU=\n-----END B-----\n" + string.Concat(Enumerable.Repeat("-----END C-----\n", 20000));
+            Assert.IsTrue(InputReader.TryFromText(text, out byte[] bytes, out string format));
+            CollectionAssert.AreEqual(Sequence, bytes);
+            Assert.AreEqual("PEM (B)", format);
+            watch.Stop();
+            Assert.IsTrue(watch.Elapsed.TotalSeconds < 30, $"{watch.Elapsed.TotalSeconds:F1} s");
+        }
+
+        [TestMethod]
+        public void Text_Pem_TheFirstBlockThatHasItsEnd()
+        {
+            // The end of another label is not the end; the first end after the begin line is.
+            Assert.IsTrue(InputReader.TryFromText(
+                "-----END X-----\n-----BEGIN X-----\nMAMCAQU=\n-----END X-----\nAAAA\n-----END X-----", out byte[] bytes, out string format));
+            Assert.AreEqual("PEM (X)", format);
+            CollectionAssert.AreEqual(Sequence, bytes);
+            // The line of Y is inside the block, which is no Base64 with it.
+            Assert.IsFalse(InputReader.TryFromText(
+                "-----BEGIN X-----\nMAMCAQU=\n-----END Y-----\n-----END X-----", out _, out _));
+
+            Assert.IsTrue(InputReader.TryFromText(
+                "-----BEGIN Q-----\nAAAA\n-----BEGIN X-----\nMAMCAQU=\n-----END X-----", out bytes, out format));
+            Assert.AreEqual("PEM (X)", format);
+            CollectionAssert.AreEqual(Sequence, bytes);
+
+            // A label of any length is shown in part.
+            Assert.IsTrue(InputReader.TryFromText(
+                $"-----BEGIN {new string('L', 5000)}-----\nMAMCAQU=\n-----END {new string('L', 5000)}-----", out _, out format));
+            Assert.AreEqual($"PEM ({new string('L', 64)}...)", format);
+        }
+
+        [TestMethod]
+        public void Data_WithTooManyValues_IsNotShown()
+        {
+            var document = new ExplorerDocument();
+            var data = new byte[4000000]; // two million NULLs
+            for (int i = 0; i < data.Length; i += 2) data[i] = 0x05;
+            document.SetData(data, "binary");
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var result = document.Decode(null, EncodingRules.Ber);
+            watch.Stop();
+
+            Assert.AreEqual(0, result.Roots.Count);
+            Assert.AreEqual("The data holds more than 200,000 values: too many to show.", result.Checks.Single().Text);
+            Assert.IsFalse(result.Checks[0].Passed);
+            Assert.IsTrue(watch.Elapsed.TotalSeconds < 30, $"{watch.Elapsed.TotalSeconds:F1} s");
+
+            // Up to the limit, all of them.
+            document.SetData(data.Take(2 * ExplorerDocument.MaxNodes).ToArray(), "binary");
+            Assert.AreEqual(ExplorerDocument.MaxNodes, document.Decode(null, EncodingRules.Der).Roots.Count);
+
+            // With a type, the same.
+            document.AddModule("m.asn", "M DEFINITIONS ::= BEGIN L ::= SEQUENCE OF NULL END");
+            document.SetData([0x30, 0x83, 0x3D, 0x09, 0x00, .. data], "binary");
+            result = document.Decode("M.L", EncodingRules.Ber);
+            Assert.AreEqual(0, result.Roots.Count);
+            StringAssert.Contains(result.Checks[0].Text, "more than 200,000 values");
+
+            // The contents of a value, read as nodes when asked: not read, if they are that many.
+            document.SetData([0x04, 0x83, 0x3D, 0x09, 0x00, .. data], "binary");
+            var item = document.Decode(null, EncodingRules.Ber).Roots.Single();
+            Assert.IsFalse(document.ReadContents(item));
+        }
+
+        [TestMethod]
         public void File_ThatIsNotText_IsTakenAsItIs()
         {
             CollectionAssert.AreEqual(Sequence, InputReader.FromFile(Sequence, out string format));

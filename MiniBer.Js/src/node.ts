@@ -6,7 +6,7 @@
 import { BitString } from "./bitString.js";
 import { constructedContents } from "./encoder.js";
 import { Asn1ParseError } from "./errors.js";
-import { ByteWriter, DEFAULT_MAX_DEPTH, forMessage, hex2, hexOf, noBytes, sameBytes } from "./internal.js";
+import { ByteWriter, DEFAULT_MAX_DEPTH, INT32_MAX, copyBytes, forMessage, shortened, hex2, hexOf, noBytes, sameBytes } from "./internal.js";
 import { Tag } from "./tag.js";
 import { Asn1Time, buildTime, fractionDigits, pad } from "./time.js";
 import { identifierOctets, lengthOctets } from "./tlvWriter.js";
@@ -143,7 +143,7 @@ export class Node {
     /** The original identifier octets (X.690 8.1.2). Not to be changed. */
     get identifierOctets(): Uint8Array | null {
         if (this.identifier === null && this.headerSource !== null) {
-            this.identifier = this.headerSource.slice(this.headerStart, this.headerStart + this.identifierCount);
+            this.identifier = copyBytes(this.headerSource, this.headerStart, this.headerStart + this.identifierCount);
         }
         return this.identifier;
     }
@@ -152,7 +152,7 @@ export class Node {
     get lengthOctets(): Uint8Array | null {
         if (this.lengthBytes === null && this.headerSource !== null) {
             const start = this.headerStart + this.identifierCount;
-            this.lengthBytes = this.headerSource.slice(start, start + this.lengthCount);
+            this.lengthBytes = copyBytes(this.headerSource, start, start + this.lengthCount);
         }
         return this.lengthBytes;
     }
@@ -160,7 +160,7 @@ export class Node {
     /** The contents octets (X.690 8.1.4): copied out of the decoded data the first time they are asked for. */
     get contents(): Uint8Array | null {
         if (this.contentBytes === null && this.source !== null) {
-            this.contentBytes = this.source.slice(this.contentsStart, this.contentsStart + this.contentsLength);
+            this.contentBytes = copyBytes(this.source, this.contentsStart, this.contentsStart + this.contentsLength);
         }
         return this.contentBytes;
     }
@@ -254,17 +254,24 @@ export class Node {
     /**
      * Tries to read the contents as nodes: some types carry a whole encoding in a primitive value,
      * e.g. the OCTET STRING of an X.509 extension. The node itself is not changed.
-     * @returns The nodes found in the contents; null if the contents are not valid TLVs.
+     * @param maxDepth Maximum nesting level of the nodes read (those the contents are made of are
+     * level 1). 64 by default.
+     * @param maxNodes Maximum number of nodes read, inner nodes included. No limit by default. The
+     * limits of the decode the node came from are not known here: give them again.
+     * @returns The nodes found in the contents; null if the contents are not valid TLVs, or are
+     * beyond the limits.
+     * @throws RangeError A limit is less than 1.
      */
-    tryParseSubNodes(decodeOptions: DecodeOptions = DecodeOptions.None): Nodes | null {
+    tryParseSubNodes(decodeOptions: DecodeOptions = DecodeOptions.None, maxDepth: number = DEFAULT_MAX_DEPTH,
+        maxNodes: number = INT32_MAX): Nodes | null {
         try {
             // A decoded node: its contents are read where they are, in the buffer the node already
             // refers to, without copying them again.
             return this.source !== null
                 ? readNodes(this.source, this.contentsStart, this.contentsLength, this._offset + this._headerLength,
-                    decodeOptions | DecodeOptions.NoCopy, DEFAULT_MAX_DEPTH)
+                    decodeOptions | DecodeOptions.NoCopy, maxDepth, maxNodes)
                 : readNodes(this.contents, 0, this.contents?.length ?? 0, this._offset + this._headerLength,
-                    decodeOptions, DEFAULT_MAX_DEPTH);
+                    decodeOptions, maxDepth, maxNodes);
         } catch (error) {
             // The contents are not TLVs: that is the answer. Errors of the caller (invalid options)
             // are not caught.
@@ -666,13 +673,13 @@ export class Node {
         if (first < 1 || first > 3) {
             throw this._error(`invalid decimal REAL form 0x${hex2(first)}`);
         }
-        // ISO 6093 allows a comma as the decimal mark, and leading spaces.
-        const text = trimWhiteSpace(latin1(c, 1, c.length)).replaceAll(",", ".");
-        const value = text.length === 0 || text.length > 400 ? null : parseDecimal(text);
-        if (value === null) {
+        // ISO 6093 allows a comma as the decimal mark, and leading spaces. Nothing else is a number
+        // here: not the names of the infinities or of NaN.
+        const text = latin1(c, 1, c.length).replace(/^ +/, "").replaceAll(",", ".");
+        if (text.length > 400 || !isDecimal(text)) {
             throw this._error("invalid decimal REAL value");
         }
-        return value;
+        return Number(text);
     }
 
     /**
@@ -766,7 +773,7 @@ export class Node {
         node._tagNumber = tag.number;
         node._contentType = ContentTypes.Primitive;
         // A copy: the node must not change when the caller's array does.
-        node.contentBytes = contents.slice();
+        node.contentBytes = copyBytes(contents);
         node._length = contents.length;
         node._setOctets(identifierOctets(tag.tagClass, tag.number, false), lengthOctets(contents.length));
         return node;
@@ -828,7 +835,7 @@ export class Node {
         node.contentBytes = this.contents;
         node._length = this._length;
         const length = this.lengthOctets;
-        node._setOctets(identifierOctets(tag.tagClass, tag.number, this.isConstructed), length === null ? null : length.slice());
+        node._setOctets(identifierOctets(tag.tagClass, tag.number, this.isConstructed), length === null ? null : copyBytes(length));
         node._indefiniteLength = this._indefiniteLength;
         node._isSetOf = this._isSetOf;
         node._implicitBaseType = this._effectiveUniversalType;
@@ -1217,20 +1224,27 @@ function bitStringSegment(c: Uint8Array, node: Node): BitString {
     if (unusedBits > 7 || (c.length === 1 && unusedBits !== 0)) {
         throw node._error(`invalid BIT STRING unused bits: ${unusedBits}`);
     }
-    return new BitString(c.slice(1), unusedBits);
+    return new BitString(copyBytes(c, 1), unusedBits);
 }
+
+/** The digits of the largest number that Node.maxOidSubidentifierOctets octets hold (2^448 - 1). */
+const maxOidArcDigits = 135;
 
 function oidContents(value: string, relative: boolean): Uint8Array {
     if (typeof value !== "string") {
         throw new TypeError("value must be a string.");
     }
     const typeName = relative ? "RELATIVE-OID" : "OBJECT IDENTIFIER";
-    const invalid = () => new RangeError(`Invalid ${typeName} "${value}".`);
+    const invalid = () => new RangeError(`Invalid ${typeName} "${shortened(value)}".`);
     const parts = value.split(".");
     const arcs: bigint[] = [];
     for (const part of parts) {
         if (!/^[0-9]+$/.test(part) || (part.length > 1 && part[0] === "0")) {
             throw invalid();
+        }
+        if (part.length > maxOidArcDigits) {
+            // Before it is read: reading a number takes a time that grows with the square of its digits.
+            throw new RangeError(`${typeName} arc too large (maximum ${Node.maxOidSubidentifierOctets} octets).`);
         }
         arcs.push(BigInt(part));
     }
@@ -1369,32 +1383,6 @@ function fromCodeUnits(units: ArrayLike<number>): string {
 // ISO 8859-1: every octet is the character with that code.
 function latin1(c: Uint8Array, start: number, end: number): string {
     return fromCodeUnits(c.subarray(start, end));
-}
-
-// The characters .NET takes for white space among the first 256.
-function isWhiteSpace(ch: number): boolean {
-    return (ch >= 0x09 && ch <= 0x0d) || ch === 0x20 || ch === 0x85 || ch === 0xa0;
-}
-
-function trimWhiteSpace(text: string): string {
-    let start = 0, end = text.length;
-    while (start < end && isWhiteSpace(text.charCodeAt(start))) start++;
-    while (end > start && isWhiteSpace(text.charCodeAt(end - 1))) end--;
-    return text.substring(start, end);
-}
-
-// A decimal number: a sign, digits with a point somewhere, an exponent. Null if the text is not one.
-function parseDecimal(text: string): number | null {
-    if (isDecimal(text)) {
-        return Number(text);
-    }
-    // The names .NET takes for the values that are not numbers.
-    switch (text.toLowerCase()) {
-        case "infinity": case "+infinity": return Number.POSITIVE_INFINITY;
-        case "-infinity": return Number.NEGATIVE_INFINITY;
-        case "nan": case "+nan": case "-nan": return Number.NaN;
-        default: return null;
-    }
 }
 
 // Whether the text is a sign, digits with a point somewhere among them, and an exponent; the

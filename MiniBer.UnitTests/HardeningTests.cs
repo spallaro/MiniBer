@@ -796,5 +796,573 @@ namespace MiniBer.UnitTests
             Assert.ThrowsException<ArgumentException>(() => schema.Encode("A", new object[0]));
             CollectionAssert.AreEqual(new byte[] { 0x04, 0x01, 0x07 }, schema.Encode("A", new byte[] { 7 }));
         }
+
+        // ---------------------------------------------------------------
+        // The limits of a call hold for the nodes read from the contents of a string.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void TryParseSubNodes_WithLimits()
+        {
+            // OCTET STRING { SEQUENCE { SEQUENCE { NULL } }, NULL }: 4 nodes, 3 levels, in the contents.
+            var node = Decoder.Decode(Hex("04 08 30 04 30 02 05 00 05 00"))[0];
+
+            Assert.IsTrue(node.TryParseSubNodes(DecodeOptions.None, maxDepth: 3, maxNodes: 4, out var nodes));
+            Assert.AreEqual(2, nodes!.Count);
+            Assert.IsFalse(node.TryParseSubNodes(DecodeOptions.None, maxDepth: 2, maxNodes: 4, out nodes));
+            Assert.IsNull(nodes);
+            Assert.IsFalse(node.TryParseSubNodes(DecodeOptions.None, maxDepth: 3, maxNodes: 3, out _));
+            Assert.IsTrue(node.TryParseSubNodes(DecodeOptions.None, Decoder.DefaultMaxDepth, Decoder.NoNodeLimit, out _));
+
+            // The same for a node that was built, and for one decoded without a copy of the data.
+            Assert.IsFalse(Node.OctetString(Hex("30 04 30 02 05 00 05 00")).TryParseSubNodes(DecodeOptions.None, 3, 3, out _));
+            Assert.IsTrue(Node.OctetString(Hex("30 04 30 02 05 00 05 00")).TryParseSubNodes(DecodeOptions.None, 3, 4, out _));
+            var shared = Decoder.Decode(Hex("04 08 30 04 30 02 05 00 05 00"), DecodeOptions.NoCopy)[0];
+            Assert.IsFalse(shared.TryParseSubNodes(DecodeOptions.None, 2, 4, out _));
+            Assert.IsTrue(shared.TryParseSubNodes(DecodeOptions.None, 3, 4, out _));
+
+            // Limits that are not limits are an error of the caller.
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => node.TryParseSubNodes(DecodeOptions.None, 0, 4, out _));
+            Assert.ThrowsException<ArgumentOutOfRangeException>(() => node.TryParseSubNodes(DecodeOptions.None, 3, 0, out _));
+
+            // A million empty values in the contents: not read beyond the limit.
+            var many = new byte[2000000];
+            for (int i = 0; i < many.Length; i += 2) many[i] = 0x05;
+            Assert.IsFalse(Node.OctetString(many).TryParseSubNodes(DecodeOptions.None, Decoder.DefaultMaxDepth, 10000, out _));
+        }
+
+        [TestMethod]
+        [DataRow(DecodeOptions.None)]
+        [DataRow(DecodeOptions.CheckConstraints)]
+        [DataRow(DecodeOptions.RequireDer)]
+        public void SchemaDecode_Limits_HoldInsideTheContentsOfAString(DecodeOptions options)
+        {
+            var schema = Asn1Schema.Parse(Module(
+                "W ::= OCTET STRING (CONTAINING L)  L ::= SEQUENCE OF NULL  " +
+                "B ::= BIT STRING (CONTAINING L)  " +
+                "Deep ::= SEQUENCE { w [0] EXPLICIT W }  " +
+                "Twice ::= SEQUENCE { a W, b W }"));
+            // OCTET STRING { SEQUENCE { NULL, NULL, NULL } }: 1 node and 4 in the contents; 3 levels.
+            var data = Hex("04 08 30 06 05 00 05 00 05 00");
+
+            Assert.AreEqual(3, schema.Decode(data, "W", options, maxDepth: 3, maxNodes: 5).DefinedValue!.Items.Count);
+            var nodes = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "W", options, maxDepth: 3, maxNodes: 4));
+            StringAssert.Contains(nodes.Message, "Maximum number of nodes (4) exceeded");
+            var depth = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "W", options, maxDepth: 2, maxNodes: 5));
+            StringAssert.Contains(depth.Message, "Maximum nesting depth (2) exceeded");
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "W", options, maxDepth: 1, maxNodes: 5));
+
+            // BIT STRING: the same, after the octet of the unused bits.
+            var bits = Hex("03 09 00 30 06 05 00 05 00 05 00");
+            Assert.AreEqual(3, schema.Decode(bits, "B", options, 3, 5).DefinedValue!.Items.Count);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(bits, "B", options, 3, 4));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(bits, "B", options, 2, 5));
+
+            // The level goes on from where the string is: SEQUENCE { [0] { OCTET STRING { SEQUENCE { NULL } } } }.
+            var deep = Hex("30 08 A0 06 04 04 30 02 05 00");
+            Assert.IsNotNull(schema.Decode(deep, "Deep", options, maxDepth: 5, maxNodes: 5)["w"]!.DefinedValue);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(deep, "Deep", options, maxDepth: 4, maxNodes: 5));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(deep, "Deep", options, maxDepth: 5, maxNodes: 4));
+
+            // The nodes of every string count together: 3 and 2 in each of the two.
+            var twice = Hex("30 0C 04 04 30 02 05 00 04 04 30 02 05 00");
+            Assert.AreEqual(2, schema.Decode(twice, "Twice", options, 4, 7).Fields.Count);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(twice, "Twice", options, 4, 6));
+
+            // Without limits given, those of Decoder.Decode: 64 levels, nodes without a limit.
+            Assert.AreEqual(3, schema.Decode(data, "W", options).DefinedValue!.Items.Count);
+        }
+
+        [TestMethod]
+        public void SchemaDecode_ManyValuesInTheContentsOfAString_StopAtTheLimit()
+        {
+            var schema = Asn1Schema.Parse(Module("W ::= OCTET STRING (CONTAINING L)  L ::= SEQUENCE OF NULL"));
+            var nulls = new byte[200000];
+            for (int i = 0; i < nulls.Length; i += 2) nulls[i] = 0x05;
+            byte[] data = Encoder.Encode(Node.OctetString([0x30, 0x83, 0x03, 0x0D, 0x40, .. nulls])); // 200,000 octets
+            Assert.AreEqual(100000, schema.Decode(data, "W").DefinedValue!.Items.Count);
+
+            Within(30, () =>
+            {
+                var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "W", DecodeOptions.None, 64, 1000));
+                StringAssert.Contains(ex.Message, "Maximum number of nodes (1000) exceeded");
+            });
+        }
+
+        // ---------------------------------------------------------------
+        // Text given for a value: read in a time in proportion, quoted in part.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void ObjectIdentifier_ArcWithTooManyDigits_IsRefusedBeforeItIsRead()
+        {
+            // 2^448 - 1 has 135 digits, and is the largest arc: 64 octets of 7 bits.
+            string largest = (BigInteger.Pow(2, 448) - 1).ToString();
+            Assert.AreEqual(135, largest.Length);
+            Assert.AreEqual("1.2." + largest, Node.ObjectIdentifier("1.2." + largest).ReadObjectIdentifier());
+            Assert.AreEqual(largest, Node.RelativeObjectIdentifier(largest).ReadRelativeObjectIdentifier());
+
+            string tooLarge = BigInteger.Pow(2, 448).ToString();
+            StringAssert.Contains(
+                Assert.ThrowsException<ArgumentException>(() => Node.ObjectIdentifier("1.2." + tooLarge)).Message,
+                "OBJECT IDENTIFIER arc too large (maximum 64 octets).");
+            StringAssert.Contains(
+                Assert.ThrowsException<ArgumentException>(() => Node.ObjectIdentifier("1.2." + new string('9', 136))).Message,
+                "OBJECT IDENTIFIER arc too large (maximum 64 octets).");
+
+            // A megabyte of digits: minutes, when the number was read before its size was looked at.
+            string huge = new string('7', 1000000);
+            var schema = Asn1Schema.Parse(Module("O ::= OBJECT IDENTIFIER  R ::= RELATIVE-OID"));
+            Within(30, () =>
+            {
+                StringAssert.Contains(
+                    Assert.ThrowsException<ArgumentException>(() => Node.ObjectIdentifier("1.2." + huge)).Message, "arc too large (maximum 64 octets)");
+                StringAssert.Contains(
+                    Assert.ThrowsException<ArgumentException>(() => Node.RelativeObjectIdentifier(huge + ".1")).Message,
+                    "RELATIVE-OID arc too large (maximum 64 octets).");
+                Assert.ThrowsException<ArgumentException>(() => schema.Encode("O", "1.2." + huge));
+                StringAssert.Contains(
+                    Assert.ThrowsException<Asn1ParseException>(() => schema.FromJson($"\"1.2.{huge}\"", "O")).Message,
+                    "Invalid JSON value: O: OBJECT IDENTIFIER arc too large (maximum 64 octets).");
+                StringAssert.Contains(
+                    Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml($"<R>{huge}</R>", "R")).Message,
+                    "Invalid XML value: R: RELATIVE-OID arc too large (maximum 64 octets).");
+            });
+        }
+
+        [TestMethod]
+        public void ErrorMessages_WithTextGivenForAValue_QuoteItsFirstCharacters()
+        {
+            var schema = Asn1Schema.Parse(Module(
+                "T ::= SEQUENCE { level INTEGER { low(0) } OPTIONAL, bits BIT STRING { read(0) } OPTIONAL, pick CHOICE { a NULL } OPTIONAL, oid OBJECT IDENTIFIER OPTIONAL }"));
+            string name = new string('n', 100000);
+            string quoted = new string('n', 64) + "...";
+
+            var messages = new[]
+            {
+                Assert.ThrowsException<ArgumentException>(() => schema.Encode("T", new Dictionary<string, object?> { ["level"] = name })).Message,
+                Assert.ThrowsException<ArgumentException>(() => schema.Encode("T", new Dictionary<string, object?> { ["bits"] = new[] { name } })).Message,
+                Assert.ThrowsException<ArgumentException>(() => schema.Encode("T", new Dictionary<string, object?> { ["pick"] = new Asn1Choice(name, null) })).Message,
+                Assert.ThrowsException<ArgumentException>(() => schema.Encode("T", new Dictionary<string, object?> { [name] = 1 })).Message,
+                Assert.ThrowsException<ArgumentException>(() => schema.Encode("T", new Dictionary<string, object?> { ["oid"] = name })).Message,
+                Assert.ThrowsException<ArgumentException>(() => Node.ObjectIdentifier(name)).Message,
+                Assert.ThrowsException<Asn1ParseException>(() => schema.FromJson($"{{\"level\":\"{name}\"}}", "T")).Message,
+                Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml($"<T><level><{name}/></level></T>", "T")).Message,
+                Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml($"<T><{name}></T>", "T")).Message,
+            };
+            foreach (string message in messages)
+            {
+                Assert.IsTrue(message.Length < 400, $"{message.Length}: {message.Substring(0, Math.Min(200, message.Length))}");
+            }
+            StringAssert.Contains(messages[0], $"T.level: {quoted} is not a named number of");
+            StringAssert.Contains(messages[1], $"T.bits: {quoted} is not a named bit of");
+            StringAssert.Contains(messages[2], $"T.pick: {quoted} is not an alternative of");
+            StringAssert.Contains(messages[3], $"T: {quoted} is not a component of");
+            StringAssert.Contains(messages[5], $"Invalid OBJECT IDENTIFIER \"{quoted}\".");
+
+            // 64 characters are quoted whole; a pair of surrogates is not cut in two.
+            string whole = new string('n', 64);
+            StringAssert.Contains(
+                Assert.ThrowsException<ArgumentException>(() => Node.ObjectIdentifier(whole)).Message, $"\"{whole}\".");
+            string pair = new string('n', 63) + "\U0001F600" + "nn";
+            StringAssert.Contains(
+                Assert.ThrowsException<ArgumentException>(() => Node.ObjectIdentifier(pair)).Message, $"\"{new string('n', 63)}...\".");
+        }
+
+        // ---------------------------------------------------------------
+        // DER with a schema: a value equal to the DEFAULT, the order of a SET.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        [DataRow("n NULL DEFAULT NULL", "05 00")]
+        [DataRow("t UTCTime DEFAULT \"260131120000Z\"", "17 0D 32 36 30 31 33 31 31 32 30 30 30 30 5A")]
+        [DataRow("g GeneralizedTime DEFAULT \"20260131120000Z\"", "18 0F 32 30 32 36 30 31 33 31 31 32 30 30 30 30 5A")]
+        [DataRow("r RELATIVE-OID DEFAULT { 8571 3 2 }", "0D 04 C2 7B 03 02")]
+        [DataRow("o OBJECT IDENTIFIER DEFAULT { 1 2 840 }", "06 03 2A 86 48")]
+        [DataRow("s OCTET STRING DEFAULT '0000111111110000'B", "04 02 0F F0")]
+        [DataRow("s OCTET STRING DEFAULT '0FF0'H", "04 02 0F F0")]
+        [DataRow("b BIT STRING DEFAULT '101'B", "03 02 05 A0")]
+        [DataRow("x UTF8String DEFAULT \"a\"", "0C 01 61")]
+        [DataRow("e ENUMERATED { one(1), two(2) } DEFAULT two", "0A 01 02")]
+        [DataRow("f REAL DEFAULT 0", "09 00")]
+        [DataRow("c CHOICE { a NULL, b INTEGER } DEFAULT a : NULL", "05 00")]
+        [DataRow("l SEQUENCE OF NULL DEFAULT { }", "30 00")]
+        [DataRow("q SEQUENCE { a NULL OPTIONAL } DEFAULT { }", "30 00")]
+        public void Decode_Der_ValueEqualToTheDefault_Throws(string component, string value)
+        {
+            var schema = Asn1Schema.Parse(Module($"T ::= SEQUENCE {{ {component}, last BOOLEAN }}"));
+            byte[] encoded = Hex(value);
+            byte[] present = [0x30, (byte)(encoded.Length + 3), .. encoded, 0x01, 0x01, 0xFF];
+            byte[] absent = Hex("30 03 01 01 FF");
+
+            foreach (var options in new[] { DecodeOptions.RequireDer, DecodeOptions.RequireCer })
+            {
+                // CER writes what is constructed with the indefinite length.
+                byte[] written = options == DecodeOptions.RequireDer ? present : Encoder.Encode(Decoder.Decode(present)[0], EncodingRules.Cer);
+                var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(written, "T", options));
+                StringAssert.Contains(ex.Message, "a value equal to the DEFAULT must not be encoded (11.5)");
+            }
+            Assert.AreEqual(2, schema.Decode(present, "T").Fields.Count(f => !f.IsDefault));
+            Assert.IsNotNull(schema.Decode(absent, "T", DecodeOptions.RequireDer));
+
+            // The encoder leaves it out, as it does what is read without the strict options.
+            CollectionAssert.AreEqual(absent, schema.Encode(schema.Decode(present, "T")));
+        }
+
+        [TestMethod]
+        public void Decode_Der_TimeEqualToTheDefaultWrittenInAnotherWay_Throws()
+        {
+            // The DEFAULT as a module can write it: with seconds left out, or with a difference from UTC.
+            var schema = Asn1Schema.Parse(Module(
+                "T ::= SEQUENCE { t UTCTime DEFAULT \"2601311200Z\", g GeneralizedTime DEFAULT \"20260131130000+0100\", last BOOLEAN }"));
+
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(
+                Hex("30 12 17 0D 32 36 30 31 33 31 31 32 30 30 30 30 5A 01 01 FF"), "T", DecodeOptions.RequireDer));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(
+                Hex("30 14 18 0F 32 30 32 36 30 31 33 31 31 32 30 30 30 30 5A 01 01 FF"), "T", DecodeOptions.RequireDer));
+            // Another time is a value like any other.
+            Assert.IsNotNull(schema.Decode(
+                Hex("30 12 17 0D 32 36 30 31 33 31 31 32 30 30 30 31 5A 01 01 FF"), "T", DecodeOptions.RequireDer));
+        }
+
+        [TestMethod]
+        public void Decode_Der_ComponentsOfASet_InTheOrderOfTheirTags()
+        {
+            var schema = Asn1Schema.Parse(Module(
+                "S ::= SET { z BOOLEAN, a INTEGER, c [1] IMPLICIT NULL, p [APPLICATION 2] IMPLICIT NULL OPTIONAL }"));
+            // Universal, application, context: INTEGER (2) before BOOLEAN (1) is not the order.
+            var sorted = Hex("31 0A 01 01 FF 02 01 05 42 00 81 00");
+            var unsorted = Hex("31 0A 02 01 05 01 01 FF 42 00 81 00");
+            var contextFirst = Hex("31 08 81 00 01 01 FF 02 01 05");
+
+            Assert.AreEqual(5, schema.Decode(sorted, "S", DecodeOptions.RequireDer)["a"]!.Int32);
+            Assert.AreEqual(5, schema.Decode(unsorted, "S")["a"]!.Int32);
+            Assert.AreEqual(5, schema.Decode(contextFirst, "S")["a"]!.Int32);
+            foreach (var data in new[] { unsorted, contextFirst })
+            {
+                var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(data, "S", DecodeOptions.RequireDer));
+                StringAssert.Contains(ex.Message, "Not valid DER");
+            }
+        }
+
+        // ---------------------------------------------------------------
+        // Generated classes: names of members, a type that is NULL.
+        // ---------------------------------------------------------------
+
+        [TestMethod]
+        public void Generated_TypesNamedAsMembersOfTheirClass_GetAnotherName()
+        {
+            // Decode ::= SEQUENCE { encode INTEGER, decode BOOLEAN OPTIONAL }: a member can't have the name of its class.
+            var value = new Generated.MiniBerNames.Decode2 { Encode2 = 7, Decode3 = true };
+            var back = Generated.MiniBerNames.Decode2.Decode(value.Encode(), DecodeOptions.RequireDer);
+            Assert.AreEqual(7, back.Encode2);
+            Assert.AreEqual(true, back.Decode3);
+            Assert.AreEqual(7, Generated.MiniBerNames.MiniBerNamesModule.DecodeDecode(value.Encode()).Encode2);
+
+            // ToJson ::= SEQUENCE { fromJson Decode OPTIONAL }
+            Assert.AreEqual("{\"fromJson\":{\"encode\":7,\"decode\":true}}", new Generated.MiniBerNames.ToJson2 { FromJson2 = value }.ToJson());
+
+            // Set ::= CHOICE { set INTEGER, none BOOLEAN }
+            var choice = new Generated.MiniBerNames.Set2 { Set3 = 5 };
+            Assert.AreEqual(5, Generated.MiniBerNames.Set2.Decode(choice.Encode()).Set3);
+
+            // An ENUMERATED has no members but its items: Encode ::= ENUMERATED { decode(0), encode(1) }.
+            Assert.AreEqual(Generated.MiniBerNames.Encode.Encode, Generated.MiniBerNames.MiniBerNamesModule.DecodeEncode(Hex("0A 01 01")));
+        }
+
+        [TestMethod]
+        public void Generated_TypeThatIsNull_ChecksTheData()
+        {
+            // Nothing ::= NULL: any data was taken, when the value was written without reading it.
+            Assert.AreEqual(Asn1Null.Value, Generated.MiniBerNames.MiniBerNamesModule.DecodeNothing(Hex("05 00")));
+            CollectionAssert.AreEqual(Hex("05 00"), Generated.MiniBerNames.MiniBerNamesModule.EncodeNothing(Asn1Null.Value));
+
+            foreach (string data in new[] { "02 01 05", "05 01 00", "05 00 05 00", "30 00", "25 00" })
+            {
+                Assert.ThrowsException<Asn1ParseException>(() => Generated.MiniBerNames.MiniBerNamesModule.DecodeNothing(Hex(data)), data);
+            }
+            Assert.ThrowsException<Asn1ParseException>(() =>
+                Generated.MiniBerNames.MiniBerNamesModule.DecodeNothing(Hex("05 81 00"), DecodeOptions.RequireDer));
+            Assert.ThrowsException<UnexpectedEndOfStreamException>(() => Generated.MiniBerNames.MiniBerNamesModule.DecodeNothing(Hex("05")));
+
+            // Carrier ::= SEQUENCE { nothing Nothing, more NULL OPTIONAL }
+            var carrier = Generated.MiniBerNames.Carrier.Decode(Hex("30 04 80 00 81 00"));
+            Assert.AreEqual(Asn1Null.Value, carrier.Nothing);
+            Assert.AreEqual(Asn1Null.Value, carrier.More);
+            Assert.IsNull(Generated.MiniBerNames.Carrier.Decode(Hex("30 02 80 00")).More);
+            Assert.ThrowsException<Asn1ParseException>(() => Generated.MiniBerNames.Carrier.Decode(Hex("30 03 80 01 00")));
+        }
+
+        // ---------------------------------------------------------------
+        // Modules that take a time, or a memory, out of proportion to their text.
+        // ---------------------------------------------------------------
+
+        /// <summary>
+        /// Runs something that must take a time in proportion to what it is given: the bound is many
+        /// times what it takes, and far below what it took before.
+        /// The bounds are many times what the cases take alone: the tests of five frameworks run together.
+        /// </summary>
+        private static void Within(double seconds, Action action)
+        {
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            action();
+            watch.Stop();
+            Assert.IsTrue(watch.Elapsed.TotalSeconds < seconds, $"{watch.Elapsed.TotalSeconds:F1} s");
+        }
+
+        [TestMethod]
+        public void Parse_ComponentsOfThatDouble_HaveALimit()
+        {
+            // Each type includes the one before twice: a million components at the twentieth.
+            string Doubling(int count) => Module(
+                "A0 ::= SEQUENCE { a INTEGER OPTIONAL } " +
+                string.Concat(Enumerable.Range(1, count).Select(i => $"A{i} ::= SEQUENCE {{ COMPONENTS OF A{i - 1}, COMPONENTS OF A{i - 1} }} ")));
+
+            Within(30, () =>
+            {
+                var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Doubling(40)));
+                StringAssert.Contains(ex.Message, "can't have more than 10000 components");
+            });
+
+            // Within the limit: 8192 components.
+            Assert.AreEqual(8192, Asn1Schema.Parse(Doubling(13)).GetType("A13").Components.Count);
+
+            // 10,000 are read, one more is not; a type without COMPONENTS OF has no limit.
+            string Many(int count) => Module(
+                $"A ::= SEQUENCE {{ {string.Join(", ", Enumerable.Range(0, count).Select(i => $"a{i} NULL"))} }} " +
+                "B ::= SEQUENCE { COMPONENTS OF A }");
+            Assert.AreEqual(10000, Asn1Schema.Parse(Many(10000)).GetType("B").Components.Count);
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Many(10001)));
+            Assert.AreEqual(10001, Asn1Schema.Parse(Many(10001).Replace("COMPONENTS OF A", "b NULL")).GetType("A").Components.Count);
+        }
+
+        [TestMethod]
+        public void Parse_ParameterizedTypesThatNeverEnd_AreRefusedSoon()
+        {
+            // Each use gives a longer type for the parameter.
+            Within(30, () => Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module(
+                "P{X} ::= SEQUENCE { a P{SEQUENCE OF X} OPTIONAL } T ::= P{INTEGER}"))));
+
+            // Each type gives the next one the parameter twice: 2^24 times in the last.
+            Within(30, () => Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module(
+                "P0{T} ::= SEQUENCE { a T } " +
+                string.Concat(Enumerable.Range(1, 24).Select(i => $"P{i}{{T}} ::= P{i - 1}{{SEQUENCE {{ a T, b T }}}} ")) +
+                "U ::= P24{INTEGER}"))));
+        }
+
+        [TestMethod]
+        public void Parse_ManyComponentsWithoutAName_TakesATimeInProportion()
+        {
+            Within(30, () =>
+            {
+                var type = Asn1Schema.Parse(Module($"T ::= SEQUENCE {{ {Repeat("INTEGER, ", 19999)}INTEGER }}")).GetType("T");
+                Assert.AreEqual(20000, type.Components.Count);
+                Assert.AreEqual("", type.Components[0].Name);
+                Assert.AreEqual("integer", type.Components[1].Name);
+                Assert.AreEqual("integer2", type.Components[2].Name);
+                Assert.AreEqual("integer19999", type.Components[19999].Name);
+            });
+
+            // A name written is not given again.
+            var mixed = Asn1Schema.Parse(Module("T ::= SEQUENCE { integer2 NULL, INTEGER, INTEGER, INTEGER, integer BOOLEAN, INTEGER }")).GetType("T");
+            CollectionAssert.AreEqual(
+                new[] { "integer2", "", "integer3", "integer4", "integer", "integer5" }, mixed.Components.Select(c => c.Name).ToArray());
+        }
+
+        [TestMethod]
+        public void Parse_LongChainsOfSetsAndValues_TakeATimeInProportion()
+        {
+            // Each object set includes the one before, and lists all its objects: the sets of a chain
+            // hold a number of objects that grows with the square of its length.
+            string Sets(int count) => Module(
+                "C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { &Type IDENTIFIED BY &id } " +
+                "S0 C ::= { { NULL IDENTIFIED BY 0 } } " +
+                string.Concat(Enumerable.Range(1, count).Select(i => $"S{i} C ::= {{ S{i - 1} | {{ NULL IDENTIFIED BY {i} }} }} ")));
+            Within(30, () =>
+            {
+                // 180,000 objects in the sets: each was looked for among all those of its set.
+                Assert.AreEqual(601, Asn1Schema.Parse(Sets(600)).GetObjectSet("S600").Objects.Count);
+            });
+
+            // A million objects in all, and no more: a thousand in a set, and the sets that hold them again.
+            string Copies(int count) => Module(
+                "C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { &Type IDENTIFIED BY &id } " +
+                $"A C ::= {{ {string.Join(" | ", Enumerable.Range(0, 1000).Select(i => $"{{ NULL IDENTIFIED BY {i} }}"))} }} " +
+                string.Concat(Enumerable.Range(0, count).Select(i => $"S{i} C ::= {{ A }} ")));
+            Assert.AreEqual(1000, Asn1Schema.Parse(Copies(300)).GetObjectSet("S299").Objects.Count);
+            var tooMany = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Copies(1000)));
+            StringAssert.Contains(tooMany.Message, "The object sets hold more than 1000000 objects in all");
+
+            // The same set written twice is one object in the set, however many the others are.
+            var twice = Asn1Schema.Parse(Module(
+                "C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { &Type IDENTIFIED BY &id } " +
+                $"A C ::= {{ {string.Join(" | ", Enumerable.Range(0, 1500).Select(i => $"{{ NULL IDENTIFIED BY {i} }}"))} }} " +
+                $"B C ::= {{ {string.Join(" | ", Enumerable.Range(500, 1500).Select(i => $"{{ NULL IDENTIFIED BY {i} }}"))} }} " +
+                "U C ::= { A | B }  I C ::= { A ^ B }  E C ::= { A EXCEPT B }"));
+            Assert.AreEqual(2000, twice.GetObjectSet("U").Objects.Count);
+            Assert.AreEqual(1000, twice.GetObjectSet("I").Objects.Count);
+            Assert.AreEqual(500, twice.GetObjectSet("E").Objects.Count);
+
+            // Each OBJECT IDENTIFIER value starts with the one before, and is written whole.
+            string Values(int count) => Module(
+                "v0 OBJECT IDENTIFIER ::= { 1 2 } " +
+                string.Concat(Enumerable.Range(1, count).Select(i => $"v{i} OBJECT IDENTIFIER ::= {{ v{i - 1} 1 }} ")));
+            Within(30, () =>
+            {
+                Assert.AreEqual(256, Asn1Schema.Parse(Values(254)).GetValue("v254").Value.ObjectIdentifier!.Split('.').Length);
+                var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Values(2000)));
+                StringAssert.Contains(ex.Message, "An OBJECT IDENTIFIER value of more than 256 components is not supported");
+            });
+
+            // An arc that no encoding can hold, in a module too.
+            string arc = BigInteger.Pow(2, 448).ToString();
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module($"v OBJECT IDENTIFIER ::= {{ 1 2 {arc} }}")));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module($"v RELATIVE-OID ::= {{ {arc} }}")));
+            Assert.IsNotNull(Asn1Schema.Parse(Module($"v OBJECT IDENTIFIER ::= {{ 1 2 {BigInteger.Pow(2, 448) - 1} }}")));
+        }
+
+        [TestMethod]
+        public void Parse_SetsAndValuesWrittenBeforeWhatTheyInclude_DoNotEndTheProcess()
+        {
+            // The last one first: each is read inside the one that includes it.
+            string sets = Module(
+                "C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { &Type IDENTIFIED BY &id } " +
+                string.Concat(Enumerable.Range(1, 2000).Reverse().Select(i => $"S{i} C ::= {{ S{i - 1} | {{ NULL IDENTIFIED BY {i} }} }} ")) +
+                "S0 C ::= { { NULL IDENTIFIED BY 0 } } ");
+            var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(sets));
+            StringAssert.Contains(ex.Message, "Object sets that include other object sets, more than 100 levels");
+
+            // A hundred levels are read.
+            Assert.AreEqual(100, Asn1Schema.Parse(Module(
+                "C ::= CLASS { &id INTEGER UNIQUE, &Type } WITH SYNTAX { &Type IDENTIFIED BY &id } " +
+                string.Concat(Enumerable.Range(1, 99).Reverse().Select(i => $"S{i} C ::= {{ S{i - 1} | {{ NULL IDENTIFIED BY {i} }} }} ")) +
+                "S0 C ::= { { NULL IDENTIFIED BY 0 } } ")).GetObjectSet("S99").Objects.Count);
+
+            // Values have the same limit.
+            string values = Module(
+                string.Concat(Enumerable.Range(1, 2000).Reverse().Select(i => $"v{i} OBJECT IDENTIFIER ::= {{ v{i - 1} 1 }} ")) +
+                "v0 OBJECT IDENTIFIER ::= { 1 2 }");
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(values));
+        }
+
+        [TestMethod]
+        public void Parse_DigitsOfOtherScripts_AreNotDigits()
+        {
+            // An Arabic-Indic three: FormatException, when the lexer took it as a digit.
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("a INTEGER ::= \u0663")));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("a INTEGER ::= 1\u0663")));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("T ::= [\u0663] INTEGER")));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("T ::= INTEGER { a(\u0663) }")));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("T ::= INTEGER (0..\u0663)  a T ::= 1")));
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("a OBJECT IDENTIFIER ::= { 1 \u0663 }")));
+
+            // In XML too: the number of an item of a later version.
+            var schema = Asn1Schema.Parse(Module("E ::= ENUMERATED { a(1), ... }"));
+            Assert.AreEqual(7, schema.FromXml("<E>7</E>", "E").Int32);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml("<E>\u0663</E>", "E"));
+        }
+
+        [TestMethod]
+        public void Parse_NumbersWithTooManyDigits_Throw()
+        {
+            // 4096 digits are read, in a time in proportion; a megabyte of digits took minutes.
+            Assert.AreEqual(4096, Asn1Schema.Parse(Module($"a INTEGER ::= {Repeat("7", 4096)}")).GetValue("a").Value.Number!.Value.ToString().Length);
+            Within(30, () =>
+            {
+                var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module($"a INTEGER ::= {Repeat("7", 1000000)}")));
+                StringAssert.Contains(ex.Message, "more than 4096 digits");
+            });
+        }
+
+        [TestMethod]
+        public void Parse_NamedBitWithAHugeNumber_Throws()
+        {
+            // The number is the place of the bit: a value with it set was 256 MB, or an OverflowException.
+            foreach (string number in new[] { "1048576", "2000000000", "99999999999", "-1" })
+            {
+                var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module($"T ::= BIT STRING {{ a({number}) }}")));
+                StringAssert.Contains(ex.Message, "a: the number of a named bit must be from 0 to 1048575");
+            }
+            Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module("n INTEGER ::= 1048576 T ::= BIT STRING { a(n) }")));
+
+            // The last bit allowed: 131,072 octets.
+            var schema = Asn1Schema.Parse(Module("T ::= BIT STRING { a(1048575) }  N ::= INTEGER { big(2000000000) }"));
+            Assert.AreEqual(131072, schema.FromXml("<T><a/></T>", "T").Bits.Bytes.Length);
+            Assert.AreEqual(2000000000, schema.FromXml("<N><big/></N>", "N").Int32);
+        }
+
+        [TestMethod]
+        public void Parse_ConstraintThatIncludesItsOwnType_Throws()
+        {
+            foreach (string text in new[]
+            {
+                "D ::= INTEGER (D)",
+                "D ::= INTEGER (D) (D)",
+                "D ::= INTEGER (0..5 | D)",
+                "D ::= INTEGER (INCLUDES D)",
+                "D ::= INTEGER (E)  E ::= D",
+                "D ::= E (D)  E ::= INTEGER",
+                "T ::= SEQUENCE { a INTEGER (1..3) (A) }  A ::= B  B ::= INTEGER (A)",
+            })
+            {
+                var ex = Assert.ThrowsException<Asn1SchemaException>(() => Asn1Schema.Parse(Module(text)), text);
+                StringAssert.Contains(ex.Message, "includes the type it is written for");
+            }
+
+            // Another type is included, or the type is in the constraint for something else.
+            var schema = Asn1Schema.Parse(Module(
+                "Small ::= INTEGER (0..9)  D ::= INTEGER (Small)  L ::= SEQUENCE (SIZE (0..2)) OF L  " +
+                "S ::= SEQUENCE { a INTEGER, b S OPTIONAL } (WITH COMPONENTS { a (0..5) })"));
+            Assert.AreEqual(5, schema.Decode(Hex("02 01 05"), "D", DecodeOptions.CheckConstraints).Int32);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 0A"), "D", DecodeOptions.CheckConstraints));
+        }
+
+        [TestMethod]
+        public void Decode_ConstraintsThatIncludeTheSameTypeManyTimes_AreTestedOnce()
+        {
+            // Each type includes the next one twice: 2^60 tests, when every one was made again.
+            var schema = Asn1Schema.Parse(Module(
+                string.Concat(Enumerable.Range(0, 60).Select(i => $"A{i} ::= INTEGER (A{i + 1} | A{i + 1}) ")) + "A60 ::= INTEGER (0..5)  " +
+                string.Concat(Enumerable.Range(0, 60).Select(i => $"B{i} ::= INTEGER (B{i + 1}) (B{i + 1}) ")) + "B60 ::= INTEGER (0..5)  " +
+                "Loop ::= INTEGER (Loop2 | Loop2)  Loop2 ::= INTEGER (Loop | Loop)"));
+
+            Within(30, () =>
+            {
+                // 50 levels are followed: beyond them the constraint is not decided, and the value is taken.
+                Assert.AreEqual(5, schema.Decode(Hex("02 01 05"), "A20", DecodeOptions.CheckConstraints).Int32);
+                Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 06"), "A20", DecodeOptions.CheckConstraints));
+                Assert.ThrowsException<Asn1ParseException>(() => schema.Decode(Hex("02 01 06"), "B20", DecodeOptions.CheckConstraints));
+                Assert.AreEqual(6, schema.Decode(Hex("02 01 06"), "A0", DecodeOptions.CheckConstraints).Int32);
+                Assert.AreEqual(6, schema.Decode(Hex("02 01 06"), "B0", DecodeOptions.CheckConstraints).Int32);
+                Assert.AreEqual(6, schema.Decode(Hex("02 01 06"), "Loop", DecodeOptions.CheckConstraints).Int32);
+            });
+        }
+
+        [TestMethod]
+        public void Decode_ChoicesOfTheSameChoiceManyTimes_FindTheirTagsOnce()
+        {
+            // Each CHOICE has the next one twice: its first tags were found again for each.
+            var schema = Asn1Schema.Parse(Module(
+                string.Concat(Enumerable.Range(0, 40).Select(i => $"C{i} ::= CHOICE {{ a C{i + 1}, b C{i + 1} }} ")) +
+                "C40 ::= CHOICE { a INTEGER, b BOOLEAN }  " +
+                "T ::= SEQUENCE { c C0 OPTIONAL, n NULL }"));
+
+            Within(30, () =>
+            {
+                Assert.IsNull(schema.Decode(Hex("30 02 05 00"), "T")["c"]);
+                Assert.IsNotNull(schema.Decode(Hex("30 05 02 01 05 05 00"), "T")["c"]);
+            });
+
+            // A schema is used by many threads at once: each finds the same tags.
+            var shared = Asn1Schema.Parse(Module(
+                string.Concat(Enumerable.Range(0, 40).Select(i => $"C{i} ::= CHOICE {{ a C{i + 1}, b C{i + 1} }} ")) +
+                "C40 ::= CHOICE { a INTEGER, b BOOLEAN }  " +
+                "T ::= SEQUENCE { c C0 OPTIONAL, n NULL }"));
+            Parallel.For(0, 64, i =>
+            {
+                if (i % 2 == 0) Assert.IsNull(shared.Decode(Hex("30 02 05 00"), "T")["c"]);
+                else Assert.IsNotNull(shared.Decode(Hex("30 05 01 01 FF 05 00"), "T")["c"]);
+            });
+        }
     }
 }

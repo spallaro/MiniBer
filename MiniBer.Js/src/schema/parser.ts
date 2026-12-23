@@ -3,7 +3,7 @@
  * Released under the terms of MIT license.
  * Please see LICENSE.md for more details.
  */
-import { INT32_MAX } from "../internal.js";
+import { INT32_MAX, pushAll } from "../internal.js";
 import { Tag } from "../tag.js";
 import { Classes, UniversalTypes } from "../types.js";
 import { Asn1Diagnostic, Asn1SchemaError } from "./errors.js";
@@ -215,7 +215,7 @@ export class Asn1Parser {
         const tokens = this.tokens;
         const start = this.pos;
         const first = this.peek();
-        const pending = (name: string) => module.pendingSets.some(p => p.name === name);
+        const pending = (name: string) => module.pendingSetNames.has(name);
         try {
             if (first.isTypeReference) {
                 if (this.peek(1).is("::=")) {
@@ -324,6 +324,7 @@ export class Asn1Parser {
                     const governorModule = after === 4 ? this.peek(1).text : null;
                     this.pos += after + 1;
                     module.pendingSets.push(new Asn1PendingSet(first.text, governor, governorModule, this.pos, first.line, first.column));
+                    module.pendingSetNames.add(first.text);
                     module.unsupportedNames.add(first.text); // not a type either
                     this.skipBalanced("{", "}");
                     return;
@@ -340,6 +341,7 @@ export class Asn1Parser {
                         const set = new Asn1PendingSet(first.text, this.peek(1).text, null, close + 2, first.line, first.column);
                         set.governorArguments = this.pos + 2;
                         module.pendingSets.push(set);
+                        module.pendingSetNames.add(first.text);
                         module.unsupportedNames.add(first.text);
                         this.pos = close + 2;
                         this.skipBalanced("{", "}");
@@ -1132,7 +1134,7 @@ export class Asn1Parser {
     private addType(name: Asn1Token, type: Asn1Type): void {
         const module = this.module!;
         if (module.types.has(name.text) || module.classes.has(name.text) ||
-            module.parameterized.has(name.text) || module.pendingSets.some(p => p.name === name.text)) {
+            module.parameterized.has(name.text) || module.pendingSetNames.has(name.text)) {
             throw this.error(`Type ${name.text} is defined twice.`, name);
         }
         module.types.set(name.text, type);
@@ -1887,7 +1889,7 @@ function allSyntaxFields(items: readonly Asn1SyntaxItem[]): string[] {
     const names: string[] = [];
     for (const item of items) {
         if (item.field !== null) names.push(item.field);
-        if (item.group !== null) names.push(...allSyntaxFields(item.group));
+        if (item.group !== null) pushAll(names, allSyntaxFields(item.group));
     }
     return names;
 }
@@ -1920,19 +1922,28 @@ function isInt32(text: string): boolean {
  */
 export function nameUnnamed(components: readonly Asn1Component[]): void {
     let first = true;
+    // The names taken, and for each name given here the next number to try: found once, not looked
+    // for again among all the components for each one.
+    let names: Set<string> | null = null;
+    let next: Map<string, number> | null = null;
     for (const c of components) {
         if (c.name.length > 0 || c.componentsOf !== null) continue;
         if (first) {
             first = false;
             continue;
         }
+        names ??= new Set(components.map(x => x.name));
+        next ??= new Map();
         let typeName = c.type.referenceName ?? Asn1TypeKind[c.type.kind]!;
         typeName = typeName.substring(typeName.lastIndexOf(".") + 1);
         const baseName = typeName[0]!.toLowerCase() + typeName.substring(1);
         let name = baseName;
-        for (let n = 2; components.some(x => x.name === name); n++) {
+        let n = next.get(baseName) ?? 2;
+        for (; names.has(name); n++) {
             name = baseName + n;
         }
+        next.set(baseName, n);
         (c as { name: string }).name = name;
+        names.add(name);
     }
 }

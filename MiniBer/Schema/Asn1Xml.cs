@@ -40,10 +40,25 @@ namespace MiniBer.Schema
         /// </remarks>
         /// <param name="element">A decoded value.</param>
         /// <param name="indented">Line breaks and two spaces per level, for people; otherwise no white space.</param>
-        /// <exception cref="ArgumentException">A string holds a character that XML can't.</exception>
+        /// <exception cref="Asn1ParseException">A value can't be written: a string holds a character that
+        /// XML can't, an INTEGER has more than 4096 digits. The element was decoded from data: the error
+        /// is of the data.</exception>
         public string ToXml(Asn1Element element, bool indented = false)
         {
             _ = element ?? throw new ArgumentNullException(nameof(element));
+            try
+            {
+                return WriteXml(element, indented);
+            }
+            catch (ArgumentException ex)
+            {
+                // The values came from the data: one that can't be written is an error of the data.
+                throw new Asn1ParseException(ex.Message, ex);
+            }
+        }
+
+        private string WriteXml(Asn1Element element, bool indented)
+        {
             var sb = new StringBuilder();
             WriteXmlElement(sb, XmlNameOf(element.Type), element, element.Type, indented, 0);
             return sb.ToString();
@@ -58,8 +73,10 @@ namespace MiniBer.Schema
         /// <summary>
         /// A value of the given type as XML: the value is given as for Encode.
         /// </summary>
+        /// <exception cref="ArgumentException">The value is not one of the type, or a string holds a
+        /// character that XML can't.</exception>
         public string ToXml(Asn1Type type, object? value, bool indented = false) =>
-            ToXml(Decode(ToNode(type, value), type, null, null), indented);
+            WriteXml(Decode(ToNode(type, value), type, null, null), indented);
 
         /// <summary>
         /// Reads XML written with the basic XML Encoding Rules as a value of the given type.
@@ -88,13 +105,40 @@ namespace MiniBer.Schema
                     IgnoreComments = true,
                     IgnoreProcessingInstructions = true,
                 };
+                // The limits, before anything is built from the text: an element takes many times the
+                // memory of its text, and one inside the other they are read one call inside the other.
+                using (var scan = XmlReader.Create(new StringReader(xml), settings))
+                {
+                    int elements = 0;
+                    while (scan.Read())
+                    {
+                        if (scan.NodeType != XmlNodeType.Element)
+                        {
+                            continue;
+                        }
+                        var at = (IXmlLineInfo)scan;
+                        // The values nest for 64 levels (the check is where they are read, and says where);
+                        // the last can hold an empty element, as <true/>. Nothing is read beyond.
+                        if (scan.Depth > JsonValue.MaxDepth)
+                        {
+                            throw new Asn1ParseException(
+                                $"Invalid XML: more than {JsonValue.MaxDepth} levels of nesting (line {at.LineNumber}, position {at.LinePosition}).");
+                        }
+                        if (++elements > JsonValue.MaxValues)
+                        {
+                            throw new Asn1ParseException(
+                                $"Invalid XML: more than {JsonValue.MaxValues} elements (line {at.LineNumber}, position {at.LinePosition}).");
+                        }
+                    }
+                }
                 using var reader = XmlReader.Create(new StringReader(xml), settings);
                 root = XDocument.Load(reader, LoadOptions.PreserveWhitespace | LoadOptions.SetLineInfo).Root
                     ?? throw new Asn1ParseException("Invalid XML: no element.");
             }
             catch (XmlException ex)
             {
-                throw new Asn1ParseException($"Invalid XML: {ex.Message}", ex);
+                // The message is of the framework, and can name what is in the text.
+                throw new Asn1ParseException($"Invalid XML: {ex.Message.Shortened(200)}", ex);
             }
 
             string name = XmlNameOf(type);
@@ -307,12 +351,12 @@ namespace MiniBer.Schema
                 case Asn1TypeKind.Integer:
                     // A named number, as an empty element (X.680 19.9); any other value as a number.
                     if (e.NamedValue != null) sb.Append('<').Append(e.NamedValue).Append("/>");
-                    else sb.Append(e.Integer.ToString(CultureInfo.InvariantCulture));
+                    else sb.Append(e.IntegerText());
                     return false;
                 case Asn1TypeKind.Enumerated:
                     // The item, as an empty element; an item of a later version has no name: its number.
                     if (e.NamedValue != null) sb.Append('<').Append(e.NamedValue).Append("/>");
-                    else sb.Append(e.Integer.ToString(CultureInfo.InvariantCulture));
+                    else sb.Append(e.IntegerText());
                     return false;
                 case Asn1TypeKind.Null:
                     return false;
@@ -400,30 +444,43 @@ namespace MiniBer.Schema
 
         private static byte[] XmlHex(XElement element, string path)
         {
-            var hex = new StringBuilder();
-            foreach (char c in XmlTextOf(element, path, "hexadecimal digits"))
+            // The digits, without the white space among them: in one pass over the text.
+            string text = XmlTextOf(element, path, "hexadecimal digits");
+            var bytes = new byte[text.Length / 2];
+            int digits = 0;
+            int high = 0;
+            bool valid = true;
+            foreach (char c in text)
             {
-                if (!char.IsWhiteSpace(c)) hex.Append(c);
+                if (char.IsWhiteSpace(c))
+                {
+                    continue;
+                }
+                int digit = c >= '0' && c <= '9' ? c - '0'
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10
+                    : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : -1;
+                valid &= digit >= 0;
+                if (digits % 2 == 0) high = digit;
+                else bytes[digits / 2] = (byte)((high << 4) | (digit & 0xF));
+                digits++;
             }
-            if (hex.Length % 2 != 0)
+            if (digits % 2 != 0)
             {
                 throw XmlError(element, path, "an even number of hexadecimal digits expected");
             }
-            var bytes = new byte[hex.Length / 2];
-            for (int i = 0; i < bytes.Length; i++)
+            if (!valid)
             {
-                if (!byte.TryParse(hex.ToString(i * 2, 2), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out bytes[i]))
-                {
-                    throw XmlError(element, path, "hexadecimal digits expected");
-                }
+                throw XmlError(element, path, "hexadecimal digits expected");
             }
+            if (bytes.Length != digits / 2) Array.Resize(ref bytes, digits / 2);
             return bytes;
         }
 
         private static BigInteger XmlInteger(XElement element, string text, string path)
         {
             // At most 4096 digits: parsing is not linear.
-            if (text.Length == 0 || text.Length > 4096 ||
+            if (text.Length == 0 || text.Length > Asn1Element.MaxIntegerDigits ||
                 !BigInteger.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
             {
                 throw XmlError(element, path, "an integer expected");
@@ -540,7 +597,7 @@ namespace MiniBer.Schema
                 {
                     // The item as an empty element, or as text; a number for an item of a later version.
                     string item = XmlOnlyChild(element, path)?.Name.LocalName ?? element.Value.Trim();
-                    return item.Length > 0 && (char.IsDigit(item[0]) || item[0] == '-') ? XmlInteger(element, item, path) : item;
+                    return item.Length > 0 && ((item[0] >= '0' && item[0] <= '9') || item[0] == '-') ? XmlInteger(element, item, path) : item;
                 }
                 case Asn1TypeKind.Null:
                     // Empty; <NULL/> inside it is read too.

@@ -4,9 +4,9 @@
  * Please see LICENSE.md for more details.
  */
 import { Asn1ParseError, UnexpectedEndOfStreamError } from "./errors.js";
-import { INT32_MAX, noBytes } from "./internal.js";
+import { INT32_MAX, copyBytes, limitError, noBytes } from "./internal.js";
 import { Node, Nodes, type LazyReader } from "./node.js";
-import { checkContents, checkHeader, rulesFromOptions } from "./strictRules.js";
+import { checkContents, checkHeader, checkWithoutContents, rulesFromOptions } from "./strictRules.js";
 import { Classes, ContentTypes, DecodeOptions, EncodingRules } from "./types.js";
 
 // Reads TLV nodes from a byte buffer (X.690 8.1).
@@ -25,15 +25,25 @@ interface Context {
     readonly maxDepth: number;
     readonly maxNodes: number;
     nodeCount: number;
+    // With DecodeOptions.NoData: the indefinite lengths met, whose end-of-contents octets are to come.
+    openIndefinite: number;
     pos: number;
+}
+
+/** The nodes read so far by a call, which goes on counting when the contents of a string are read. */
+export interface NodeCounter {
+    count: number;
 }
 
 /**
  * Reads all the nodes in data[start..start + count).
  * @param baseOffset Offset of data[start] on the original data.
+ * @param depth The nesting level of the nodes read: 1, or one more than the node they are the contents of.
+ * @param counter The nodes read so far, when the data is the contents of a node already read: the
+ * limits are those of the whole. On return, with those read here.
  */
 export function readNodes(data: Uint8Array | null | undefined, start: number, count: number, baseOffset: number,
-    decodeOptions: DecodeOptions, maxDepth: number, maxNodes: number = INT32_MAX): Nodes {
+    decodeOptions: DecodeOptions, maxDepth: number, maxNodes: number = INT32_MAX, depth = 1, counter?: NodeCounter): Nodes {
     if (!Number.isInteger(maxDepth) || maxDepth < 1) {
         throw new RangeError("Maximum depth must be at least 1.");
     }
@@ -57,8 +67,11 @@ export function readNodes(data: Uint8Array | null | undefined, start: number, co
     if ((decodeOptions & DecodeOptions.NoCopy) === 0) {
         // One copy of the data, so nodes don't depend on the caller's array; nested nodes then
         // share it, and Node.contents copies only its own range on request.
-        data = data.slice(start, start + count);
+        data = copyBytes(data, start, start + count);
         start = 0;
+    }
+    if (depth > maxDepth) {
+        throw limitError(new Asn1ParseError(`Maximum nesting depth (${maxDepth}) exceeded (offset ${baseOffset}).`));
     }
     // Positions are indexes of the array; offsets are counted from the start of the range.
     const ctx: Context = {
@@ -69,11 +82,13 @@ export function readNodes(data: Uint8Array | null | undefined, start: number, co
         strict,
         maxDepth,
         maxNodes,
-        nodeCount: 0,
+        nodeCount: counter?.count ?? 0,
+        openIndefinite: 0,
         pos: start,
         levels: [],
     };
-    readAll(ctx, start + count, 1, nodes);
+    readAll(ctx, start + count, depth, nodes);
+    if (counter !== undefined) counter.count = ctx.nodeCount;
     return nodes;
 }
 
@@ -116,7 +131,7 @@ function readAll(ctx: Context, end: number, depth: number, nodes: Nodes): void {
 function readNode(ctx: Context, end: number, depth: number): Node {
     const data = ctx.data;
     if (ctx.nodeCount >= ctx.maxNodes) {
-        throw new Asn1ParseError(`Maximum number of nodes (${ctx.maxNodes}) exceeded (offset ${ctx.baseOffset + ctx.pos}).`);
+        throw limitError(new Asn1ParseError(`Maximum number of nodes (${ctx.maxNodes}) exceeded (offset ${ctx.baseOffset + ctx.pos}).`));
     }
     ctx.nodeCount++;
     const node = Node._make();
@@ -134,10 +149,17 @@ function readNode(ctx: Context, end: number, depth: number): Node {
         // Source data contains only tags and lengths: nothing to skip.
         node._setContents(noBytes());
         node._noData = true;
+        if (ctx.strict !== null) {
+            // What identifier and length octets say by themselves.
+            if (node._indefiniteLength && !node.isConstructed) {
+                throw new Asn1ParseError(`Indefinite length is not allowed for a primitive encoding (offset ${node._offset}).`);
+            }
+            ctx.openIndefinite = checkWithoutContents(node, ctx.strict, ctx.openIndefinite);
+        }
         return node;
     }
     if (node.isConstructed && depth >= ctx.maxDepth && (node._indefiniteLength || node._length > 0)) {
-        throw new Asn1ParseError(`Maximum nesting depth (${ctx.maxDepth}) exceeded (offset ${node._offset}).`);
+        throw limitError(new Asn1ParseError(`Maximum nesting depth (${ctx.maxDepth}) exceeded (offset ${node._offset}).`));
     }
     if (node._indefiniteLength) {
         // 8.1.3.2 a): indefinite form only for constructed encodings.

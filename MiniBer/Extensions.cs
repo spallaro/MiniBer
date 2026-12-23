@@ -45,6 +45,23 @@ namespace MiniBer
             return sb.ToString();
         }
 
+        /// <summary>
+        /// A text that came from outside, as an error message holds it: its first 64 characters, then
+        /// "..." if there are more (63, when the 64th is the first half of a surrogate pair). A message
+        /// is never as long as the data that caused it.
+        /// </summary>
+        /// <param name="text">The text.</param>
+        /// <param name="max">The characters kept: 64, or more for a message written by the framework.</param>
+        internal static string Shortened(this string text, int max = 64)
+        {
+            if (text.Length <= max)
+            {
+                return text;
+            }
+            int length = char.IsHighSurrogate(text[max - 1]) ? max - 1 : max;
+            return text.Substring(0, length) + "...";
+        }
+
         internal static string ToHexString(this byte[]? value)
         {
             if (value == null) return "NULL";

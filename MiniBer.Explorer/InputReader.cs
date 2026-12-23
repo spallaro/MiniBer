@@ -4,7 +4,6 @@
  * Please see LICENSE.md for more details.
  */
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace MiniBer.Explorer
 {
@@ -14,9 +13,6 @@ namespace MiniBer.Explorer
     /// </summary>
     public static class InputReader
     {
-        private static readonly Regex Pem = new(
-            "-----BEGIN ([^-]+)-----(.*?)-----END \\1-----", RegexOptions.Singleline | RegexOptions.CultureInvariant, TimeSpan.FromSeconds(2));
-
         /// <summary>
         /// The bytes of a file: read from its text if it is text in a known form, otherwise the file as it is.
         /// </summary>
@@ -42,10 +38,10 @@ namespace MiniBer.Explorer
             {
                 return false;
             }
-            var pem = Pem.Match(text);
-            if (pem.Success && TryBase64(pem.Groups[2].Value, out bytes))
+            if (TryFindPem(text, out string label, out string body) && TryBase64(body, out bytes))
             {
-                format = $"PEM ({pem.Groups[1].Value.Trim()})";
+                label = label.Trim();
+                format = $"PEM ({(label.Length > 64 ? label.Substring(0, 64) + "..." : label)})";
                 return true;
             }
             if (TryHex(text, out bytes))
@@ -59,6 +55,80 @@ namespace MiniBer.Explorer
                 return true;
             }
             return false;
+        }
+
+        private const string Dashes = "-----";
+        private const string Begin = "-----BEGIN ";
+        private const string End = "-----END ";
+
+        /// <summary>
+        /// The first "-----BEGIN label-----" that has its "-----END label-----" after it, and what is
+        /// between the two. The text is read once: the end lines are found first, each with its label,
+        /// so that a text made of many begin lines without an end takes no longer than any other.
+        /// </summary>
+        private static bool TryFindPem(string text, out string label, out string body)
+        {
+            label = "";
+            body = "";
+            Dictionary<string, List<int>>? ends = null;
+            for (int begin = text.IndexOf(Begin, StringComparison.Ordinal); begin >= 0;
+                 begin = text.IndexOf(Begin, begin + 1, StringComparison.Ordinal))
+            {
+                if (!TryLabel(text, begin + Begin.Length, out string found, out int after))
+                {
+                    continue;
+                }
+                ends ??= EndLines(text);
+                if (!ends.TryGetValue(found, out var places))
+                {
+                    continue;
+                }
+                // The first end line of this label after the begin line.
+                int index = places.BinarySearch(after);
+                if (index < 0) index = ~index;
+                if (index < places.Count)
+                {
+                    label = found;
+                    body = text.Substring(after, places[index] - after);
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        // The label that starts at a place: what comes before the next hyphen, which starts the five that close it.
+        private static bool TryLabel(string text, int start, out string label, out int after)
+        {
+            int end = text.IndexOf('-', start);
+            label = "";
+            after = 0;
+            if (end <= start || string.CompareOrdinal(text, end, Dashes, 0, Dashes.Length) != 0)
+            {
+                return false;
+            }
+            label = text.Substring(start, end - start);
+            after = end + Dashes.Length;
+            return true;
+        }
+
+        // Where the end lines are, by label, in the order of the text.
+        private static Dictionary<string, List<int>> EndLines(string text)
+        {
+            var ends = new Dictionary<string, List<int>>(StringComparer.Ordinal);
+            for (int end = text.IndexOf(End, StringComparison.Ordinal); end >= 0;
+                 end = text.IndexOf(End, end + 1, StringComparison.Ordinal))
+            {
+                if (!TryLabel(text, end + End.Length, out string label, out _))
+                {
+                    continue;
+                }
+                if (!ends.TryGetValue(label, out var places))
+                {
+                    ends[label] = places = [];
+                }
+                places.Add(end);
+            }
+            return ends;
         }
 
         // 30 0D 06, 30:0D:06, 300D06, 0x30, 0x0D: digits in pairs, with what usually separates them.

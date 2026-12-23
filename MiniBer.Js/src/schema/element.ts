@@ -5,7 +5,7 @@
  */
 import { BitString } from "../bitString.js";
 import { Asn1ParseError } from "../errors.js";
-import { forMessage } from "../internal.js";
+import { forMessage, pushAll } from "../internal.js";
 import { Node, integerContents } from "../node.js";
 import { Asn1Time, buildTime } from "../time.js";
 import { UniversalTypes, enumName } from "../types.js";
@@ -18,6 +18,15 @@ import { Asn1Type, Asn1TypeKind } from "./model.js";
  * kind. On a CHOICE element they read the chosen alternative, so element.get("notAfter").time works
  * whether notAfter is a UTCTime or a GeneralizedTime.
  */
+/**
+ * The characters an INTEGER can have as JSON or XML, written or read: its digits, and the minus
+ * sign of a negative one.
+ * @internal
+ */
+export const maxIntegerDigits = 4096;
+
+const maxIntegerTextOctets = 1702;
+
 export class Asn1Element {
     /** The component name, or the type name for the outermost element. */
     readonly name: string;
@@ -71,6 +80,9 @@ export class Asn1Element {
 
     // The type of the contents constraint, when it depends on another component of the SEQUENCE.
     /** @internal */ _containedType: Asn1Type | null = null;
+
+    // The nesting level, in the data, of the node the value was read from (inside its explicit tags).
+    /** @internal */ _depth = 1;
 
     // UTCTime and GeneralizedTime, as written.
     /** @internal */ _timeText: string | null = null;
@@ -130,6 +142,27 @@ export class Asn1Element {
             throw this.notA("INTEGER or ENUMERATED");
         }
         return value;
+    }
+
+    /**
+     * The INTEGER or ENUMERATED as decimal digits, for JSON and XML. Writing the digits of a number
+     * takes a time that grows with the square of its length: a number that the readers would not
+     * take back is an error of the data, found before writing it.
+     * @throws Asn1ParseError The number takes more than 4096 characters.
+     * @internal
+     */
+    _integerText(): string {
+        const value = this.integer;
+        // No number of more octets is that short (256^1701 > 10^4096): the hexadecimal digits are
+        // written in a time that grows with their number.
+        if (value.toString(16).length <= maxIntegerTextOctets * 2) {
+            const text = value.toString();
+            if (text.length <= maxIntegerDigits) {
+                return text;
+            }
+        }
+        throw new Asn1ParseError(
+            `${this.name}: the integer is too long to be written as text (more than ${maxIntegerDigits} characters).`);
     }
 
     /**
@@ -348,7 +381,7 @@ export class Asn1Fields extends Map<string, unknown> {
         for (const f of element.fields) {
             if (!f.isDefault) fields.set(f.name, f);
         }
-        fields.unknownExtensions.push(...element.unknownExtensions);
+        pushAll(fields.unknownExtensions, element.unknownExtensions);
         return fields;
     }
 }

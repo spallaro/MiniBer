@@ -9,7 +9,7 @@ import { Asn1ParseError } from "../errors.js";
 import { DecodeOptions, EncodingRules, UniversalTypes, enumName } from "../types.js";
 import { BuildFrame, TableShape, identifyIn, nodeFromText, plainContained, tableOfComponent, typeFromTable, typeOf } from "./codec.js";
 import { Asn1Choice, Asn1Element } from "./element.js";
-import { compactHex, elementFromText, maxTextDepth, realText, unquoted, untypedNode } from "./json.js";
+import { compactHex, elementFromText, maxTextDepth, maxTextValues, realText, unquoted, untypedNode } from "./json.js";
 import { isDigit, isWhiteSpace } from "./lexer.js";
 import { Asn1Component, Asn1Type, Asn1TypeKind } from "./model.js";
 import type { Asn1Schema } from "./schema.js";
@@ -117,12 +117,25 @@ class XmlReader {
                 this.pos += 4;
                 this.skipTo("-->", "comment");
             } else if (this.xml.startsWith("<?", this.pos)) {
-                this.pos += 2;
-                this.skipTo("?>", "processing instruction");
+                this.processingInstruction();
             } else {
                 return;
             }
         }
+    }
+
+    /**
+     * A processing instruction, skipped. The XML declaration is one only as the very first thing of
+     * the document (XML 2.8), and no other can have its name, in any case of the letters (2.6).
+     */
+    private processingInstruction(): void {
+        const at = this.pos;
+        this.pos += 2;
+        const target = this.name();
+        if (target.toLowerCase() === "xml" && (at !== 0 || target !== "xml")) {
+            throw this.error("an XML declaration is allowed only at the start of the document", at);
+        }
+        this.skipTo("?>", "processing instruction");
     }
 
     private name(): string {
@@ -144,6 +157,7 @@ class XmlReader {
             throw this.error("an element expected");
         }
         let root: XmlElement | null = null;
+        let elements = 0;
         const open: { element: XmlElement; qualified: string }[] = [];
         let text = "";
         const flush = () => {
@@ -166,8 +180,17 @@ class XmlReader {
                     this.pos += xml.charCodeAt(this.pos + 1) === 0x0a ? 2 : 1;
                 } else if (c < 0x20 && c !== 0x09 && c !== 0x0a || c === 0xfffe || c === 0xffff) {
                     throw this.error("character not allowed");
+                } else if (c === 0x5d && xml.startsWith("]]>", this.pos)) {
+                    // XML 2.4: the end of a CDATA section can't be in text.
+                    throw this.error('"]]>" is not allowed in text');
                 } else {
-                    text += xml[this.pos++];
+                    // The characters that are only text, up to one that is not: in one piece.
+                    const start = this.pos++;
+                    for (; this.pos < xml.length; this.pos++) {
+                        const d = xml.charCodeAt(this.pos);
+                        if (d === 0x3c || d === 0x26 || d === 0x5d || d < 0x20 && d !== 0x09 && d !== 0x0a || d >= 0xfffe) break;
+                    }
+                    text += xml.substring(start, this.pos);
                 }
                 continue;
             }
@@ -178,8 +201,7 @@ class XmlReader {
                 this.pos += 9;
                 text += this.skipTo("]]>", "CDATA section").split("\r\n").join("\n").split("\r").join("\n");
             } else if (xml.startsWith("<?", this.pos)) {
-                this.pos += 2;
-                this.skipTo("?>", "processing instruction");
+                this.processingInstruction();
             } else if (xml.startsWith("</", this.pos)) {
                 const at = this.pos;
                 this.pos += 2;
@@ -196,6 +218,17 @@ class XmlReader {
             } else {
                 this.pos++;
                 const [line, position] = this.where(this.pos);
+                // The limits, before anything is built from the text: an element takes many times
+                // the memory of its text. The values nest for 64 levels (the check is where they are
+                // read, and says where); the last can hold an empty element, as <true/>.
+                if (open.length > maxTextDepth) {
+                    throw new Asn1ParseError(
+                        `Invalid XML: more than ${maxTextDepth} levels of nesting (line ${line}, position ${position}).`);
+                }
+                if (++elements > maxTextValues) {
+                    throw new Asn1ParseError(
+                        `Invalid XML: more than ${maxTextValues} elements (line ${line}, position ${position}).`);
+                }
                 const qualified = this.name();
                 const element = new XmlElement(qualified.substring(qualified.lastIndexOf(":") + 1), line, position);
                 const empty = this.attributes();
@@ -434,7 +467,7 @@ function writeValue(e: Asn1Element, indented: boolean, level: number): [string, 
         case Asn1TypeKind.Integer:
         case Asn1TypeKind.Enumerated:
             // A named number or an item, as an empty element (X.680 19.9); any other value as a number.
-            return [e.namedValue !== null ? `<${e.namedValue}/>` : e.integer.toString(), false];
+            return [e.namedValue !== null ? `<${e.namedValue}/>` : e._integerText(), false];
         case Asn1TypeKind.Null:
             return ["", false];
         case Asn1TypeKind.Real: {
@@ -512,30 +545,35 @@ function onlyChild(element: XmlElement, path: string): XmlElement | null {
 }
 
 function hexOf(element: XmlElement, path: string): Uint8Array {
-    let hex = "";
-    for (const c of textOf(element, path, "hexadecimal digits")) {
-        if (!isWhiteSpace(c)) hex += c;
+    // The digits, without the white space among them: in one pass over the text.
+    const text = textOf(element, path, "hexadecimal digits");
+    const bytes = new Uint8Array(text.length >> 1);
+    let digits = 0;
+    let high = 0;
+    let valid = true;
+    for (let i = 0; i < text.length; i++) {
+        const c = text.charCodeAt(i);
+        const digit = c >= 0x30 && c <= 0x39 ? c - 0x30
+            : c >= 0x61 && c <= 0x66 ? c - 0x61 + 10
+            : c >= 0x41 && c <= 0x46 ? c - 0x41 + 10
+            : -1;
+        if (digit < 0) {
+            if (c === 0x20 || c === 0x0a || c === 0x0d || c === 0x09 || isWhiteSpace(text[i])) {
+                continue;
+            }
+            valid = false;
+        }
+        if (digits % 2 === 0) high = digit;
+        else bytes[digits >> 1] = high << 4 | digit & 0xf;
+        digits++;
     }
-    if (hex.length % 2 !== 0) {
+    if (digits % 2 !== 0) {
         throw xmlError(element, path, "an even number of hexadecimal digits expected");
     }
-    const bytes = new Uint8Array(hex.length / 2);
-    for (let i = 0; i < bytes.length; i++) {
-        let octet = 0;
-        for (let k = 0; k < 2; k++) {
-            const c = hex.charCodeAt(i * 2 + k);
-            const digit = c >= 0x30 && c <= 0x39 ? c - 0x30
-                : c >= 0x61 && c <= 0x66 ? c - 0x61 + 10
-                : c >= 0x41 && c <= 0x46 ? c - 0x41 + 10
-                : -1;
-            if (digit < 0) {
-                throw xmlError(element, path, "hexadecimal digits expected");
-            }
-            octet = octet * 16 + digit;
-        }
-        bytes[i] = octet;
+    if (!valid) {
+        throw xmlError(element, path, "hexadecimal digits expected");
     }
-    return bytes;
+    return bytes.subarray(0, digits >> 1);
 }
 
 function digitsFrom(text: string, start: number): number {
@@ -774,7 +812,11 @@ class XmlToValues {
 // What Asn1Schema offers.
 // ---------------------------------------------------------------
 
-/** @internal */
+/**
+ * @param fromData The element was given by the caller as it was decoded: what can't be written is
+ * in the data, not in values given by the caller.
+ * @internal
+ */
 export function toXml(element: Asn1Element, indented: boolean): string {
     return writeElement(xmlNameOf(element.type), element, indented, 0);
 }

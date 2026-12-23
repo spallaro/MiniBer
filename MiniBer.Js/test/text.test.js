@@ -122,10 +122,47 @@ test("the XML reader refuses what it should", () => {
 test("deep nesting is refused, not followed", () => {
     const depth = 200_000;
     assert.throws(() => schema.fromJson("[".repeat(depth), "Deep"), /more than 64 levels of nesting/);
-    // Elements of a later version are skipped, however deep they go.
-    const unknown = "<x>".repeat(depth) + "</x>".repeat(depth);
-    assert.equal(schema.fromXml(`<Deep>${unknown}</Deep>`, "Deep").fields.length, 0);
+    // Elements of a later version are skipped, but not however deep they go: nothing is read beyond
+    // the levels a value can have.
+    const unknown = depth => "<x>".repeat(depth) + "</x>".repeat(depth);
+    assert.equal(schema.fromXml(`<Deep>${unknown(64)}</Deep>`, "Deep").fields.length, 0);
+    assert.throws(() => schema.fromXml(`<Deep>${unknown(65)}</Deep>`, "Deep"),
+        /: Invalid XML: more than 64 levels of nesting \(line 1, position 200\)\.$/);
+    assert.throws(() => schema.fromXml(`<Deep>${unknown(depth)}</Deep>`, "Deep"), /more than 64 levels of nesting/);
     assert.throws(() => schema.fromXml("<Deep>" + "<next>".repeat(100) + "</next>".repeat(100) + "</Deep>", "Deep"),
         /more than 64 levels of nesting/);
-    assert.throws(() => schema.fromXml(`<S>${unknown}</S>`, "S"), /text expected, found elements/);
+    assert.throws(() => schema.fromXml(`<S>${unknown(depth)}</S>`, "S"), /more than 64 levels of nesting/);
+    assert.throws(() => schema.fromXml(`<S>${unknown(3)}</S>`, "S"), /text expected, found elements/);
+});
+
+test("the XML reader takes what an XML reader takes, and no more", () => {
+    const declaration = '<?xml version="1.0"?>';
+    assert.equal(schema.fromXml(`${declaration}<S>a</S>`, "S").text, "a");
+    assert.equal(schema.fromXml(`${declaration}\n<?other xml?><S>a<?xml-like?></S><?last?>`, "S").text, "a");
+    const refused = [
+        // The declaration is the very first thing of the document, or it is not there (XML 2.8).
+        [` ${declaration}<S>a</S>`, /an XML declaration is allowed only at the start of the document \(line 1, position 2\)/],
+        [`\n${declaration}<S>a</S>`, /an XML declaration is allowed only at the start/],
+        [`<!-- c -->${declaration}<S>a</S>`, /an XML declaration is allowed only at the start/],
+        [`${declaration}${declaration}<S>a</S>`, /an XML declaration is allowed only at the start/],
+        [`<S>a${declaration}</S>`, /an XML declaration is allowed only at the start/],
+        [`<S>a</S>${declaration}`, /an XML declaration is allowed only at the start/],
+        [`<Deep><next>${declaration}</next></Deep>`, /an XML declaration is allowed only at the start/],
+        // No other processing instruction has its name (2.6).
+        ['<?XML version="1.0"?><S>a</S>', /an XML declaration is allowed only at the start/],
+        ["<S>a<?Xml?></S>", /an XML declaration is allowed only at the start/],
+        ["<S>a<? x?></S>", /a name expected/],
+        // The end of a CDATA section, in text (2.4).
+        ["<S>a]]>b</S>", /"\]\]>" is not allowed in text \(line 1, position 5\)/],
+        ["<S>]]></S>", /"\]\]>" is not allowed in text/],
+        ["<S><![CDATA[a]]>]]></S>", /"\]\]>" is not allowed in text/],
+    ];
+    for (const [xml, message] of refused) {
+        assert.throws(() => schema.fromXml(xml, xml.includes("Deep") ? "Deep" : "S"), error =>
+            error instanceof Asn1ParseError && message.test(error.message), xml);
+    }
+    // What only looks like it.
+    assert.equal(schema.fromXml("<S>a]]&gt;b]] >c]>d</S>", "S").text, "a]]>b]] >c]>d");
+    assert.equal(schema.fromXml("<S><![CDATA[a]]]]><![CDATA[>b]]></S>", "S").text, "a]]>b");
+    assert.equal(schema.fromXml(schema.toXml("S", "a]]>b"), "S").text, "a]]>b");
 });

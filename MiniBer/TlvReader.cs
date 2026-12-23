@@ -42,6 +42,27 @@ namespace MiniBer
             int maxDepth,
             int maxNodes = int.MaxValue)
         {
+            int nodeCount = 0;
+            return Read(data, start, count, baseOffset, decodeOptions, maxDepth, maxNodes, 1, ref nodeCount);
+        }
+
+        /// <summary>
+        /// Reads all the nodes in data[start..start + count), which are the contents of a node already
+        /// read: the limits are those of the whole.
+        /// </summary>
+        /// <param name="depth">The nesting level of the nodes read: 1, or one more than the node they are in.</param>
+        /// <param name="nodeCount">The nodes read so far; on return, with those read here.</param>
+        internal static Nodes Read(
+            byte[]? data,
+            int start,
+            int count,
+            int baseOffset,
+            DecodeOptions decodeOptions,
+            int maxDepth,
+            int maxNodes,
+            int depth,
+            ref int nodeCount)
+        {
             if (maxDepth < 1)
             {
                 throw new ArgumentOutOfRangeException(nameof(maxDepth), "Maximum depth must be at least 1.");
@@ -78,9 +99,15 @@ namespace MiniBer
             }
 
             // Positions are indexes of the array; offsets are counted from the start of the range.
-            var reader = new Context(data, baseOffset - start, decodeOptions, maxDepth, maxNodes);
+            if (depth > maxDepth)
+            {
+                throw new Asn1ParseException(
+                    $"Maximum nesting depth ({maxDepth}) exceeded (offset {baseOffset}).") { IsLimit = true };
+            }
+            var reader = new Context(data, baseOffset - start, decodeOptions, maxDepth, maxNodes) { NodeCount = nodeCount };
             int pos = start;
-            ReadAll(reader, ref pos, start + count, depth: 1, nodes);
+            ReadAll(reader, ref pos, start + count, depth, nodes);
+            nodeCount = reader.NodeCount;
             return nodes;
         }
 
@@ -93,6 +120,9 @@ namespace MiniBer
         {
             public readonly int MaxNodes = maxNodes;
             public int NodeCount;
+
+            // With DecodeOptions.NoData: the indefinite lengths met, whose end-of-contents octets are to come.
+            public int OpenIndefinite;
             public readonly byte[] Data = data;
             public readonly int BaseOffset = baseOffset;
             public readonly bool NoData = decodeOptions.HasFlag(DecodeOptions.NoData);
@@ -148,7 +178,7 @@ namespace MiniBer
             if (ctx.NodeCount >= ctx.MaxNodes)
             {
                 throw new Asn1ParseException(
-                    $"Maximum number of nodes ({ctx.MaxNodes}) exceeded (offset {ctx.BaseOffset + pos}).");
+                    $"Maximum number of nodes ({ctx.MaxNodes}) exceeded (offset {ctx.BaseOffset + pos}).") { IsLimit = true };
             }
             ctx.NodeCount++;
             var node = new Node
@@ -173,6 +203,16 @@ namespace MiniBer
                 // Source data contains only Tags and Lengths: nothing to skip.
                 node.Contents = [];
                 node.NoData = true;
+                if (ctx.Strict is EncodingRules strictNoData)
+                {
+                    // What identifier and length octets say by themselves.
+                    if (node.IndefiniteLength && !node.IsConstructed)
+                    {
+                        throw new Asn1ParseException(
+                            $"Indefinite length is not allowed for a primitive encoding (offset {node.Offset}).");
+                    }
+                    StrictRules.CheckWithoutContents(node, strictNoData, ref ctx.OpenIndefinite);
+                }
                 return node;
             }
 
@@ -181,7 +221,7 @@ namespace MiniBer
                 (node.IndefiniteLength || node.Length > 0))
             {
                 throw new Asn1ParseException(
-                    $"Maximum nesting depth ({ctx.MaxDepth}) exceeded (offset {node.Offset}).");
+                    $"Maximum nesting depth ({ctx.MaxDepth}) exceeded (offset {node.Offset}).") { IsLimit = true };
             }
 
             if (node.IndefiniteLength)

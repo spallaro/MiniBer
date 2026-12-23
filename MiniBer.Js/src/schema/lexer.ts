@@ -45,14 +45,18 @@ export function isLower(ch: string | undefined): boolean {
 }
 
 /** @internal */
+// The digits of ASN.1 are 0 to 9 (X.680 12.8): not the digits of other scripts.
 export function isDigit(ch: string | undefined): boolean {
-    return ch !== undefined && DIGIT.test(ch);
+    return ch !== undefined && ch >= "0" && ch <= "9";
 }
 
-/** @internal */
+/** A letter or a digit of any script. @internal */
 export function isLetterOrDigit(ch: string | undefined): boolean {
-    return isLetter(ch) || isDigit(ch);
+    return isLetter(ch) || ch !== undefined && DIGIT.test(ch);
 }
+
+/** The digits a number can have in a module. @internal */
+export const maxNumberDigits = 4096;
 
 /** What .NET takes for white space. @internal */
 export function isWhiteSpace(ch: string | undefined): boolean {
@@ -163,9 +167,10 @@ export function tokenize(text: string): Asn1Token[] {
             const start = pos++;
             while (pos < text.length) {
                 const d = text[pos];
-                if (isLetterOrDigit(d)) {
+                if (isLetter(d) || isDigit(d)) {
                     pos++;
-                } else if (d === "-" && pos + 1 < text.length && text[pos + 1] !== "-" && isLetterOrDigit(text[pos + 1])) {
+                } else if (d === "-" && pos + 1 < text.length && text[pos + 1] !== "-" &&
+                    (isLetter(text[pos + 1]) || isDigit(text[pos + 1]))) {
                     pos++;
                 } else {
                     break;
@@ -177,6 +182,10 @@ export function tokenize(text: string): Asn1Token[] {
         if (isDigit(c)) {
             const start = pos;
             while (pos < text.length && isDigit(text[pos])) pos++;
+            if (pos - start > maxNumberDigits) {
+                // Reading a number takes a time that grows with the square of its digits.
+                throw error(`A number of more than ${maxNumberDigits} digits is not supported.`, tokenLine, tokenColumn);
+            }
             add(Asn1TokenKind.Number, text.substring(start, pos));
             continue;
         }

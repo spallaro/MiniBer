@@ -69,15 +69,23 @@ namespace MiniBer.Schema
         {
             Ensure.NotNull(type, nameof(type));
             // The schema reads the nodes it needs at once: reading them later would only move the errors.
-            var nodes = Decoder.Decode(data, offset, count, options & ~DecodeOptions.Lazy, maxDepth, maxNodes);
+            int nodeCount = 0;
+            var nodes = TlvReader.Read(data ?? throw new ArgumentNullException(nameof(data)), offset, count, 0,
+                options & ~DecodeOptions.Lazy, maxDepth, maxNodes, 1, ref nodeCount);
             if (nodes.Count != 1)
             {
                 throw new Asn1ParseException(nodes.Count == 0
                     ? "No value in the data."
                     : $"The data holds {nodes.Count} values, one expected (offset {nodes[1].Offset}).");
             }
-            return Decode(nodes[0], type, StrictRules.FromOptions(options), definedBy,
-                options.HasFlag(DecodeOptions.CheckConstraints));
+            var name = type.Name ?? type.ToString();
+            // The limits hold for what is read later from the contents of a string too (CONTAINING).
+            return new SchemaDecoder(this, StrictRules.FromOptions(options), definedBy, options.HasFlag(DecodeOptions.CheckConstraints))
+            {
+                MaxDepth = maxDepth,
+                MaxNodes = maxNodes,
+                NodeCount = nodeCount,
+            }.Decode(type, nodes[0], name, name);
         }
 
         /// <summary>
@@ -168,8 +176,22 @@ namespace MiniBer.Schema
         /// Encoder.Encode(element.Node, EncodingRules.Ber). Elements are read-only: to change a value,
         /// give Encode(type, value) a dictionary mixing decoded elements and new values.
         /// </summary>
-        public byte[] Encode(Asn1Element element, EncodingRules rules = EncodingRules.Der) =>
-            Encode((element ?? throw new ArgumentNullException(nameof(element))).Type, element, rules);
+        /// <exception cref="Asn1ParseException">A value of the element can't be written: it was decoded
+        /// from data that is not valid for its type, and accepted without the strict options (a
+        /// character a string type doesn't have, for one).</exception>
+        public byte[] Encode(Asn1Element element, EncodingRules rules = EncodingRules.Der)
+        {
+            _ = element ?? throw new ArgumentNullException(nameof(element));
+            try
+            {
+                return Encode(element.Type, element, rules);
+            }
+            catch (ArgumentException ex)
+            {
+                // The values came from the data: an invalid one is an error of the data.
+                throw new Asn1ParseException(ex.Message, ex);
+            }
+        }
 
         /// <summary>
         /// Builds the node of a value of the given type (see Encode), to be encoded later or nested.
@@ -248,6 +270,13 @@ namespace MiniBer.Schema
             {
                 return Asn1Constraint.Answer.Unknown; // types that contain each other
             }
+            // The same type can be included many times over, by the types that include it: the answer
+            // for a value is found once in a test. One that is being found is not known yet.
+            if (context.Known(type, value, out var known))
+            {
+                return known;
+            }
+            context.Remember(type, value, Asn1Constraint.Answer.Unknown);
             context.Depth++;
             var result = Asn1Constraint.Answer.Yes;
             Asn1Type? t = type;
@@ -258,15 +287,47 @@ namespace MiniBer.Schema
                     var answer = ConstraintOf(t).Test(value, false, context);
                     if (answer == Asn1Constraint.Answer.No)
                     {
-                        context.Depth--;
-                        return answer;
+                        result = answer;
+                        break;
                     }
                     if (answer == Asn1Constraint.Answer.Unknown) result = answer;
                 }
                 t = t.Kind == Asn1TypeKind.Reference ? t.Target : null;
             }
             context.Depth--;
+            context.Remember(type, value, result);
             return result;
+        }
+
+        /// <summary>
+        /// A constraint that includes the type it is written for, as in D ::= INTEGER (D), says nothing
+        /// about its values: an error when the modules are read. The type can be named in the
+        /// constraint by another name too (D ::= INTEGER (E) with E ::= D). Two types that include
+        /// each other, each in its own constraint, are not an error: their constraints are not decided.
+        /// </summary>
+        partial void CheckContainedSubtypes(List<Asn1Type> types)
+        {
+            var included = new List<Asn1Constraint.Contained>();
+            foreach (var type in types)
+            {
+                included.Clear();
+                ConstraintOf(type).AddContained(included);
+                foreach (var contained in included)
+                {
+                    // Through the references, to the type the name stands for.
+                    var named = FindTypeFrom(contained.TypeName, contained.Module);
+                    for (int guard = 0; named != null && guard < 1000; guard++)
+                    {
+                        if (named == type)
+                        {
+                            throw new Asn1SchemaException(
+                                $"The constraint {type.Constraint!.Shortened()} includes the type it is written for.",
+                                type.Module.Name, type.Line, type.Column);
+                        }
+                        named = named.Kind == Asn1TypeKind.Reference ? named.Target : null;
+                    }
+                }
+            }
         }
 
         // ---------------------------------------------------------------
@@ -506,19 +567,24 @@ namespace MiniBer.Schema
         /// <summary>
         /// Tags a value of the type can start with; null means any tag (ANY, open types, unresolved).
         /// </summary>
-        private static HashSet<Tag>? FirstTags(Asn1Type? type, int depth = 0)
+        private static HashSet<Tag>? FirstTags(Asn1Type? type, int depth)
         {
-            if (type == null || depth > 100) return null;
+            // Through the references, to the type that has a tag or says what it is.
+            for (int guard = 0; type != null && type.Tag == null && type.Kind == Asn1TypeKind.Reference; guard++)
+            {
+                if (guard > 1000) return null;
+                type = type.Target;
+            }
+            if (type == null || depth > 200) return null;
             if (type.Tag is Tag tag) return [tag];
             switch (type.Kind)
             {
-                case Asn1TypeKind.Reference:
-                    return FirstTags(type.Target, depth + 1);
                 case Asn1TypeKind.Choice:
                     var all = new HashSet<Tag>();
                     foreach (var c in type.Components)
                     {
-                        var tags = FirstTags(c.Type, depth + 1);
+                        // Found once for each type: an alternative can be the type of many others.
+                        var tags = CachedFirstTags(c.Type, depth + 1);
                         if (tags == null) return null;
                         all.UnionWith(tags);
                     }
@@ -541,12 +607,12 @@ namespace MiniBer.Schema
         /// The schema doesn't change after Parse, and the set is never modified once stored, so
         /// concurrent decoders at worst compute the same set twice.
         /// </summary>
-        private static HashSet<Tag>? CachedFirstTags(Asn1Type type)
+        private static HashSet<Tag>? CachedFirstTags(Asn1Type type, int depth = 0)
         {
             var cached = Volatile.Read(ref type.FirstTagsCache);
             if (cached == null)
             {
-                cached = FirstTags(type) ?? AnyTag;
+                cached = FirstTags(type, depth) ?? AnyTag;
                 Volatile.Write(ref type.FirstTagsCache, cached);
             }
             return cached as HashSet<Tag>;
@@ -640,6 +706,47 @@ namespace MiniBer.Schema
         private static bool SameEncoding(Node a, Node b) =>
             Encoder.Encode(a, EncodingRules.Der).SequenceEqual(Encoder.Encode(b, EncodingRules.Der));
 
+        /// <summary>
+        /// The DEFAULT of a UTCTime or GeneralizedTime component, as the time it is: the same time
+        /// can be written in more than one way. Null for the other types, and for a text that is not a time.
+        /// </summary>
+        private static DateTimeOffset? DefaultTimeOf(Asn1Component c)
+        {
+            var definition = c.Type.Resolve();
+            if (definition?.Kind != Asn1TypeKind.Time || c.DefaultValue is not { Kind: Asn1ValueKind.String } value)
+            {
+                return null;
+            }
+            return TimeOf(definition, value.Text);
+        }
+
+        private static DateTimeOffset? TimeOf(Asn1Type definition, string text)
+        {
+            if (definition.UniversalType is not (UniversalTypes.UtcTime or UniversalTypes.GeneralizedTime))
+            {
+                return null;
+            }
+            try
+            {
+                var node = Node.Create(Tag.Universal(definition.UniversalType.Value), Node.String(UniversalTypes.VisibleString, text).Contents!);
+                return definition.UniversalType == UniversalTypes.UtcTime ? node.ReadUtcTime() : node.ReadGeneralizedTime();
+            }
+            catch (Exception ex) when (ex is ArgumentException or Asn1ParseException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// X.690 11.5: true if a value is the DEFAULT of its component, whatever the type: the two are
+        /// written in the same way, or are the same time.
+        /// </summary>
+        /// <param name="node">The value, with its tags.</param>
+        /// <param name="time">The value, if it is a time.</param>
+        private static bool IsTheDefault(Asn1Component c, Node node, DateTimeOffset? time) =>
+            (DefaultNodeOf(c) is Node sameAs && SameEncoding(sameAs, node)) ||
+            (time is DateTimeOffset given && DefaultTimeOf(c) is DateTimeOffset written && given == written);
+
         // Values inside values, and references to values, are not followed further than this.
         private const int MaxDefaultDepth = 32;
 
@@ -668,6 +775,15 @@ namespace MiniBer.Schema
                     return RealInput(value, out input);
                 case Asn1TypeKind.Null:
                     return value.Kind == Asn1ValueKind.Null;
+                case Asn1TypeKind.Time when value.Kind == Asn1ValueKind.String:
+                    input = value.Text; // as written
+                    return true;
+                case Asn1TypeKind.RelativeOid when value.ObjectIdentifier != null:
+                    input = value.ObjectIdentifier;
+                    return true;
+                case Asn1TypeKind.OctetString when value.Kind == Asn1ValueKind.BinaryString && value.Text.Length % 8 == 0:
+                    input = Enumerable.Range(0, value.Text.Length / 8).Select(i => Convert.ToByte(value.Text.Substring(i * 8, 8), 2)).ToArray();
+                    return true;
                 case Asn1TypeKind.Sequence:
                 case Asn1TypeKind.Set:
                 {
@@ -707,9 +823,13 @@ namespace MiniBer.Schema
                     input = new Asn1Choice(alternative.Name, chosen);
                     return true;
                 }
-                case Asn1TypeKind.ObjectIdentifier when value.ObjectIdentifier == null:
+                case Asn1TypeKind.ObjectIdentifier or Asn1TypeKind.RelativeOid when value.ObjectIdentifier == null:
                     // Inside another value: the numbers alone.
-                    if (value.Kind != Asn1ValueKind.Braces || value.Elements.Count < 2 || value.Elements.Any(e => e.Number == null)) return false;
+                    if (value.Kind != Asn1ValueKind.Braces || value.Elements.Count < (t.Kind == Asn1TypeKind.RelativeOid ? 1 : 2) ||
+                        value.Elements.Any(e => e.Number == null))
+                    {
+                        return false;
+                    }
                     input = string.Join(".", value.Elements.Select(e => e.Number!.Value.ToString(CultureInfo.InvariantCulture)));
                     return true;
                 default:
@@ -842,6 +962,19 @@ namespace MiniBer.Schema
 
             private int containedDepth;
 
+            /// <summary>
+            /// The limits of the call, and the nodes read so far: they hold for the nodes read from the
+            /// contents of a string as well.
+            /// </summary>
+            internal int MaxDepth { get; set; } = Decoder.DefaultMaxDepth;
+
+            internal int MaxNodes { get; set; } = Decoder.NoNodeLimit;
+
+            internal int NodeCount { get; set; }
+
+            // The nesting level of the node given to Decode: 1 for the outermost.
+            private int depth = 1;
+
             public Asn1Element Decode(Asn1Type position, Node node, string name, string path)
             {
                 var element = DecodeValue(position, node, name, path);
@@ -893,12 +1026,23 @@ namespace MiniBer.Schema
                         EncodingRules.Cer => DecodeOptions.RequireCer,
                         _ => DecodeOptions.None,
                     };
-                    var nodes = Decoder.Decode(contents, options);
+                    // The nodes in the contents are one level inside the string, and count with the others.
+                    int count = NodeCount;
+                    var nodes = TlvReader.Read(contents, 0, contents.Length, 0, options, MaxDepth, MaxNodes, element.depth + 1, ref count);
+                    NodeCount = count;
                     if (nodes.Count != 1)
                     {
                         throw Error(path, $"the contents must be one value of {type}, found {nodes.Count}", element.Node);
                     }
+                    depth = element.depth + 1;
                     element.DefinedValue = Decode(type, nodes[0], element.Name, path);
+                }
+                catch (Asn1ParseException ex) when (ex.IsLimit)
+                {
+                    // Beyond the limits of the call: an error of the data in every mode.
+                    throw ex.Message.StartsWith(path, StringComparison.Ordinal)
+                        ? ex
+                        : new Asn1ParseException($"{path}: {ex.Message}", ex) { IsLimit = true };
                 }
                 catch (Asn1ParseException ex) when (checkConstraints)
                 {
@@ -1003,9 +1147,10 @@ namespace MiniBer.Schema
                 }
                 try
                 {
+                    depth = element.depth;
                     element.DefinedValue = Decode(type, value, element.Name, path);
                 }
-                catch (Asn1ParseException) when (!checkConstraints)
+                catch (Asn1ParseException ex) when (!checkConstraints && !ex.IsLimit)
                 {
                     element.DefinedValue = null;
                 }
@@ -1016,6 +1161,7 @@ namespace MiniBer.Schema
                 // Tags of the position and of the references behind it, outermost first.
                 Asn1Type? t = position;
                 Node n = node;
+                int level = depth; // of n: one more at every explicit tag
                 bool matched = false; // the outermost tag of the next level was replaced by an implicit tag
                 List<Asn1Type>? ranges = null; // value ranges written at the position or at a reference behind it
                 List<Asn1Type>? constrained = null; // the same, for DecodeOptions.CheckConstraints
@@ -1048,6 +1194,7 @@ namespace MiniBer.Schema
                                 throw Error(path, $"the explicit tag {tag} must hold exactly one value", n);
                             }
                             n = n.Nodes[0];
+                            level++;
                             matched = false;
                         }
                         else
@@ -1059,7 +1206,7 @@ namespace MiniBer.Schema
                     t = t.Target;
                 }
 
-                var element = new Asn1Element(name, position, t, node);
+                var element = new Asn1Element(name, position, t, node) { depth = level };
                 if (t.Kind is Asn1TypeKind.Choice)
                 {
                     DecodeChoice(element, t, n, path);
@@ -1256,6 +1403,7 @@ namespace MiniBer.Schema
                     if (CanStart(c.Type, n))
                     {
                         element.Choice = c.Name;
+                        depth = element.depth; // the alternative is the same node
                         element.Chosen = Decode(c.Type, n, c.Name, $"{path}.{c.Name}");
                         return;
                     }
@@ -1304,6 +1452,7 @@ namespace MiniBer.Schema
 
                     if (i < children.Count && CanStart(c.Type, children[i]))
                     {
+                        depth = element.depth + 1;
                         var field = Decode(c.Type, children[i], c.Name, $"{path}.{c.Name}");
                         CheckNotDefault(c, field, path, children[i]);
                         fields.Add(field);
@@ -1362,6 +1511,7 @@ namespace MiniBer.Schema
                         unknown.Add(child);
                         continue;
                     }
+                    depth = element.depth + 1;
                     var field = Decode(c.Type, child, c.Name, $"{path}.{c.Name}");
                     CheckNotDefault(c, field, path, child);
                     found[c] = field;
@@ -1402,6 +1552,7 @@ namespace MiniBer.Schema
                 var items = new List<Asn1Element>(children.Count);
                 for (int i = 0; i < children.Count; i++)
                 {
+                    depth = element.depth + 1;
                     items.Add(Decode(t.ElementType!, children[i], itemName, $"{path}[{i}]"));
                 }
 
@@ -1428,7 +1579,7 @@ namespace MiniBer.Schema
             {
                 if (strict is EncodingRules rules && c.DefaultValue != null &&
                     (SameValue(DefaultValueOf(c.Type.Resolve(), c.DefaultValue, out _), field.Value, HasNamedBits(c.Type)) ||
-                     (Asn1Component.IsStructuredDefault(c.Type.Resolve()) && DefaultNodeOf(c) is Node sameAs && SameEncoding(sameAs, node))))
+                     IsTheDefault(c, node, field.Value as DateTimeOffset?)))
                 {
                     throw Error($"{path}.{c.Name}", $"Not valid {rules.ToString().ToUpperInvariant()}: a value equal to the DEFAULT must not be encoded (11.5)", node);
                 }
@@ -1489,6 +1640,7 @@ namespace MiniBer.Schema
                     };
                     if (key != null && definedBy.TryGetValue(key, out var type))
                     {
+                        depth = field.depth;
                         field.DefinedValue = Decode(type, value, field.Name, $"{path}.{field.Name}");
                     }
                 }
@@ -1667,7 +1819,7 @@ namespace MiniBer.Schema
                                 throw Expected(path, "Asn1Choice", value);
                         }
                         var c = t.Components.FirstOrDefault(x => x.Name == (ComponentName(t, alternative) ?? alternative))
-                            ?? throw new ArgumentException($"{path}: {alternative} is not an alternative of {t}.");
+                            ?? throw new ArgumentException($"{path}: {alternative.Shortened()} is not an alternative of {t}.");
                         return Build(c.Type, chosen, $"{path}.{c.Name}");
                     }
                     default:
@@ -1687,7 +1839,7 @@ namespace MiniBer.Schema
                 foreach (var pair in pairs)
                 {
                     var name = ComponentName(t, pair.Key)
-                        ?? throw new ArgumentException($"{path}: {pair.Key} is not a component of {t}.");
+                        ?? throw new ArgumentException($"{path}: {pair.Key.Shortened()} is not a component of {t}.");
                     values[name] = pair.Value;
                 }
 
@@ -1726,7 +1878,7 @@ namespace MiniBer.Schema
                         continue;
                     }
                     var built = Build(c.Type, WithTable(t, c, v, values, $"{path}.{c.Name}"), $"{path}.{c.Name}");
-                    if (c.DefaultValue != null && Asn1Component.IsStructuredDefault(c.Type.Resolve()) && DefaultNodeOf(c) is Node sameAs && SameEncoding(sameAs, built))
+                    if (c.DefaultValue != null && IsTheDefault(c, built, TimeGiven(c.Type.Resolve(), v)))
                     {
                         continue;
                     }
@@ -1834,6 +1986,24 @@ namespace MiniBer.Schema
                 }
             }
 
+            /// <summary>The time a value given for a UTCTime or GeneralizedTime is, to compare with the DEFAULT.</summary>
+            private static DateTimeOffset? TimeGiven(Asn1Type? definition, object? value)
+            {
+                if (definition?.Kind != Asn1TypeKind.Time)
+                {
+                    return null;
+                }
+                if (value is Asn1Dynamic dynamic) value = dynamic.Element;
+                if (value is Asn1Element element) value = element.Value;
+                return value switch
+                {
+                    DateTimeOffset time => time,
+                    DateTime time => AsOffset(time),
+                    string text => TimeOf(definition, text),
+                    _ => null,
+                };
+            }
+
             private static DateTimeOffset AsOffset(DateTime time) =>
                 new(time.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : time);
 
@@ -1847,7 +2017,7 @@ namespace MiniBer.Schema
                 uint u => u,
                 ulong ul => ul,
                 string name => t.NamedNumbers.FirstOrDefault(n => n.Name == name)?.Number
-                    ?? throw new ArgumentException($"{path}: {name} is not a named number of {t}."),
+                    ?? throw new ArgumentException($"{path}: {name.Shortened()} is not a named number of {t}."),
                 _ => throw Expected(path, "an integer or a named number", value),
             };
 
@@ -1881,7 +2051,7 @@ namespace MiniBer.Schema
                     {
                         // Named bits: the bits set, without trailing zero bits (X.690 11.2.2).
                         var positions = names.Select(name => t.NamedNumbers.FirstOrDefault(n => n.Name == name)?.Number
-                            ?? throw new ArgumentException($"{path}: {name} is not a named bit of {t}.")).Select(n => (int)n).ToList();
+                            ?? throw new ArgumentException($"{path}: {name.Shortened()} is not a named bit of {t}.")).Select(n => (int)n).ToList();
                         if (positions.Count == 0) return new BitString([], 0);
                         int length = positions.Max() + 1;
                         var data = new byte[(length + 7) / 8];

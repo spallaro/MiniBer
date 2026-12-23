@@ -16,6 +16,9 @@ namespace MiniBer.UnitTests
     /// </summary>
     /// <remarks>
     /// A line that begins with "> " is a case, one with "#" a comment; the others are the results.
+    /// "> decode" is data to decode, "> build" a node to build; "> headers" is data decoded without the
+    /// contents and with the strict rules; "> contents depth nodes" is a value whose contents are read
+    /// as nodes, with the limits given.
     /// To write the results again after adding cases or changing the library, run the tests with the
     /// environment variable MINIBER_WRITE_VECTORS set to the path of the file in the sources.
     /// </remarks>
@@ -98,6 +101,22 @@ namespace MiniBer.UnitTests
                 {
                     output.Add(line);
                     BuildCase(line.Substring(8), output);
+                }
+                else if (line.StartsWith("> headers ", StringComparison.Ordinal))
+                {
+                    output.Add(line);
+                    byte[] data = Hex(line.Substring(10).Split(' '));
+                    output.Add("noData.der: " + Strict(data, DecodeOptions.NoData | DecodeOptions.RequireDer));
+                    output.Add("noData.cer: " + Strict(data, DecodeOptions.NoData | DecodeOptions.RequireCer));
+                }
+                else if (line.StartsWith("> contents ", StringComparison.Ordinal))
+                {
+                    output.Add(line);
+                    string[] parts = line.Split(' ');
+                    var node = Decoder.Decode(Hex(parts.Skip(4)))[0];
+                    bool read = node.TryParseSubNodes(DecodeOptions.None, int.Parse(parts[2], CultureInfo.InvariantCulture),
+                        int.Parse(parts[3], CultureInfo.InvariantCulture), out var inner);
+                    output.Add("contents: " + (read ? inner!.Count.ToString(CultureInfo.InvariantCulture) : "no"));
                 }
             }
             return output;

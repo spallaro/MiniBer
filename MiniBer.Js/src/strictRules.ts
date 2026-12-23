@@ -5,7 +5,7 @@
  */
 import { compareEncodings, compareTags } from "./encoder.js";
 import { Asn1ParseError } from "./errors.js";
-import { forMessage, hex2 } from "./internal.js";
+import { forMessage, hex2, noBytes } from "./internal.js";
 import { Node, isPrintable } from "./node.js";
 import { Classes, DecodeOptions, EncodingRules, UniversalTypes, enumName, isStringType } from "./types.js";
 
@@ -117,18 +117,175 @@ export function checkContents(node: Node, rules: EncodingRules, data: Uint8Array
             checkString(node, rules, type);
             checkGeneralizedTime(node, rules);
             break;
+        case UniversalTypes.External:
+            constructed(node, rules, "8.18.1");
+            break;
+        case UniversalTypes.EmbeddedPdv:
+            constructed(node, rules, "8.17.1");
+            break;
+        case UniversalTypes.CharacterString:
+            constructed(node, rules, "8.24.1");
+            break;
+        case UniversalTypes.Time:
+        case UniversalTypes.Date:
+        case UniversalTypes.TimeOfDay:
+        case UniversalTypes.DateTime:
+        case UniversalTypes.Duration:
+            primitive(node, rules, "8.26");
+            checkTimeText(node, rules, type, node.contents!);
+            break;
+        case UniversalTypes.OidIri:
+        case UniversalTypes.RelativeOidIri:
+            primitive(node, rules, type === UniversalTypes.OidIri ? "8.21.1" : "8.22.1");
+            checkIri(node, rules, type);
+            break;
         default:
             if (isStringType(type)) {
                 checkString(node, rules, type);
                 checkCharacters(node, rules, type);
+            } else {
+                fail(node, rules, `universal tag number ${node.tagNumber} is not assigned (X.680, table 1)`);
             }
             break;
     }
 }
 
 /**
+ * With DecodeOptions.NoData the data holds identifier and length octets alone: what they say by
+ * themselves is checked as when the contents are there (the form of the universal types, the
+ * lengths that are fixed or can't be zero, end-of-contents octets out of place).
+ * @param open How many indefinite lengths are waiting for their end-of-contents octets.
+ * @returns How many are waiting after this node.
+ */
+export function checkWithoutContents(node: Node, rules: EncodingRules, open: number): number {
+    if (node.indefiniteLength && node.isConstructed) {
+        open++;
+    }
+    if (node.tagClass !== Classes.Universal) {
+        return open;
+    }
+    const type = node.tagNumber as UniversalTypes;
+    switch (type) {
+        case UniversalTypes.Boolean:
+            primitive(node, rules, "8.2.1");
+            if (node.length !== 1) {
+                fail(node, rules, "BOOLEAN must have one contents octet (8.2.1)");
+            }
+            break;
+        case UniversalTypes.Integer:
+        case UniversalTypes.Enumerated:
+            primitive(node, rules, "8.3.1");
+            if (node.length === 0) {
+                fail(node, rules, "INTEGER must have at least one contents octet (8.3.1)");
+            }
+            break;
+        case UniversalTypes.Null:
+            primitive(node, rules, "8.8.1");
+            if (node.length !== 0) {
+                fail(node, rules, "NULL must have no contents (8.8.2)");
+            }
+            break;
+        case UniversalTypes.ObjectIdentifier:
+            primitive(node, rules, "8.19.1");
+            if (node.length === 0) {
+                node.readObjectIdentifier(); // the error of a value without contents
+            }
+            break;
+        case UniversalTypes.RelativeOid:
+            primitive(node, rules, "8.20.1");
+            if (node.length === 0) {
+                node.readRelativeObjectIdentifier();
+            }
+            break;
+        case UniversalTypes.Real:
+            primitive(node, rules, "8.5.1");
+            break;
+        case UniversalTypes.EndOfContents:
+            // The two octets 00 00 that end an indefinite length; anything else is out of place.
+            if (node.isConstructed || node.indefiniteLength || node.length !== 0 || node._lengthOctetCount !== 1 ||
+                node._identifierCount !== 1 || open === 0) {
+                fail(node, rules, "end-of-contents octets out of an indefinite-length encoding (8.1.5)");
+            }
+            open--;
+            break;
+        case UniversalTypes.Sequence:
+            constructed(node, rules, "8.9.1");
+            break;
+        case UniversalTypes.Set:
+            constructed(node, rules, "8.11.1");
+            break;
+        case UniversalTypes.External:
+            constructed(node, rules, "8.18.1");
+            break;
+        case UniversalTypes.EmbeddedPdv:
+            constructed(node, rules, "8.17.1");
+            break;
+        case UniversalTypes.CharacterString:
+            constructed(node, rules, "8.24.1");
+            break;
+        case UniversalTypes.Time:
+        case UniversalTypes.Date:
+        case UniversalTypes.TimeOfDay:
+        case UniversalTypes.DateTime:
+        case UniversalTypes.Duration:
+            primitive(node, rules, "8.26");
+            if (node.length === 0) {
+                checkTimeText(node, rules, type, noBytes());
+            }
+            break;
+        case UniversalTypes.OidIri:
+        case UniversalTypes.RelativeOidIri:
+            primitive(node, rules, type === UniversalTypes.OidIri ? "8.21.1" : "8.22.1");
+            break;
+        default:
+            if (!isStringType(type)) {
+                fail(node, rules, `universal tag number ${node.tagNumber} is not assigned (X.680, table 1)`);
+            }
+            if (node.isConstructed) {
+                if (rules === EncodingRules.Der) {
+                    fail(node, rules, "strings must use the primitive form (10.2)");
+                }
+                break; // CER: the segments are not there to be counted
+            }
+            if (rules === EncodingRules.Cer && node.length > CER_SEGMENT_SIZE) {
+                fail(node, rules, "strings longer than 1000 octets must be constructed (9.2)");
+            }
+            if (type === UniversalTypes.BitString && node.length === 0) {
+                fail(node, rules, "BIT STRING must have the unused bits octet (8.6.2)");
+            }
+            break;
+    }
+    return open;
+}
+
+/**
+ * X.690 8.26: TIME, DATE, TIME-OF-DAY, DATE-TIME and DURATION are the characters of their value
+ * notation, which are visible ones and never none. The value itself is not read.
+ */
+function checkTimeText(node: Node, rules: EncodingRules, type: UniversalTypes, contents: Uint8Array): void {
+    let valid = contents.length > 0;
+    for (const b of contents) {
+        valid &&= b >= 0x21 && b <= 0x7e;
+    }
+    if (!valid) {
+        fail(node, rules, `the contents are not a valid ${enumName(UniversalTypes, type)} (X.690 8.26)`);
+    }
+}
+
+const strictUtf8 = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true });
+
+/** X.690 8.21 and 8.22: OID-IRI and RELATIVE-OID-IRI are UTF-8 text. The value itself is not read. */
+function checkIri(node: Node, rules: EncodingRules, type: UniversalTypes): void {
+    try {
+        strictUtf8.decode(node.contents!);
+    } catch {
+        fail(node, rules, `the contents are not a valid ${enumName(UniversalTypes, type)} (X.690 ${type === UniversalTypes.OidIri ? "8.21" : "8.22"})`);
+    }
+}
+
+/**
  * X.690 11.3: a binary REAL uses base 2, no scaling factor, an odd mantissa and the exponent in
- * the fewest octets; a decimal one uses the NR3 form (its text is not checked further).
+ * the fewest octets; a decimal one is written in one way alone (11.3.2).
  */
 function checkReal(node: Node, rules: EncodingRules): void {
     const c = node.contents!;
@@ -144,6 +301,9 @@ function checkReal(node: Node, rules: EncodingRules): void {
         }
         if (first !== 0x03) {
             fail(node, rules, "a decimal REAL must use the NR3 form (11.3.2)");
+        }
+        if (!isCanonicalDecimal(c)) {
+            fail(node, rules, "a decimal REAL must be written as mantissa, \".E\" and exponent, with no digit, sign or space that can be left out (11.3.2)");
         }
         node.readReal();
         return;
@@ -170,6 +330,33 @@ function checkReal(node: Node, rules: EncodingRules): void {
     if (c[mantissaStart] === 0x00 || (c[c.length - 1]! & 0x01) === 0) {
         fail(node, rules, "the mantissa of a REAL must be odd, without leading zero octets (11.3.1)");
     }
+}
+
+/**
+ * X.690 11.3.2: after the first octet, [-] digits ".E" exponent. The mantissa has no leading zeros
+ * and doesn't end with 0 (zero is a REAL without contents); the exponent is "+0", or [-] digits
+ * without leading zeros.
+ */
+function isCanonicalDecimal(c: Uint8Array): boolean {
+    const isDigit = (index: number) => index < c.length && c[index]! >= 0x30 && c[index]! <= 0x39;
+    let pos = 1;
+    if (c[pos] === 0x2d) pos++;
+    const mantissa = pos;
+    while (isDigit(pos)) pos++;
+    if (pos === mantissa || c[mantissa] === 0x30 || c[pos - 1] === 0x30) {
+        return false;
+    }
+    if (pos + 1 >= c.length || c[pos] !== 0x2e || c[pos + 1] !== 0x45) {
+        return false;
+    }
+    pos += 2;
+    if (c.length - pos === 2 && c[pos] === 0x2b && c[pos + 1] === 0x30) {
+        return true;
+    }
+    if (c[pos] === 0x2d) pos++;
+    const exponent = pos;
+    while (isDigit(pos)) pos++;
+    return pos === c.length && pos > exponent && c[exponent] !== 0x30;
 }
 
 function checkInteger(node: Node, rules: EncodingRules): void {
@@ -228,6 +415,11 @@ function checkString(node: Node, rules: EncodingRules, type: UniversalTypes): vo
     }
     if (total <= CER_SEGMENT_SIZE) {
         fail(node, rules, "strings of up to 1000 octets must be primitive (9.2)");
+    }
+    const last = segments[segments.length - 1]!;
+    if (last.length === (bitString ? 1 : 0)) {
+        // The same value without this segment is the one way to write it.
+        fail(last, rules, "the last segment must not be empty (9.2)");
     }
 }
 

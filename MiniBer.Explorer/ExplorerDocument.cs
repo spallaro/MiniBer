@@ -137,6 +137,12 @@ namespace MiniBer.Explorer
         }
 
         /// <summary>
+        /// The values the data can hold, inner ones included: each is a row of the tree, and takes
+        /// many times the memory of its octets (two million empty values are 4 MB of data).
+        /// </summary>
+        public const int MaxNodes = 200000;
+
+        /// <summary>
         /// Decodes the data: as nodes, and with the type if one is given.
         /// </summary>
         /// <param name="typeName">Module.Type, or null to see the nodes alone.</param>
@@ -163,11 +169,14 @@ namespace MiniBer.Explorer
             Nodes nodes;
             try
             {
-                nodes = Decoder.Decode(Data);
+                nodes = Decoder.Decode(Data, DecodeOptions.None, Decoder.DefaultMaxDepth, MaxNodes);
             }
             catch (Exception ex) when (ex is Asn1ParseException or UnexpectedEndOfStreamException)
             {
-                result.Checks.Add(new Check(false, "Not BER data: " + ex.Message));
+                // The limit is the error only if the data has no other within its first values.
+                result.Checks.Add(new Check(false, ex.Message.StartsWith("Maximum number of nodes", StringComparison.Ordinal)
+                    ? $"The data holds more than {MaxNodes.ToString("N0", System.Globalization.CultureInfo.InvariantCulture)} values: too many to show."
+                    : "Not BER data: " + ex.Message));
                 return result;
             }
             CheckRules(rules, result);
@@ -270,7 +279,7 @@ namespace MiniBer.Explorer
         {
             try
             {
-                var nodes = Decoder.Decode(Data.AsSpan(start, length).ToArray());
+                var nodes = Decoder.Decode(Data.AsSpan(start, length).ToArray(), DecodeOptions.None, Decoder.DefaultMaxDepth, MaxNodes);
                 return nodes.Count > 0 ? nodes : null;
             }
             catch (Exception ex) when (ex is Asn1ParseException or UnexpectedEndOfStreamException)
@@ -299,7 +308,7 @@ namespace MiniBer.Explorer
             {
                 try
                 {
-                    Schema.Decode(Data, name);
+                    Schema.Decode(Data, name, DecodeOptions.None, Decoder.DefaultMaxDepth, MaxNodes);
                 }
                 catch (Exception ex) when (ex is Asn1ParseException or UnexpectedEndOfStreamException or KeyNotFoundException)
                 {
@@ -354,7 +363,7 @@ namespace MiniBer.Explorer
             string name = rules == EncodingRules.Der ? "DER" : "CER";
             try
             {
-                Decoder.Decode(Data, rules == EncodingRules.Der ? DecodeOptions.RequireDer : DecodeOptions.RequireCer);
+                Decoder.Decode(Data, rules == EncodingRules.Der ? DecodeOptions.RequireDer : DecodeOptions.RequireCer, Decoder.DefaultMaxDepth, MaxNodes);
                 result.Checks.Add(new Check(true, $"Valid {name}"));
             }
             catch (Asn1ParseException ex)
@@ -367,7 +376,7 @@ namespace MiniBer.Explorer
         {
             try
             {
-                var element = Schema!.Decode(Data, typeName, DecodeOptions.CheckConstraints);
+                var element = Schema!.Decode(Data, typeName, DecodeOptions.CheckConstraints, Decoder.DefaultMaxDepth, MaxNodes);
                 result.Checks.Add(new Check(true, $"A value of {typeName}, all constraints met"));
                 return element;
             }
@@ -376,7 +385,7 @@ namespace MiniBer.Explorer
                 try
                 {
                     // Without the constraints: a value of the type that breaks one of them is still shown.
-                    var element = Schema!.Decode(Data, typeName);
+                    var element = Schema!.Decode(Data, typeName, DecodeOptions.None, Decoder.DefaultMaxDepth, MaxNodes);
                     result.Checks.Add(new Check(false, "Constraint not met: " + first.Message));
                     return element;
                 }

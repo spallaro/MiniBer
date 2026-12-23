@@ -137,7 +137,10 @@ function showTree() {
         }
     };
     add(state.result.roots, 0);
-    body.replaceChildren(...rows);
+    // Not as arguments: the rows can be more than those a function takes.
+    const fragment = document.createDocumentFragment();
+    for (const row of rows) fragment.append(row);
+    body.replaceChildren(fragment);
     const empty = explorer.data.length === 0;
     $("tree").hidden = empty;
     $("empty").hidden = !empty;

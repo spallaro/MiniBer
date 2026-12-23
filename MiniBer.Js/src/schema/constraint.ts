@@ -24,6 +24,29 @@ export class Context {
     reason: string | null = null;
     depth = 0;
 
+    // The answers found in this test for the types included, by type and value, each with what was
+    // not allowed.
+    private answers: Map<Asn1Type, Map<unknown, { answer: Answer; reason: string | null }>> | null = null;
+
+    /** The answer found for a type and a value; undefined if there is none yet. */
+    known(type: Asn1Type, value: unknown): Answer | undefined {
+        const found = this.answers?.get(type)?.get(value);
+        if (found === undefined) {
+            return undefined;
+        }
+        if (found.answer === Answer.No) this.reason = found.reason;
+        return found.answer;
+    }
+
+    remember(type: Asn1Type, value: unknown, answer: Answer): void {
+        this.answers ??= new Map();
+        let ofType = this.answers.get(type);
+        if (ofType === undefined) {
+            this.answers.set(type, ofType = new Map());
+        }
+        ofType.set(value, { answer, reason: answer === Answer.No ? this.reason : null });
+    }
+
     constructor(
         readonly findType: (name: string, module: Asn1Module) => Asn1Type | null,
         readonly testType: (type: Asn1Type, value: unknown, context: Context) => Answer) {
@@ -38,6 +61,12 @@ export interface Asn1Constraint {
      * its characters.
      */
     test(value: unknown, alphabet: boolean, context: Context): Answer;
+
+    /**
+     * Adds the types this constraint includes for the value itself (contained subtypes), in the
+     * order they are written: not those for its size or for what is inside it.
+     */
+    addContained?(found: Contained[]): void;
 }
 
 // ---------------------------------------------------------------
@@ -159,6 +188,11 @@ class From implements Asn1Constraint {
     constructor(private readonly inner: Asn1Constraint) {
     }
 
+    // The characters of a string of one character are the string.
+    addContained(found: Contained[]): void {
+        this.inner.addContained?.(found);
+    }
+
     test(value: unknown, _alphabet: boolean, context: Context): Answer {
         if (typeof value !== "string") {
             return Answer.Unknown;
@@ -260,10 +294,14 @@ class WithComponents implements Asn1Constraint {
 }
 
 /** A contained subtype: the values of another type. */
-class Contained implements Asn1Constraint {
+export class Contained implements Asn1Constraint {
     constructor(
-        private readonly typeName: string,
-        private readonly module: Asn1Module) {
+        readonly typeName: string,
+        readonly module: Asn1Module) {
+    }
+
+    addContained(found: Contained[]): void {
+        found.push(this);
     }
 
     test(value: unknown, _alphabet: boolean, context: Context): Answer {
@@ -274,6 +312,10 @@ class Contained implements Asn1Constraint {
 
 class Union implements Asn1Constraint {
     constructor(private readonly parts: Asn1Constraint[]) {
+    }
+
+    addContained(found: Contained[]): void {
+        for (const part of this.parts) part.addContained?.(found);
     }
 
     test(value: unknown, alphabet: boolean, context: Context): Answer {
@@ -297,6 +339,10 @@ class Intersection implements Asn1Constraint {
     constructor(private readonly parts: Asn1Constraint[]) {
     }
 
+    addContained(found: Contained[]): void {
+        for (const part of this.parts) part.addContained?.(found);
+    }
+
     test(value: unknown, alphabet: boolean, context: Context): Answer {
         let result = Answer.Yes;
         for (const part of this.parts) {
@@ -315,6 +361,11 @@ class Except implements Asn1Constraint {
         private readonly excluded: Asn1Constraint) {
     }
 
+    addContained(found: Contained[]): void {
+        this.included?.addContained?.(found);
+        this.excluded.addContained?.(found);
+    }
+
     test(value: unknown, alphabet: boolean, context: Context): Answer {
         const inside = this.included?.test(value, alphabet, context) ?? Answer.Yes;
         if (inside === Answer.No) return Answer.No;
@@ -331,6 +382,10 @@ class Except implements Asn1Constraint {
  */
 class Extensible implements Asn1Constraint {
     constructor(private readonly root: Asn1Constraint) {
+    }
+
+    addContained(found: Contained[]): void {
+        this.root.addContained?.(found);
     }
 
     test(value: unknown, alphabet: boolean, context: Context): Answer {

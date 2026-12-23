@@ -66,6 +66,9 @@ namespace MiniBer.Schema
         /// </summary>
         public IReadOnlyList<Asn1Diagnostic> Diagnostics => diagnostics;
 
+        // Written with the decoder, which reads the constraints: the source generator doesn't have it.
+        partial void CheckContainedSubtypes(List<Asn1Type> types);
+
         /// <summary>
         /// Parses ASN.1 modules. Each text can hold one or more modules; modules can import from each other.
         /// </summary>
@@ -432,6 +435,19 @@ namespace MiniBer.Schema
                 }
                 foreach (var type in InstanceTypes()) Walk(type, CheckDefaultNesting);
 
+                // A constraint can't include the type it is written for (needs the values).
+                var constrained = new List<Asn1Type>();
+                void AddConstrained(Asn1Type type)
+                {
+                    if (type.Constraint != null) constrained.Add(type);
+                }
+                foreach (var module in schema.modules)
+                {
+                    foreach (var type in module.types.Values) Walk(type, AddConstrained);
+                }
+                foreach (var type in InstanceTypes()) Walk(type, AddConstrained);
+                schema.CheckContainedSubtypes(constrained);
+
                 // The text of the modules is no longer needed.
                 foreach (var module in schema.modules)
                 {
@@ -457,7 +473,7 @@ namespace MiniBer.Schema
                 module.types.ContainsKey(name) || module.values.ContainsKey(name) || module.classes.ContainsKey(name) ||
                 module.parameterized.ContainsKey(name) || module.parameterizedObjects.ContainsKey(name) ||
                 module.parameterizedValues.ContainsKey(name) || module.parameterizedClasses.ContainsKey(name) || module.unsupportedNames.Contains(name) ||
-                module.pendingSets.Any(p => p.Name == name);
+                module.pendingSetNames.Contains(name);
 
             private static readonly string[] RangeSeparator = [".."];
 
@@ -512,6 +528,10 @@ namespace MiniBer.Schema
             // Every object, those written in place inside sets and other objects included.
             private readonly List<Asn1Object> allObjects = [];
             private readonly List<Asn1ObjectSet> allSets = [];
+
+            // The same, to tell at once if one is there.
+            private readonly HashSet<Asn1Object> knownObjects = [];
+            private readonly HashSet<Asn1ObjectSet> knownSets = [];
 
             /// <summary>
             /// A class with a definition among the given modules, by the name written in a module.
@@ -683,6 +703,7 @@ namespace MiniBer.Schema
                     foreach (var item in module.objects.Values) Collect(item);
                     foreach (var set in module.objectSets.Values) Collect(set);
                     module.pendingSets.Clear();
+                    module.pendingSetNames.Clear();
                 }
             }
 
@@ -699,13 +720,24 @@ namespace MiniBer.Schema
             // A parameterized type with what is given for its parameters: read once.
             private readonly Dictionary<string, Asn1Type> instances = new(StringComparer.Ordinal);
 
+            /// <summary>
+            /// A parameterized type used in a parameterized type, used in another: how many levels are
+            /// read. What is given for a parameter can hold the parameter of the level before more than
+            /// once, and be twice as large at every level; real modules have a few levels.
+            /// </summary>
+            internal const int MaxInstantiationDepth = 16;
+
             private void ExpandParameterized()
             {
-                var pending = new Queue<Asn1Type>();
-                void Find(Asn1Type root) => Walk(root, t =>
+                var pending = new Queue<KeyValuePair<Asn1Type, int>>();
+                void FindAt(Asn1Type root, int depth) => Walk(root, t =>
                 {
-                    if (t.argumentsStart >= 0 && t.Target == null && t.Kind == Asn1TypeKind.Reference) pending.Enqueue(t);
+                    if (t.argumentsStart >= 0 && t.Target == null && t.Kind == Asn1TypeKind.Reference)
+                    {
+                        pending.Enqueue(new KeyValuePair<Asn1Type, int>(t, depth));
+                    }
                 });
+                void Find(Asn1Type root) => FindAt(root, 1);
 
                 foreach (var module in schema.modules)
                 {
@@ -717,7 +749,8 @@ namespace MiniBer.Schema
 
                 while (pending.Count > 0)
                 {
-                    var use = pending.Dequeue();
+                    var next = pending.Dequeue();
+                    var use = next.Key;
                     if (use.Target != null)
                     {
                         continue;
@@ -731,13 +764,17 @@ namespace MiniBer.Schema
                         {
                             throw Error($"Parameterized types expanded more than {MaxExpansions} times: {use.ReferenceName}{{...}} never ends.", use);
                         }
+                        if (next.Value > MaxInstantiationDepth)
+                        {
+                            throw Error($"Parameterized types used one in the other for more than {MaxInstantiationDepth} levels: {use.ReferenceName}{{...}} never ends.", use);
+                        }
                         try
                         {
                             int before = instances.Count;
                             use.Target = Instantiate(use, definition);
                             if (instances.Count > before)
                             {
-                                Find(use.Target); // the parameterized types it uses in turn
+                                FindAt(use.Target, next.Value + 1); // the parameterized types it uses in turn
                             }
                             continue;
                         }
@@ -1015,8 +1052,8 @@ namespace MiniBer.Schema
                 // Sets and objects written in place for a parameter are read like the others.
                 foreach (var argument in arguments)
                 {
-                    if (argument.ObjectSet != null && !allSets.Contains(argument.ObjectSet)) Collect(argument.ObjectSet);
-                    if (argument.Object != null && argument.Reference == null && !allObjects.Contains(argument.Object)) Collect(argument.Object);
+                    if (argument.ObjectSet != null && !knownSets.Contains(argument.ObjectSet)) Collect(argument.ObjectSet);
+                    if (argument.Object != null && argument.Reference == null && !knownObjects.Contains(argument.Object)) Collect(argument.Object);
                 }
                 return arguments;
             }
@@ -1211,8 +1248,8 @@ namespace MiniBer.Schema
 
                 foreach (var argument in arguments)
                 {
-                    if (argument.ObjectSet != null && !allSets.Contains(argument.ObjectSet)) Collect(argument.ObjectSet);
-                    if (argument.Object != null && argument.Reference == null && !allObjects.Contains(argument.Object)) Collect(argument.Object);
+                    if (argument.ObjectSet != null && !knownSets.Contains(argument.ObjectSet)) Collect(argument.ObjectSet);
+                    if (argument.Object != null && argument.Reference == null && !knownObjects.Contains(argument.Object)) Collect(argument.Object);
                 }
                 return instance;
             }
@@ -1251,6 +1288,7 @@ namespace MiniBer.Schema
             private void Collect(Asn1Object item)
             {
                 allObjects.Add(item);
+                knownObjects.Add(item);
                 foreach (var setting in item.settings)
                 {
                     if (setting.Object != null) Collect(setting.Object);
@@ -1261,9 +1299,10 @@ namespace MiniBer.Schema
             private void Collect(Asn1ObjectSet set)
             {
                 allSets.Add(set);
+                knownSets.Add(set);
                 foreach (var element in set.elements.SelectMany(e => e.All()))
                 {
-                    if (element.Object != null && !allObjects.Contains(element.Object)) Collect(element.Object);
+                    if (element.Object != null && !knownObjects.Contains(element.Object)) Collect(element.Object);
                 }
             }
 
@@ -1356,6 +1395,14 @@ namespace MiniBer.Schema
                 }
             }
 
+            // The objects the object sets of the modules can hold, counted in each set that lists them.
+            private const int MaxObjectsInSets = 1000000;
+
+            private long objectsInSets;
+
+            // A set that includes a set that includes a set, written before them: how far it is followed.
+            private const int MaxSetNesting = 100;
+
             private List<Asn1Object> Flatten(Asn1ObjectSet set, HashSet<Asn1ObjectSet> done, HashSet<Asn1ObjectSet> visiting)
             {
                 if (done.Contains(set))
@@ -1365,6 +1412,13 @@ namespace MiniBer.Schema
                 if (!visiting.Add(set))
                 {
                     throw new Asn1SchemaException($"Object set {set.Name} refers back to itself.", set.Module.Name, set.Line, set.Column);
+                }
+                if (visiting.Count > MaxSetNesting)
+                {
+                    // Each set is read inside the one that includes it: the stack of the process has an end.
+                    throw new Asn1SchemaException(
+                        $"Object sets that include other object sets, more than {MaxSetNesting} levels: {set.Name ?? "a set"} never ends.",
+                        set.Module.Name, set.Line, set.Column);
                 }
                 var objects = new List<Asn1Object>();
                 var seen = new HashSet<Asn1Object>();
@@ -1382,6 +1436,14 @@ namespace MiniBer.Schema
                 {
                     foreach (var item in Evaluate(element, set, done, visiting)) Add(item, element);
                 }
+                // A set can include another, which includes another: each one lists all its objects,
+                // and a chain of them takes a memory that grows with the square of its length.
+                objectsInSets += objects.Count;
+                if (objectsInSets > MaxObjectsInSets)
+                {
+                    throw new Asn1SchemaException(
+                        $"The object sets hold more than {MaxObjectsInSets} objects in all.", set.Module.Name, set.Line, set.Column);
+                }
                 set.objects = objects;
                 visiting.Remove(set);
                 done.Add(set);
@@ -1392,17 +1454,65 @@ namespace MiniBer.Schema
             /// Two objects are the same if they are one object, or have the same value in the UNIQUE
             /// field of their class (an object written in place twice).
             /// </summary>
-            private static bool Same(Asn1Object a, Asn1Object b)
+            private readonly Dictionary<Asn1Object, Asn1Value?> uniqueValues = [];
+
+            private sealed class SameObjects
             {
-                if (ReferenceEquals(a, b))
+                // Found at once, however many the objects are: a set that includes a set that includes
+                // a set compares each object with all the others otherwise.
+                private readonly HashSet<Asn1Object> items = [];
+                private readonly Dictionary<Asn1Class, HashSet<string>> identifiers = [];
+                private readonly Dictionary<Asn1Class, HashSet<BigInteger>> numbers = [];
+
+                // What each object gives for the UNIQUE field of its class: looked for once.
+                private readonly Dictionary<Asn1Object, Asn1Value?> uniqueValues;
+
+                public SameObjects(Dictionary<Asn1Object, Asn1Value?> uniqueValues, IEnumerable<Asn1Object>? objects = null)
                 {
-                    return true;
+                    this.uniqueValues = uniqueValues;
+                    foreach (var item in objects ?? []) Add(item);
                 }
-                var unique = a.Class == b.Class ? a.Class.Fields.FirstOrDefault(f => f.IsUnique) : null;
-                var x = unique != null ? a[unique.Name]?.Value : null;
-                var y = unique != null ? b[unique.Name]?.Value : null;
-                return x != null && y != null &&
-                       ((x.ObjectIdentifier != null && x.ObjectIdentifier == y.ObjectIdentifier) || (x.Number != null && x.Number == y.Number));
+
+                private Asn1Value? UniqueValue(Asn1Object item)
+                {
+                    if (!uniqueValues.TryGetValue(item, out var value))
+                    {
+                        var unique = item.Class.Fields.FirstOrDefault(f => f.IsUnique);
+                        uniqueValues[item] = value = unique != null ? item[unique.Name]?.Value : null;
+                    }
+                    return value;
+                }
+
+                public bool Contains(Asn1Object item)
+                {
+                    if (items.Contains(item))
+                    {
+                        return true;
+                    }
+                    var value = UniqueValue(item);
+                    return value != null &&
+                           ((value.ObjectIdentifier != null && identifiers.TryGetValue(item.Class, out var known) && known.Contains(value.ObjectIdentifier)) ||
+                            (value.Number is BigInteger number && numbers.TryGetValue(item.Class, out var knownNumbers) && knownNumbers.Contains(number)));
+                }
+
+                public void Add(Asn1Object item)
+                {
+                    if (!items.Add(item))
+                    {
+                        return;
+                    }
+                    var value = UniqueValue(item);
+                    if (value?.ObjectIdentifier != null)
+                    {
+                        if (!identifiers.TryGetValue(item.Class, out var known)) identifiers[item.Class] = known = new HashSet<string>(StringComparer.Ordinal);
+                        known.Add(value.ObjectIdentifier);
+                    }
+                    if (value?.Number is BigInteger number)
+                    {
+                        if (!numbers.TryGetValue(item.Class, out var known)) numbers[item.Class] = known = [];
+                        known.Add(number);
+                    }
+                }
             }
 
             /// <summary>
@@ -1416,19 +1526,29 @@ namespace MiniBer.Schema
                 {
                     // ALL: the objects of the class that have a name in the modules given. Others can
                     // be met too: the set is open, like one with "...".
+                    var seen = new SameObjects(uniqueValues);
                     foreach (var item in allObjects.Where(o => o.Name != null && o.Class == set.Class))
                     {
-                        if (!result.Any(o => Same(o, item))) result.Add(item);
+                        if (!seen.Contains(item))
+                        {
+                            result.Add(item);
+                            seen.Add(item);
+                        }
                     }
                     set.IsExtensible = true;
                 }
                 else if (element.Union != null)
                 {
+                    var seen = new SameObjects(uniqueValues);
                     foreach (var part in element.Union)
                     {
                         foreach (var item in Evaluate(part, set, done, visiting))
                         {
-                            if (!result.Any(o => Same(o, item))) result.Add(item);
+                            if (!seen.Contains(item))
+                            {
+                                result.Add(item);
+                                seen.Add(item);
+                            }
                         }
                     }
                 }
@@ -1437,8 +1557,8 @@ namespace MiniBer.Schema
                     result = Evaluate(element.Intersection[0], set, done, visiting);
                     foreach (var part in element.Intersection.Skip(1))
                     {
-                        var other = Evaluate(part, set, done, visiting);
-                        result = result.Where(o => other.Any(x => Same(x, o))).ToList();
+                        var other = new SameObjects(uniqueValues, Evaluate(part, set, done, visiting));
+                        result = result.Where(other.Contains).ToList();
                     }
                 }
                 else if (element.Object != null)
@@ -1484,8 +1604,8 @@ namespace MiniBer.Schema
 
                 if (element.Except != null)
                 {
-                    var without = Evaluate(element.Except, set, done, visiting);
-                    result = result.Where(o => !without.Any(x => Same(x, o))).ToList();
+                    var without = new SameObjects(uniqueValues, Evaluate(element.Except, set, done, visiting));
+                    result = result.Where(o => !without.Contains(o)).ToList();
                 }
                 return result;
             }
@@ -1694,6 +1814,9 @@ namespace MiniBer.Schema
 
             // --- 2. COMPONENTS OF, automatic tagging ---
 
+            // The components a type can have, once those of COMPONENTS OF are in it.
+            private const int MaxComponents = 10000;
+
             private void Expand(Asn1Type type)
             {
                 if (type.Kind != Asn1TypeKind.Sequence && type.Kind != Asn1TypeKind.Set && type.Kind != Asn1TypeKind.Choice)
@@ -1736,8 +1859,18 @@ namespace MiniBer.Schema
                     // X.690 25.5: only the root components are included, as copies (they may be re-tagged).
                     foreach (var included in of.Components.Where(x => !x.IsExtensionAddition))
                     {
+                        // A type can include another twice over, which includes another twice over: the
+                        // components double at every level.
+                        if (components.Count >= MaxComponents)
+                        {
+                            throw Error($"A type with COMPONENTS OF can't have more than {MaxComponents} components.", type);
+                        }
                         components.Add(included.With(included.Type.Clone(), c.IsExtensionAddition));
                     }
+                }
+                if (components.Count > MaxComponents && type.ParsedComponents.Any(c => c.ComponentsOf != null))
+                {
+                    throw Error($"A type with COMPONENTS OF can't have more than {MaxComponents} components.", type);
                 }
 
                 // X.680 25.3: AUTOMATIC TAGS tags the components [0], [1]... if none of the root
@@ -1839,8 +1972,23 @@ namespace MiniBer.Schema
                 if (type.NamedNumbers.Count > 0)
                 {
                     ResolveNamedNumbers(type);
+                    if (type.Kind == Asn1TypeKind.BitString)
+                    {
+                        // The number of a bit is its place in the string: a value with the bit set has
+                        // all the octets before it.
+                        foreach (var bit in type.NamedNumbers)
+                        {
+                            if (bit.Number < 0 || bit.Number > MaxNamedBit)
+                            {
+                                throw Error($"{bit.Name}: the number of a named bit must be from 0 to {MaxNamedBit}.", type);
+                            }
+                        }
+                    }
                 }
             }
+
+            // The largest number a named bit can have: a string of 128 KiB.
+            private const int MaxNamedBit = 1048575;
 
             private const int MaxChoiceNesting = 100;
 
@@ -2245,8 +2393,25 @@ namespace MiniBer.Schema
                 {
                     throw Error("An OBJECT IDENTIFIER needs at least two components.", value, module);
                 }
+                // A value can start with another, which starts with another: each one is written whole,
+                // and a chain of them takes a memory that grows with the square of its length.
+                if (arcs.Count > MaxOidComponents)
+                {
+                    throw Error($"An OBJECT IDENTIFIER value of more than {MaxOidComponents} components is not supported.", value, module);
+                }
+                // What no encoding can hold (Node.MaxOidSubidentifierOctets).
+                if (arcs.Any(a => a > MaxOidComponent))
+                {
+                    throw Error($"{(relative ? "RELATIVE-OID" : "OBJECT IDENTIFIER")} arc too large (maximum 64 octets).", value, module);
+                }
                 return string.Join(".", arcs.Select(a => a.ToString()));
             }
+
+            // The components an OBJECT IDENTIFIER or RELATIVE-OID value can have in a module.
+            private const int MaxOidComponents = 256;
+
+            // The largest component: 64 octets of 7 bits.
+            private static readonly BigInteger MaxOidComponent = BigInteger.Pow(2, 448) - 1;
 
             /// <summary>
             /// X.660 A.2 names of the root arcs.

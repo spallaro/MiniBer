@@ -45,10 +45,17 @@ namespace MiniBer.Schema
 
         internal const int MaxDepth = 64;
 
+        /// <summary>
+        /// The values a text can hold, the arrays and objects and what is in them: each one takes
+        /// many times the memory of its text.
+        /// </summary>
+        internal const int MaxValues = 1000000;
+
         internal static JsonValue Parse(string json)
         {
             int pos = 0;
-            var value = Read(json, ref pos, 1);
+            int count = 0;
+            var value = Read(json, ref pos, 1, ref count);
             SkipWhiteSpace(json, ref pos);
             if (pos != json.Length)
             {
@@ -68,13 +75,17 @@ namespace MiniBer.Schema
             }
         }
 
-        private static JsonValue Read(string json, ref int pos, int depth)
+        private static JsonValue Read(string json, ref int pos, int depth, ref int count)
         {
             if (depth > MaxDepth)
             {
                 throw Error($"more than {MaxDepth} levels of nesting", pos);
             }
             SkipWhiteSpace(json, ref pos);
+            if (++count > MaxValues)
+            {
+                throw Error($"more than {MaxValues} values", pos);
+            }
             if (pos >= json.Length)
             {
                 throw Error("the text ends before a value", pos);
@@ -113,7 +124,7 @@ namespace MiniBer.Schema
                             throw Error("\":\" expected", pos);
                         }
                         pos++;
-                        value.Members.Add(new KeyValuePair<string, JsonValue>(name, Read(json, ref pos, depth + 1)));
+                        value.Members.Add(new KeyValuePair<string, JsonValue>(name, Read(json, ref pos, depth + 1, ref count)));
                         SkipWhiteSpace(json, ref pos);
                         if (pos < json.Length && json[pos] == ',')
                         {
@@ -139,7 +150,7 @@ namespace MiniBer.Schema
                     }
                     while (true)
                     {
-                        value.Items.Add(Read(json, ref pos, depth + 1));
+                        value.Items.Add(Read(json, ref pos, depth + 1, ref count));
                         SkipWhiteSpace(json, ref pos);
                         if (pos < json.Length && json[pos] == ',')
                         {
@@ -394,11 +405,24 @@ namespace MiniBer.Schema
         public string ToJson(Asn1Element element, bool indented = false)
         {
             _ = element ?? throw new ArgumentNullException(nameof(element));
+            try
+            {
+                return WriteJson(element, indented);
+            }
+            catch (ArgumentException ex)
+            {
+                // The values came from the data: one that can't be written is an error of the data.
+                throw new Asn1ParseException(ex.Message, ex);
+            }
+        }
+#pragma warning restore CA1822
+
+        private static string WriteJson(Asn1Element element, bool indented)
+        {
             var writer = new JsonValue.Writer(indented);
             WriteJson(writer, element, element.Type);
             return writer.ToString();
         }
-#pragma warning restore CA1822
 
         /// <summary>
         /// A value of the given type as JSON: the value is given as for Encode.
@@ -410,7 +434,7 @@ namespace MiniBer.Schema
         /// A value of the given type as JSON: the value is given as for Encode.
         /// </summary>
         public string ToJson(Asn1Type type, object? value, bool indented = false) =>
-            ToJson(Decode(ToNode(type, value), type, null, null), indented);
+            WriteJson(Decode(ToNode(type, value), type, null, null), indented);
 
         /// <summary>
         /// Reads JSON written with the JSON Encoding Rules as a value of the given type.
@@ -525,12 +549,12 @@ namespace MiniBer.Schema
                     w.Raw(e.Boolean ? "true" : "false");
                     break;
                 case Asn1TypeKind.Integer:
-                    w.Raw(e.Integer.ToString(CultureInfo.InvariantCulture));
+                    w.Raw(e.IntegerText());
                     break;
                 case Asn1TypeKind.Enumerated:
                     // The name of the item; an item of a later version has none: its number.
                     if (e.NamedValue != null) w.String(e.NamedValue);
-                    else w.Raw(e.Integer.ToString(CultureInfo.InvariantCulture));
+                    else w.Raw(e.IntegerText());
                     break;
                 case Asn1TypeKind.Null:
                     w.Raw("null");
@@ -796,7 +820,7 @@ namespace MiniBer.Schema
         private static BigInteger IntegerOf(JsonValue json, string path)
         {
             // An integer: no fraction, no exponent. At most 4096 digits: parsing is not linear.
-            if (json.Kind != JsonValue.Kinds.Number || json.Text.Any(c => c is '.' or 'e' or 'E') || json.Text.Length > 4096 ||
+            if (json.Kind != JsonValue.Kinds.Number || json.Text.Any(c => c is '.' or 'e' or 'E') || json.Text.Length > Asn1Element.MaxIntegerDigits ||
                 !BigInteger.TryParse(json.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number))
             {
                 throw JsonError(path, "an integer", json);

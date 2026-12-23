@@ -83,7 +83,8 @@ namespace MiniBer.UnitTests
                     byte[] data = parts[1] == "file"
                         ? File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "TestData", parts[4]))
                         : Hex(parts.Skip(4));
-                    DecodeCase(schema, Options(parts[2]), parts[3], data, parts[1] != "file", output);
+                    DecodeCase(schema, Options(parts[2]), Limit(parts[2], "depth=", Decoder.DefaultMaxDepth),
+                        Limit(parts[2], "nodes=", Decoder.NoNodeLimit), parts[3], data, parts[1] != "file", output);
                 }
                 else if (line.StartsWith("> json ", StringComparison.Ordinal) || line.StartsWith("> xml ", StringComparison.Ordinal))
                 {
@@ -144,8 +145,8 @@ namespace MiniBer.UnitTests
             return schema;
         }
 
-        private static void DecodeCase(Asn1Schema? schema, DecodeOptions options, string typeName, byte[] data, bool indented,
-            List<string> output)
+        private static void DecodeCase(Asn1Schema? schema, DecodeOptions options, int maxDepth, int maxNodes, string typeName,
+            byte[] data, bool indented, List<string> output)
         {
             if (schema == null)
             {
@@ -155,7 +156,7 @@ namespace MiniBer.UnitTests
             Asn1Element element;
             try
             {
-                element = schema.Decode(data, typeName, options);
+                element = schema.Decode(data, typeName, options, maxDepth, maxNodes);
             }
             catch (Asn1ParseException ex)
             {
@@ -239,6 +240,13 @@ namespace MiniBer.UnitTests
                 catch (ArgumentException)
                 {
                     output.Add($"{name}: error");
+                    continue;
+                }
+                catch (Asn1ParseException ex)
+                {
+                    // Data that is read and can't be written. A character that XML can't hold is found
+                    // by the writer of each language, with its own words.
+                    output.Add(ex.InnerException is ArgumentException ? $"{name}: error" : $"{name}: error: {ex.Message}");
                     continue;
                 }
                 try
@@ -442,6 +450,19 @@ namespace MiniBer.UnitTests
                 };
             }
             return options;
+        }
+
+        // "depth=3", "nodes=100" among the options: the limits of the call.
+        private static int Limit(string options, string name, int without)
+        {
+            foreach (string part in options.Split('+'))
+            {
+                if (part.StartsWith(name, StringComparison.Ordinal))
+                {
+                    return int.Parse(part.Substring(name.Length), CultureInfo.InvariantCulture);
+                }
+            }
+            return without;
         }
 
         private static string HexOf(byte[] data)

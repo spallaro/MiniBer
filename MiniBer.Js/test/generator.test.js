@@ -48,7 +48,7 @@ Odd-Names DEFINITIONS IMPLICIT TAGS ::= BEGIN
     None ::= ENUMERATED { ... }
     Bit ::= BIT STRING { single(0) }
     Bits ::= BIT STRING { a(0), b(1) }
-    Far ::= BIT STRING { far(4294967296) }
+    Far ::= BIT STRING { far(1048575) }
     Day ::= DATE
     Uses ::= SEQUENCE { thing Thing, things SEQUENCE OF Thing, colours SET OF Colour, colour [0] Colour DEFAULT red,
         pick CHOICE { a NULL, b BOOLEAN, ... }, picks SEQUENCE OF CHOICE { a NULL, b BOOLEAN },
@@ -83,9 +83,9 @@ test("the generated types compile, and work as they say",
         const result = miniber("generate", modules, modules + "/Rfc5912", modules + "/Rfc6268", modules + "/Rfc5911", modules + "/Rfc5083",
             fileURLToPath(new URL("TestModules", tests)), fileURLToPath(new URL("Schemas/Shop.asn", examples)), "--out", generated);
         assert.equal(result.code, 0, result.err);
-        assert.equal(result.out, `46 files written in ${generated}.\n`);
+        assert.equal(result.out, `47 files written in ${generated}.\n`);
         assert.match(result.err, /^(warning: .*Module PKIXAttributeCertificate is not given.*\n)+$/);
-        assert.equal(readdirSync(generated).length, 46);
+        assert.equal(readdirSync(generated).length, 47);
 
         const code = generateTypeScript(odd);
         mkdirSync(generated + "/odd");
@@ -129,7 +129,7 @@ test("names, and what has none", () => {
         "export type None = bigint;\n",
         'export type Bit = ("single" | number)[];\n',
         'export type Bits = ("a" | "b" | number)[];\n',
-        "export type Far = miniber.BitString;\n",
+        'export type Far = ("far" | number)[];\n',
         "export type Day = string;\n",
         "    thing: OtherModule2.Thing;\n    things: OtherModule2.Thing[];\n    colours: OtherModule2.Colour[];\n",
         "    /** Has a DEFAULT: can be left out. */\n    colour?: OtherModule2.Colour;\n",
@@ -405,4 +405,101 @@ test("plain values encode to the bytes they were decoded from", { skip: notInPac
         }
     }
     assert.ok(values > 90, `${values} values`);
+});
+
+// The texts of the modules as the generated asn1Schema.ts gives them to Asn1Schema.parse.
+function embedded(holder) {
+    const start = holder.indexOf("Asn1Schema.parse([") + "Asn1Schema.parse(".length;
+    return new Function(`return ${holder.substring(start, holder.lastIndexOf("]);") + 1)};`)();
+}
+
+test("the modules in the generated code are the modules the code was generated from", () => {
+    // A carriage return alone doesn't end a "--" comment: here A is in the comment. Written as it is
+    // in the generated file, TypeScript reads it as a line feed, and A would be a type.
+    const loneReturn = "T DEFINITIONS ::= BEGIN -- a comment\r A ::= NULL --\n B ::= NULL END";
+    assert.deepEqual([...Asn1Schema.parse(loneReturn).modules[0].types.keys()], ["B"]);
+    const texts = [
+        loneReturn,
+        "U DEFINITIONS ::= BEGIN\r\n  -- `a` ${b} \\ \\r \\u0041 \u2028 \u0085 --\r\n  C ::= UTF8String (\"x\ry\")\rEND\r",
+        "V DEFINITIONS ::= BEGIN /* \ud83d\ude00 \ud800 \udc00 */ D ::= NULL END",
+    ];
+    const code = generateTypeScript(texts);
+    const holder = code.files[0].text;
+    assert.equal(holder.includes("\r"), false);
+    const read = embedded(holder);
+    // A line break written as CR LF is a line feed in the generated file, as it always was.
+    assert.deepEqual(read, texts.map(text => text.replaceAll("\r\n", "\n")));
+    const again = Asn1Schema.parse(read);
+    assert.deepEqual(again.modules.map(m => [m.name, [...m.types.keys()]]), [["T", ["B"]], ["U", ["C"]], ["V", ["D"]]]);
+    assert.equal(code.files[1].text.includes("export const A "), false);
+    // The file can be written: no half of a surrogate pair as it is.
+    assert.equal(holder.isWellFormed(), true);
+    assert.deepEqual(Buffer.from(holder, "utf8").toString("utf8"), holder);
+});
+
+test("the files have names that differ also where the case of a name doesn't count", () => {
+    const module = name => `${name} DEFINITIONS ::= BEGIN IMPORTS A FROM Foo B FROM FOO; A ::= NULL B ::= BOOLEAN ` +
+        "S ::= SEQUENCE { a Foo.A, b FOO.B } END";
+    const code = generateTypeScript([module("Foo"), module("Asn1Schema"), module("FOO"), module("FoO"), module("ASN1SCHEMA")]);
+    assert.deepEqual(code.files.map(f => f.name), ["asn1Schema.ts", "Foo.ts", "Asn1Schema_2.ts", "FOO_2.ts", "FoO_3.ts", "ASN1SCHEMA_3.ts"]);
+    const lower = code.files.map(f => f.name.toLowerCase());
+    assert.equal(new Set(lower).size, lower.length);
+    // The files import each other with the names they have.
+    const last = code.files[5].text;
+    assert.ok(last.includes('import { schema } from "./asn1Schema.js";\n'), last);
+    assert.ok(last.includes(' from "./Foo.js";\n'), last);
+    assert.ok(last.includes(' from "./FOO_2.js";\n'), last);
+
+    // Written by the tool, where the file system may be one of those: every file is there, with its own text.
+    const folder = generated + "-names";
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder);
+    try {
+        for (const name of ["Foo", "Asn1Schema", "FOO"]) writeFileSync(`${folder}/${name === "FOO" ? "Upper" : name}.asn`, module(name));
+        const result = miniber("generate", folder, "--out", folder + "/out");
+        assert.equal(result.code, 0, result.err);
+        assert.equal(result.out, `4 files written in ${folder}/out.\n`);
+        const written = readdirSync(folder + "/out").sort();
+        assert.equal(written.length, 4, written.join(" "));
+        const expected = generateTypeScript(["Asn1Schema", "Foo", "FOO"].map(module));
+        for (const file of expected.files) {
+            assert.equal(readFileSync(`${folder}/out/${file.name}`, "utf8"), file.text, file.name);
+        }
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("the tool says that the files can't be written, and doesn't fall", { skip: notInPackage }, () => {
+    const shop = fileURLToPath(new URL("Schemas/Shop.asn", examples));
+    const folder = generated + "-out";
+    rmSync(folder, { recursive: true, force: true });
+    mkdirSync(folder);
+    try {
+        const file = folder + "/taken";
+        writeFileSync(file, "a file");
+        let result = miniber("generate", shop, "--out", file);
+        assert.equal(result.code, 1);
+        assert.equal(result.err, `--out ${file}: it is a file, not a folder.\n`);
+        // A file on the way to the folder.
+        result = miniber("generate", shop, "--out", file + "/inside");
+        assert.equal(result.code, 1);
+        assert.match(result.err, /^--out .*taken\/inside: the files can't be written \(E[A-Z]+\)\.\n$/);
+        assert.equal(readFileSync(file, "utf8"), "a file");
+
+        // As a program: one line, no stack trace.
+        const program = spawnSync(process.execPath, [tool, "generate", shop, "--out", file], { encoding: "utf8" });
+        assert.equal(program.status, 1);
+        assert.equal(program.stderr, `--out ${file}: it is a file, not a folder.\n`);
+        assert.equal(program.stdout, "");
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("the package is built before it is packed", () => {
+    // npm pack and npm publish take dist as it is, and git doesn't keep it: it is built then.
+    const scripts = JSON.parse(readFileSync(root + "/package.json", "utf8")).scripts;
+    assert.equal(scripts.prepack, scripts.build);
+    assert.equal(scripts.build, "tsc -p tsconfig.json");
 });

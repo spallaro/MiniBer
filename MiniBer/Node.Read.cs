@@ -23,6 +23,11 @@ namespace MiniBer
         private static readonly Encoding StrictUtf32BE = new UTF32Encoding(bigEndian: true, byteOrderMark: false, throwOnInvalidCharacters: true);
 
         /// <summary>
+        /// Throws DecoderFallbackException if the octets are not UTF-8.
+        /// </summary>
+        internal static void CheckUtf8(byte[] octets) => StrictUtf8.GetCharCount(octets);
+
+        /// <summary>
         /// Reads a BOOLEAN (8.2): any non-zero octet is true.
         /// </summary>
         public bool ReadBoolean()

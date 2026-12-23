@@ -318,6 +318,11 @@ namespace MiniBer
             return littleEndian;
         }
 
+        /// <summary>
+        /// The digits of the largest number that MaxOidSubidentifierOctets octets hold (2^448 - 1).
+        /// </summary>
+        internal const int MaxOidArcDigits = 135;
+
         private static byte[] OidContents(string value, bool relative)
         {
             Ensure.NotNull(value, nameof(value));
@@ -330,7 +335,12 @@ namespace MiniBer
                     parts[i].Any(ch => ch < '0' || ch > '9') ||
                     (parts[i].Length > 1 && parts[i][0] == '0'))
                 {
-                    throw new ArgumentException($"Invalid {typeName} \"{value}\".", nameof(value));
+                    throw new ArgumentException($"Invalid {typeName} \"{value.Shortened()}\".", nameof(value));
+                }
+                if (parts[i].Length > MaxOidArcDigits)
+                {
+                    // Before it is read: reading a number takes a time that grows with the square of its digits.
+                    throw new ArgumentException($"{typeName} arc too large (maximum {MaxOidSubidentifierOctets} octets).", nameof(value));
                 }
                 arcs[i] = BigInteger.Parse(parts[i], CultureInfo.InvariantCulture);
             }
@@ -345,7 +355,7 @@ namespace MiniBer
                 // X.660: first arc 0, 1 or 2; under 0 and 1, the second arc is at most 39.
                 if (arcs.Length < 2 || arcs[0] > 2 || (arcs[0] < 2 && arcs[1] > 39))
                 {
-                    throw new ArgumentException($"Invalid {typeName} \"{value}\".", nameof(value));
+                    throw new ArgumentException($"Invalid {typeName} \"{value.Shortened()}\".", nameof(value));
                 }
                 subidentifiers.Add(arcs[0] * 40 + arcs[1]);
                 subidentifiers.AddRange(arcs.Skip(2));

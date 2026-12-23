@@ -491,6 +491,9 @@ namespace MiniBer.Schema
         // Until the modules are resolved: objects and object sets are read then, when their classes
         // are known, from the tokens of the module.
         internal readonly List<Asn1PendingSet> pendingSets = [];
+
+        // Their names: asked for every assignment of the module.
+        internal readonly HashSet<string> pendingSetNames = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Asn1ParameterizedType> parameterized = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Asn1ParameterizedType> parameterizedObjects = new(StringComparer.Ordinal);
         internal readonly Dictionary<string, Asn1ParameterizedType> parameterizedValues = new(StringComparer.Ordinal);

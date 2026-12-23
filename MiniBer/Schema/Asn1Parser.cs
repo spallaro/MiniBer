@@ -301,7 +301,7 @@ namespace MiniBer.Schema
                             // Name { parameters } Type ::= { values }: a parameterized set of values of a
                             // type (X.683), kept and read where it is used.
                             if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
-                                module.parameterized.ContainsKey(first.Text) || module.pendingSets.Any(p => p.Name == first.Text))
+                                module.parameterized.ContainsKey(first.Text) || module.pendingSetNames.Contains(first.Text))
                             {
                                 throw Error($"{first.Text} is defined twice.", first);
                             }
@@ -339,7 +339,7 @@ namespace MiniBer.Schema
                             return;
                         }
                         if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
-                            module.parameterized.ContainsKey(first.Text) || module.pendingSets.Any(p => p.Name == first.Text))
+                            module.parameterized.ContainsKey(first.Text) || module.pendingSetNames.Contains(first.Text))
                         {
                             throw Error($"{first.Text} is defined twice.", first);
                         }
@@ -374,7 +374,7 @@ namespace MiniBer.Schema
                             throw new UnsupportedAssignment($"Information object (set) {first.Text} is not supported: skipped.");
                         }
                         if (module!.types.ContainsKey(first.Text) || module.classes.ContainsKey(first.Text) ||
-                            module.pendingSets.Any(p => p.Name == first.Text))
+                            module.pendingSetNames.Contains(first.Text))
                         {
                             throw Error($"{first.Text} is defined twice.", first);
                         }
@@ -382,6 +382,7 @@ namespace MiniBer.Schema
                         string? governorModule = after == 4 ? Peek(1).Text : null;
                         pos += after + 1;
                         module.pendingSets.Add(new Asn1PendingSet(first.Text, governor, governorModule, pos, first.Line, first.Column));
+                        module.pendingSetNames.Add(first.Text);
                         module.unsupportedNames.Add(first.Text); // not a type either
                         SkipBalanced("{", "}");
                         return;
@@ -397,12 +398,13 @@ namespace MiniBer.Schema
                         }
                         if (close + 2 < tokens.Count && tokens[close + 1].Is("::=") && tokens[close + 2].Is("{") &&
                             !module!.types.ContainsKey(first.Text) && !module.classes.ContainsKey(first.Text) &&
-                            module.pendingSets.All(p => p.Name != first.Text))
+                            !module.pendingSetNames.Contains(first.Text))
                         {
                             module.pendingSets.Add(new Asn1PendingSet(first.Text, Peek(1).Text, null, close + 2, first.Line, first.Column)
                             {
                                 GovernorArguments = pos + 2,
                             });
+                            module.pendingSetNames.Add(first.Text);
                             module.unsupportedNames.Add(first.Text);
                             pos = close + 2;
                             SkipBalanced("{", "}");
@@ -1404,7 +1406,7 @@ namespace MiniBer.Schema
         private void AddType(Asn1Token name, Asn1Type type)
         {
             if (module!.types.ContainsKey(name.Text) || module.classes.ContainsKey(name.Text) ||
-                module.parameterized.ContainsKey(name.Text) || module.pendingSets.Any(p => p.Name == name.Text))
+                module.parameterized.ContainsKey(name.Text) || module.pendingSetNames.Contains(name.Text))
             {
                 throw Error($"Type {name.Text} is defined twice.", name);
             }
@@ -1983,6 +1985,10 @@ namespace MiniBer.Schema
         internal static void NameUnnamed(List<Asn1Component> components)
         {
             bool first = true;
+            // The names taken, and for each name given here the next number to try: found once, not
+            // looked for again among all the components for each one.
+            HashSet<string>? names = null;
+            Dictionary<string, int>? next = null;
             foreach (var c in components)
             {
                 if (c.Name.Length > 0 || c.ComponentsOf != null) continue;
@@ -1991,15 +1997,20 @@ namespace MiniBer.Schema
                     first = false;
                     continue;
                 }
+                names ??= new HashSet<string>(components.Select(x => x.Name), StringComparer.Ordinal);
+                next ??= new Dictionary<string, int>(StringComparer.Ordinal);
                 string typeName = c.Type.ReferenceName ?? c.Type.Kind.ToString();
                 typeName = typeName.Substring(typeName.LastIndexOf('.') + 1);
                 string baseName = char.ToLowerInvariant(typeName[0]) + typeName.Substring(1);
                 string name = baseName;
-                for (int n = 2; components.Any(x => x.Name == name); n++)
+                if (!next.TryGetValue(baseName, out int n)) n = 2;
+                for (; names.Contains(name); n++)
                 {
                     name = baseName + n.ToString(CultureInfo.InvariantCulture);
                 }
+                next[baseName] = n;
                 c.Name = name;
+                names.Add(name);
             }
         }
 

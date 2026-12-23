@@ -154,19 +154,221 @@ namespace MiniBer
                     CheckGeneralizedTime(node, rules);
                     break;
 
+                case UniversalTypes.External:
+                    Constructed(node, rules, "8.18.1");
+                    break;
+
+                case UniversalTypes.EmbeddedPdv:
+                    Constructed(node, rules, "8.17.1");
+                    break;
+
+                case UniversalTypes.CharacterString:
+                    Constructed(node, rules, "8.24.1");
+                    break;
+
+                case UniversalTypes.Time:
+                case UniversalTypes.Date:
+                case UniversalTypes.TimeOfDay:
+                case UniversalTypes.DateTime:
+                case UniversalTypes.Duration:
+                    Primitive(node, rules, "8.26");
+                    CheckTimeText(node, rules, type, node.Contents!);
+                    break;
+
+                case UniversalTypes.OidIri:
+                case UniversalTypes.RelativeOidIri:
+                    Primitive(node, rules, type == UniversalTypes.OidIri ? "8.21.1" : "8.22.1");
+                    CheckIri(node, rules, type);
+                    break;
+
                 default:
                     if (Encoder.IsStringType(type))
                     {
                         CheckString(node, rules, type);
                         CheckCharacters(node, rules, type);
                     }
+                    else
+                    {
+                        Fail(node, rules, $"universal tag number {node.TagNumber} is not assigned (X.680, table 1)");
+                    }
                     break;
             }
         }
 
         /// <summary>
+        /// With DecodeOptions.NoData the data holds identifier and length octets alone: what they say
+        /// by themselves is checked as when the contents are there (the form of the universal types,
+        /// the lengths that are fixed or can't be zero, end-of-contents octets out of place).
+        /// </summary>
+        /// <param name="node">The node: tag, form and length.</param>
+        /// <param name="rules">DER or CER.</param>
+        /// <param name="open">How many indefinite lengths are waiting for their end-of-contents octets.</param>
+        internal static void CheckWithoutContents(Node node, EncodingRules rules, ref int open)
+        {
+            if (node.IndefiniteLength && node.IsConstructed)
+            {
+                open++;
+            }
+            if (node.Class != Classes.Universal)
+            {
+                return;
+            }
+
+            var type = (UniversalTypes)node.TagNumber;
+            switch (type)
+            {
+                case UniversalTypes.Boolean:
+                    Primitive(node, rules, "8.2.1");
+                    if (node.Length != 1)
+                    {
+                        Fail(node, rules, "BOOLEAN must have one contents octet (8.2.1)");
+                    }
+                    break;
+
+                case UniversalTypes.Integer:
+                case UniversalTypes.Enumerated:
+                    Primitive(node, rules, "8.3.1");
+                    if (node.Length == 0)
+                    {
+                        Fail(node, rules, "INTEGER must have at least one contents octet (8.3.1)");
+                    }
+                    break;
+
+                case UniversalTypes.Null:
+                    Primitive(node, rules, "8.8.1");
+                    if (node.Length != 0)
+                    {
+                        Fail(node, rules, "NULL must have no contents (8.8.2)");
+                    }
+                    break;
+
+                case UniversalTypes.ObjectIdentifier:
+                    Primitive(node, rules, "8.19.1");
+                    if (node.Length == 0)
+                    {
+                        node.ReadObjectIdentifier(); // the error of a value without contents
+                    }
+                    break;
+
+                case UniversalTypes.RelativeOid:
+                    Primitive(node, rules, "8.20.1");
+                    if (node.Length == 0)
+                    {
+                        node.ReadRelativeObjectIdentifier();
+                    }
+                    break;
+
+                case UniversalTypes.Real:
+                    Primitive(node, rules, "8.5.1");
+                    break;
+
+                case UniversalTypes.EndOfContents:
+                    // The two octets 00 00 that end an indefinite length; anything else is out of place.
+                    if (node.IsConstructed || node.IndefiniteLength || node.Length != 0 || node.LengthOctetCount != 1 ||
+                        node.IdentifierCount != 1 || open == 0)
+                    {
+                        Fail(node, rules, "end-of-contents octets out of an indefinite-length encoding (8.1.5)");
+                    }
+                    open--;
+                    break;
+
+                case UniversalTypes.Sequence:
+                    Constructed(node, rules, "8.9.1");
+                    break;
+
+                case UniversalTypes.Set:
+                    Constructed(node, rules, "8.11.1");
+                    break;
+
+                case UniversalTypes.External:
+                    Constructed(node, rules, "8.18.1");
+                    break;
+
+                case UniversalTypes.EmbeddedPdv:
+                    Constructed(node, rules, "8.17.1");
+                    break;
+
+                case UniversalTypes.CharacterString:
+                    Constructed(node, rules, "8.24.1");
+                    break;
+
+                case UniversalTypes.Time:
+                case UniversalTypes.Date:
+                case UniversalTypes.TimeOfDay:
+                case UniversalTypes.DateTime:
+                case UniversalTypes.Duration:
+                    Primitive(node, rules, "8.26");
+                    if (node.Length == 0)
+                    {
+                        CheckTimeText(node, rules, type, []);
+                    }
+                    break;
+
+                case UniversalTypes.OidIri:
+                case UniversalTypes.RelativeOidIri:
+                    Primitive(node, rules, type == UniversalTypes.OidIri ? "8.21.1" : "8.22.1");
+                    break;
+
+                default:
+                    if (!Encoder.IsStringType(type))
+                    {
+                        Fail(node, rules, $"universal tag number {node.TagNumber} is not assigned (X.680, table 1)");
+                    }
+                    if (node.IsConstructed)
+                    {
+                        if (rules == EncodingRules.Der)
+                        {
+                            Fail(node, rules, "strings must use the primitive form (10.2)");
+                        }
+                        break; // CER: the segments are not there to be counted
+                    }
+                    if (rules == EncodingRules.Cer && node.Length > CerSegmentSize)
+                    {
+                        Fail(node, rules, "strings longer than 1000 octets must be constructed (9.2)");
+                    }
+                    if (type == UniversalTypes.BitString && node.Length == 0)
+                    {
+                        Fail(node, rules, "BIT STRING must have the unused bits octet (8.6.2)");
+                    }
+                    break;
+            }
+        }
+
+        /// <summary>
+        /// X.690 8.26: TIME, DATE, TIME-OF-DAY, DATE-TIME and DURATION are the characters of their
+        /// value notation, which are visible ones and never none. The value itself is not read.
+        /// </summary>
+        private static void CheckTimeText(Node node, EncodingRules rules, UniversalTypes type, byte[] contents)
+        {
+            bool valid = contents.Length > 0;
+            foreach (byte b in contents)
+            {
+                valid &= b >= 0x21 && b <= 0x7E;
+            }
+            if (!valid)
+            {
+                Fail(node, rules, $"the contents are not a valid {type} (X.690 8.26)");
+            }
+        }
+
+        /// <summary>
+        /// X.690 8.21 and 8.22: OID-IRI and RELATIVE-OID-IRI are UTF-8 text. The value itself is not read.
+        /// </summary>
+        private static void CheckIri(Node node, EncodingRules rules, UniversalTypes type)
+        {
+            try
+            {
+                Node.CheckUtf8(node.Contents!);
+            }
+            catch (System.Text.DecoderFallbackException)
+            {
+                Fail(node, rules, $"the contents are not a valid {type} (X.690 {(type == UniversalTypes.OidIri ? "8.21" : "8.22")})");
+            }
+        }
+
+        /// <summary>
         /// X.690 11.3: a binary REAL uses base 2, no scaling factor, an odd mantissa and the exponent in
-        /// the fewest octets; a decimal one uses the NR3 form (its text is not checked further).
+        /// the fewest octets; a decimal one is written in one way alone (11.3.2).
         /// </summary>
         private static void CheckReal(Node node, EncodingRules rules)
         {
@@ -187,6 +389,10 @@ namespace MiniBer
                 if (first != 0x03)
                 {
                     Fail(node, rules, "a decimal REAL must use the NR3 form (11.3.2)");
+                }
+                if (!IsCanonicalDecimal(c))
+                {
+                    Fail(node, rules, "a decimal REAL must be written as mantissa, \".E\" and exponent, with no digit, sign or space that can be left out (11.3.2)");
                 }
                 node.ReadReal();
                 return;
@@ -220,6 +426,36 @@ namespace MiniBer
             {
                 Fail(node, rules, "the mantissa of a REAL must be odd, without leading zero octets (11.3.1)");
             }
+        }
+
+        /// <summary>
+        /// X.690 11.3.2: after the first octet, [-] digits ".E" exponent. The mantissa has no leading
+        /// zeros and doesn't end with 0 (zero is a REAL without contents); the exponent is "+0", or
+        /// [-] digits without leading zeros.
+        /// </summary>
+        private static bool IsCanonicalDecimal(byte[] c)
+        {
+            int pos = 1;
+            if (pos < c.Length && c[pos] == '-') pos++;
+            int mantissa = pos;
+            while (pos < c.Length && c[pos] >= '0' && c[pos] <= '9') pos++;
+            if (pos == mantissa || c[mantissa] == '0' || c[pos - 1] == '0')
+            {
+                return false;
+            }
+            if (pos + 1 >= c.Length || c[pos] != '.' || c[pos + 1] != 'E')
+            {
+                return false;
+            }
+            pos += 2;
+            if (c.Length - pos == 2 && c[pos] == '+' && c[pos + 1] == '0')
+            {
+                return true;
+            }
+            if (pos < c.Length && c[pos] == '-') pos++;
+            int exponent = pos;
+            while (pos < c.Length && c[pos] >= '0' && c[pos] <= '9') pos++;
+            return pos == c.Length && pos > exponent && c[exponent] != '0';
         }
 
         private static void CheckInteger(Node node, EncodingRules rules)
@@ -299,6 +535,12 @@ namespace MiniBer
             if (total <= CerSegmentSize)
             {
                 Fail(node, rules, "strings of up to 1000 octets must be primitive (9.2)");
+            }
+            var last = segments[segments.Count - 1];
+            if (last.Length == (bitString ? 1 : 0))
+            {
+                // The same value without this segment is the one way to write it.
+                Fail(last, rules, "the last segment must not be empty (9.2)");
             }
         }
 

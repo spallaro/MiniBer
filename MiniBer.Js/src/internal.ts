@@ -56,6 +56,52 @@ export function forMessage(text: string): string {
     return ret;
 }
 
+/**
+ * A copy of bytes, or of a part of them: a Uint8Array with memory of its own. Not data.slice(): the
+ * slice of a Node Buffer, which is a Uint8Array, is a view of the same memory, and what
+ * Uint8Array.prototype.slice gives for one is another Buffer.
+ */
+export function copyBytes(data: Uint8Array, start?: number, end?: number): Uint8Array {
+    const part = Uint8Array.prototype.subarray.call(data, start, end);
+    const copy = new Uint8Array(part.length);
+    copy.set(part);
+    return copy;
+}
+
+/**
+ * A text that came from outside, as an error message holds it: its first 64 characters, then "..."
+ * if there are more (63, when the 64th is the first half of a surrogate pair). A message is never
+ * as long as the data that caused it.
+ */
+export function shortened(text: string, max = 64): string {
+    if (text.length <= max) {
+        return text;
+    }
+    const last = text.charCodeAt(max - 1);
+    return text.substring(0, last >= 0xd800 && last <= 0xdbff ? max - 1 : max) + "...";
+}
+
+/** Adds items to an array one by one: they can be more than the arguments a function takes. */
+export function pushAll<T>(target: T[], items: Iterable<T>): void {
+    for (const item of items) target.push(item);
+}
+
+const limitErrors = new WeakSet<object>();
+
+/**
+ * Marks an error as one of data beyond a limit of the call (nesting depth, number of nodes): not
+ * something to take as contents that are not nodes.
+ */
+export function limitError<T extends object>(error: T): T {
+    limitErrors.add(error);
+    return error;
+}
+
+/** Whether the error is of data beyond a limit of the call. */
+export function isLimitError(error: unknown): boolean {
+    return typeof error === "object" && error !== null && limitErrors.has(error);
+}
+
 /** Whether two arrays have the same bytes. */
 export function sameBytes(a: Uint8Array, b: ArrayLike<number>): boolean {
     if (a.length !== b.length) return false;

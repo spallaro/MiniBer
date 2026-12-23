@@ -79,15 +79,23 @@ function generate(args, out, err) {
         if (isFolder) {
             const names = readdirSync(source).filter(name => /\.asn1?$/i.test(name)).sort();
             if (names.length === 0) throw new Refusal(`${source}: no .asn or .asn1 files.`);
-            files.push(...names.map(name => join(source, name)));
+            for (const name of names) files.push(join(source, name));
         } else {
             files.push(source);
         }
     }
 
+    const texts = files.map(file => {
+        try {
+            return readFileSync(file, "utf8");
+        } catch (ex) {
+            if (!(ex instanceof Error) || typeof ex.code !== "string") throw ex;
+            throw new Refusal(`${file}: it can't be read (${ex.code}).`);
+        }
+    });
     let code;
     try {
-        code = generateTypeScript(files.map(file => readFileSync(file, "utf8")), options);
+        code = generateTypeScript(texts, options);
     } catch (ex) {
         if (!(ex instanceof Asn1SchemaError)) throw ex;
         throw new Refusal(`error: ${ex.message}`);
@@ -95,9 +103,22 @@ function generate(args, out, err) {
     for (const warning of code.warnings) {
         err(`warning: ${warning}\n`);
     }
-    mkdirSync(folder, { recursive: true });
-    for (const file of code.files) {
-        writeFileSync(join(folder, file.name), file.text);
+    let isFile = false;
+    try {
+        isFile = !statSync(folder).isDirectory();
+    } catch {
+        // Not there: it is created.
+    }
+    if (isFile) throw new Refusal(`--out ${folder}: it is a file, not a folder.`);
+    try {
+        mkdirSync(folder, { recursive: true });
+        for (const file of code.files) {
+            writeFileSync(join(folder, file.name), file.text);
+        }
+    } catch (ex) {
+        // What the file system refuses: a part of the path that is a file, no permission, no room.
+        if (!(ex instanceof Error) || typeof ex.code !== "string") throw ex;
+        throw new Refusal(`--out ${folder}: the files can't be written (${ex.code}).`);
     }
     out(`${code.files.length} files written in ${folder}.\n`);
 }

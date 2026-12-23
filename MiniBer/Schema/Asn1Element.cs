@@ -105,6 +105,9 @@ namespace MiniBer.Schema
         // The type of the contents constraint, when it depends on another component of the SEQUENCE.
         internal Asn1Type? containedType;
 
+        // The nesting level, in the data, of the node the value was read from (inside its explicit tags).
+        internal int depth = 1;
+
         /// <summary>
         /// Components of an extensible SEQUENCE or SET that the schema doesn't know (later versions), as nodes.
         /// </summary>
@@ -170,6 +173,35 @@ namespace MiniBer.Schema
         }
 
         public bool Boolean => As<bool>(Asn1TypeKind.Boolean);
+
+        /// <summary>
+        /// The characters an INTEGER can have as JSON or XML, written or read: its digits, and the
+        /// minus sign of a negative one.
+        /// </summary>
+        internal const int MaxIntegerDigits = 4096;
+
+        // No number of more octets is that short (256^1701 > 10^4096).
+        private const int MaxIntegerTextOctets = 1702;
+
+        /// <summary>
+        /// The INTEGER or ENUMERATED as decimal digits, for JSON and XML. Writing the digits of a number
+        /// takes a time that grows with the square of its length: a number that the readers would not
+        /// take back is an error of the data, found before writing it.
+        /// </summary>
+        /// <exception cref="Asn1ParseException">The number takes more than 4096 characters.</exception>
+        internal string IntegerText()
+        {
+            var value = Integer;
+            if (value.ToByteArray().Length <= MaxIntegerTextOctets)
+            {
+                string text = value.ToString(CultureInfo.InvariantCulture);
+                if (text.Length <= MaxIntegerDigits)
+                {
+                    return text;
+                }
+            }
+            throw new Asn1ParseException($"{Name}: the integer is too long to be written as text (more than {MaxIntegerDigits} characters).");
+        }
 
         public BigInteger Integer => Read().Value is BigInteger b
             ? b

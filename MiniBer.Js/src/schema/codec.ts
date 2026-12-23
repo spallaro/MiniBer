@@ -9,13 +9,15 @@ import type { DecodeSettings } from "../decoder.js";
 import { compareEncodings, compareTags, encode as encodeNodes } from "../encoder.js";
 import { Asn1ParseError } from "../errors.js";
 import { Asn1SchemaError } from "./errors.js";
-import { sameBytes } from "../internal.js";
+import { INT32_MAX, DEFAULT_MAX_DEPTH, copyBytes, isLimitError, limitError, pushAll, sameBytes, shortened } from "../internal.js";
 import { Node, integerContents } from "../node.js";
 import { checkContents, rulesFromOptions } from "../strictRules.js";
+import { readNodes } from "../tlvReader.js";
 import { Tag } from "../tag.js";
 import { Asn1Time } from "../time.js";
 import { DecodeOptions, EncodingRules, UniversalTypes, enumName } from "../types.js";
 import { Answer, Asn1Constraint, Context, parseConstraint, valueOf } from "./constraint.js";
+import type { Contained } from "./constraint.js";
 import { Asn1Choice, Asn1Element, Asn1Fields } from "./element.js";
 import {
     Asn1AtReference, Asn1ClassField, Asn1Component, Asn1FieldKind, Asn1Module, Asn1TagMode, Asn1Type, Asn1TypeKind,
@@ -98,6 +100,13 @@ function testConstraintsOf(schema: Asn1Schema, type: Asn1Type, value: unknown, c
     if (context.depth > 50) {
         return Answer.Unknown; // types that contain each other
     }
+    // The same type can be included many times over, by the types that include it: the answer for a
+    // value is found once in a test. One that is being found is not known yet.
+    const known = context.known(type, value);
+    if (known !== undefined) {
+        return known;
+    }
+    context.remember(type, value, Answer.Unknown);
     context.depth++;
     let result = Answer.Yes;
     let t: Asn1Type | null = type;
@@ -105,15 +114,42 @@ function testConstraintsOf(schema: Asn1Schema, type: Asn1Type, value: unknown, c
         if (t.constraint !== null) {
             const answer = constraintOf(schema, t).test(value, false, context);
             if (answer === Answer.No) {
-                context.depth--;
-                return answer;
+                result = answer;
+                break;
             }
             if (answer === Answer.Unknown) result = answer;
         }
         t = t.kind === Asn1TypeKind.Reference ? t.target : null;
     }
     context.depth--;
+    context.remember(type, value, result);
     return result;
+}
+
+/**
+ * A constraint that includes the type it is written for, as in D ::= INTEGER (D), says nothing
+ * about its values: an error when the modules are read. The type can be named in the constraint by
+ * another name too (D ::= INTEGER (E) with E ::= D). Two types that include each other, each in
+ * its own constraint, are not an error: their constraints are not decided.
+ * @internal
+ */
+export function checkContainedSubtypes(schema: Asn1Schema, types: Iterable<Asn1Type>): void {
+    for (const type of types) {
+        const included: Contained[] = [];
+        constraintOf(schema, type).addContained?.(included);
+        for (const contained of included) {
+            // Through the references, to the type the name stands for.
+            let named = findTypeFrom(schema, contained.typeName, contained.module);
+            for (let guard = 0; named !== null && guard < 1000; guard++) {
+                if (named === type) {
+                    throw new Asn1SchemaError(
+                        `The constraint ${shortened(type.constraint!)} includes the type it is written for.`,
+                        type.module.name, type.line, type.column);
+                }
+                named = named.kind === Asn1TypeKind.Reference ? named.target : null;
+            }
+        }
+    }
 }
 
 // ---------------------------------------------------------------
@@ -321,16 +357,20 @@ function tagKey(tag: Tag): number {
 }
 
 /** Tags a value of the type can start with; null means any tag (ANY, open types, unresolved). */
-function firstTags(type: Asn1Type | null, depth = 0): Set<number> | null {
-    if (type === null || depth > 100) return null;
+function firstTags(type: Asn1Type | null, depth: number): Set<number> | null {
+    // Through the references, to the type that has a tag or says what it is.
+    for (let guard = 0; type !== null && type.tag === null && type.kind === Asn1TypeKind.Reference; guard++) {
+        if (guard > 1000) return null;
+        type = type.target;
+    }
+    if (type === null || depth > 200) return null;
     if (type.tag !== null) return new Set([tagKey(type.tag)]);
     switch (type.kind) {
-        case Asn1TypeKind.Reference:
-            return firstTags(type.target, depth + 1);
         case Asn1TypeKind.Choice: {
             const all = new Set<number>();
             for (const c of type.components) {
-                const tags = firstTags(c.type, depth + 1);
+                // Found once for each type: an alternative can be the type of many others.
+                const tags = cachedFirstTags(c.type, depth + 1);
                 if (tags === null) return null;
                 for (const tag of tags) all.add(tag);
             }
@@ -347,13 +387,18 @@ function firstTags(type: Asn1Type | null, depth = 0): Set<number> | null {
 const anyTag = Symbol("any tag");
 
 /** firstTags, computed once per type: decoding asks it for every component of every value. */
-function canStart(type: Asn1Type, node: Node): boolean {
+function cachedFirstTags(type: Asn1Type, depth = 0): Set<number> | null {
     let cached = type.firstTagsCache;
     if (cached === null) {
-        cached = firstTags(type) ?? anyTag;
+        cached = firstTags(type, depth) ?? anyTag;
         type.firstTagsCache = cached;
     }
-    return cached === anyTag || (cached as Set<number>).has(tagKey(node.tag));
+    return cached === anyTag ? null : cached as Set<number>;
+}
+
+function canStart(type: Asn1Type, node: Node): boolean {
+    const tags = cachedFirstTags(type);
+    return tags === null || tags.has(tagKey(node.tag));
 }
 
 type DefaultValue = boolean | bigint | string | Uint8Array | BitString | null;
@@ -379,9 +424,65 @@ function defaultNodeOf(c: Asn1Component): Node | null {
 }
 
 function sameEncoding(a: Node, b: Node): boolean {
-    const x = encodeNodes(a, EncodingRules.Der);
-    const y = encodeNodes(b, EncodingRules.Der);
-    return x.length === y.length && x.every((byte, i) => byte === y[i]);
+    return sameBytes(encodeNodes(a, EncodingRules.Der), encodeNodes(b, EncodingRules.Der));
+}
+
+/**
+ * The DEFAULT of a UTCTime or GeneralizedTime component, as the time it is: the same time can be
+ * written in more than one way. Null for the other types, and for a text that is not a time.
+ */
+function defaultTimeOf(c: Asn1Component): Asn1Time | null {
+    const definition = c.type.resolve();
+    if (definition?.kind !== Asn1TypeKind.Time || c.defaultValue?.kind !== Asn1ValueKind.String) {
+        return null;
+    }
+    return timeOf(definition, c.defaultValue.text);
+}
+
+function timeOf(definition: Asn1Type, text: string): Asn1Time | null {
+    if (definition.universalType !== UniversalTypes.UtcTime && definition.universalType !== UniversalTypes.GeneralizedTime) {
+        return null;
+    }
+    try {
+        const node = Node.create(Tag.universal(definition.universalType), Node.string(UniversalTypes.VisibleString, text).contents!);
+        return definition.universalType === UniversalTypes.UtcTime ? node.readUtcTime() : node.readGeneralizedTime();
+    } catch (ex) {
+        if (!(ex instanceof RangeError || ex instanceof TypeError || ex instanceof Asn1ParseError)) throw ex;
+        return null;
+    }
+}
+
+/**
+ * X.690 11.5: true if a value is the DEFAULT of its component, whatever the type: the two are
+ * written in the same way, or are the same time.
+ * @param node The value, with its tags.
+ * @param time The value, if it is a time.
+ */
+function isTheDefault(c: Asn1Component, node: Node, time: Asn1Time | null): boolean {
+    const sameAs = defaultNodeOf(c);
+    if (sameAs !== null && sameEncoding(sameAs, node)) {
+        return true;
+    }
+    const written = time !== null ? defaultTimeOf(c) : null;
+    return written !== null && time!.unixTicks === written.unixTicks;
+}
+
+/** The time a value given for a UTCTime or GeneralizedTime is, to compare with the DEFAULT. */
+function timeGiven(definition: Asn1Type | null, value: unknown): Asn1Time | null {
+    if (definition?.kind !== Asn1TypeKind.Time) {
+        return null;
+    }
+    if (value instanceof Asn1Element) value = value.value;
+    if (value instanceof Asn1Time) return value;
+    if (value instanceof Date) {
+        try {
+            return Asn1Time.fromDate(value);
+        } catch (ex) {
+            if (!(ex instanceof RangeError || ex instanceof TypeError)) throw ex;
+            return null;
+        }
+    }
+    return typeof value === "string" ? timeOf(definition, value) : null;
 }
 
 const notAValue = Symbol("not a value");
@@ -438,9 +539,21 @@ function defaultInput(position: Asn1Type, value: Asn1Value, depth: number): unkn
             return alternative === undefined || chosen === notAValue ? notAValue : new Asn1Choice(alternative.name, chosen);
         }
         default: {
-            if (t.kind === Asn1TypeKind.ObjectIdentifier && value.objectIdentifier === null) {
+            if (t.kind === Asn1TypeKind.Time && value.kind === Asn1ValueKind.String) {
+                return value.text; // as written
+            }
+            if (t.kind === Asn1TypeKind.RelativeOid && value.objectIdentifier !== null) {
+                return value.objectIdentifier;
+            }
+            if (t.kind === Asn1TypeKind.OctetString && value.kind === Asn1ValueKind.BinaryString && value.text.length % 8 === 0) {
+                const octets = new Uint8Array(value.text.length / 8);
+                for (let i = 0; i < octets.length; i++) octets[i] = Number.parseInt(value.text.substring(i * 8, i * 8 + 8), 2);
+                return octets;
+            }
+            if ((t.kind === Asn1TypeKind.ObjectIdentifier || t.kind === Asn1TypeKind.RelativeOid) && value.objectIdentifier === null) {
                 // Inside another value: the numbers alone.
-                return value.kind === Asn1ValueKind.Braces && value.elements.length >= 2 && value.elements.every(e => e.number !== null)
+                return value.kind === Asn1ValueKind.Braces && value.elements.length >= (t.kind === Asn1TypeKind.RelativeOid ? 1 : 2) &&
+                    value.elements.every(e => e.number !== null)
                     ? value.elements.map(e => e.number!.toString()).join(".")
                     : notAValue;
             }
@@ -510,7 +623,7 @@ function defaultValueOf(type: Asn1Type | null, value: Asn1Value): { value: Defau
                     if (bit === undefined || bit.number < 0n || bit.number > maxDefaultBit) return plain(null);
                     positions.push(Number(bit.number));
                 }
-                const last = Math.max(...positions);
+                const last = positions.reduce((most, position) => Math.max(most, position), -Infinity);
                 const named = new Uint8Array(positions.length === 0 ? 0 : (last >> 3) + 1);
                 for (const position of positions) {
                     named[position >> 3]! |= 0x80 >> (position % 8);
@@ -634,6 +747,15 @@ interface DecodeFrame {
 export class SchemaDecoder {
     private containedDepth = 0;
 
+    // The limits of the call, and the nodes read so far: they hold for the nodes read from the
+    // contents of a string as well.
+    /** @internal */ _maxDepth = DEFAULT_MAX_DEPTH;
+    /** @internal */ _maxNodes = INT32_MAX;
+    /** @internal */ readonly _counter = { count: 0 };
+
+    // The nesting level of the node given to decode: 1 for the outermost.
+    private depth = 1;
+
     // The SEQUENCE and SET values being decoded, the innermost last, each with the components decoded so far.
     private readonly frames: DecodeFrame[] = [];
 
@@ -685,13 +807,20 @@ export class SchemaDecoder {
             const options = this.strict === EncodingRules.Der ? DecodeOptions.RequireDer
                 : this.strict === EncodingRules.Cer ? DecodeOptions.RequireCer
                 : DecodeOptions.None;
-            const nodes = decodeNodes(contents, options);
+            // The nodes in the contents are one level inside the string, and count with the others.
+            const nodes = readNodes(contents, 0, contents.length, 0, options, this._maxDepth, this._maxNodes,
+                element._depth + 1, this._counter);
             if (nodes.length !== 1) {
                 throw decodeError(path, `the contents must be one value of ${type}, found ${nodes.length}`, element.node);
             }
+            this.depth = element._depth + 1;
             mutable(element).definedValue = this.decode(type, nodes.get(0)!, element.name, path);
         } catch (ex) {
             if (!(ex instanceof Asn1ParseError)) throw ex;
+            if (isLimitError(ex)) {
+                // Beyond the limits of the call: an error of the data in every mode.
+                throw ex.message.startsWith(path) ? ex : limitError(new Asn1ParseError(`${path}: ${ex.message}`, { cause: ex }));
+            }
             if (!this.checkConstraints) {
                 mutable(element).definedValue = null;
             } else if (ex.message.startsWith(path)) {
@@ -778,9 +907,10 @@ export class SchemaDecoder {
             return;
         }
         try {
+            this.depth = element._depth;
             mutable(element).definedValue = this.decode(type, value, element.name, path);
         } catch (ex) {
-            if (!(ex instanceof Asn1ParseError) || this.checkConstraints) throw ex;
+            if (!(ex instanceof Asn1ParseError) || this.checkConstraints || isLimitError(ex)) throw ex;
             mutable(element).definedValue = null;
         }
     }
@@ -789,6 +919,7 @@ export class SchemaDecoder {
         // Tags of the position and of the references behind it, outermost first.
         let t: Asn1Type | null = position;
         let n = node;
+        let level = this.depth; // of n: one more at every explicit tag
         let matched = false; // the outermost tag of the next level was replaced by an implicit tag
         let ranges: Asn1Type[] | null = null; // value ranges written at the position or at a reference behind it
         let constrained: Asn1Type[] | null = null; // the same, for DecodeOptions.CheckConstraints
@@ -816,6 +947,7 @@ export class SchemaDecoder {
                         throw decodeError(path, `the explicit tag ${tag} must hold exactly one value`, n);
                     }
                     n = n.nodes.get(0)!;
+                    level++;
                     matched = false;
                 } else {
                     matched = true;
@@ -826,6 +958,7 @@ export class SchemaDecoder {
         }
         const definition = t;
         const element = new Asn1Element(name, position, definition, node);
+        element._depth = level;
         if (definition.kind === Asn1TypeKind.Choice) {
             this.decodeChoice(element, definition, n, path);
             this.checkAgainstConstraints(constrained, element, path, n);
@@ -927,6 +1060,7 @@ export class SchemaDecoder {
         for (const c of t.components) {
             if (canStart(c.type, n)) {
                 mutable(element).choice = c.name;
+                this.depth = element._depth; // the alternative is the same node
                 mutable(element).chosen = this.decode(c.type, n, c.name, `${path}.${c.name}`);
                 return;
             }
@@ -964,6 +1098,7 @@ export class SchemaDecoder {
                 unknown.push(children[i++]!);
             }
             if (i < children.length && canStart(c.type, children[i]!)) {
+                this.depth = element._depth + 1;
                 const field = this.decode(c.type, children[i]!, c.name, `${path}.${c.name}`);
                 this.checkNotDefault(c, field, path, children[i]!);
                 fields.push(field);
@@ -1009,6 +1144,7 @@ export class SchemaDecoder {
                 unknown.push(child);
                 continue;
             }
+            this.depth = element._depth + 1;
             const field = this.decode(c.type, child, c.name, `${path}.${c.name}`);
             this.checkNotDefault(c, field, path, child);
             found.set(c, field);
@@ -1031,7 +1167,7 @@ export class SchemaDecoder {
             else if (!c.canBeAbsent) throw decodeError(path, `component ${c.name} (${c.type}) is missing`, n);
         }
         decoded.length = 0;
-        decoded.push(...fields); // with the DEFAULT values, in the order of the definition
+        pushAll(decoded, fields); // with the DEFAULT values, in the order of the definition
         mutable(element).fields = fields;
         mutable(element).unknownExtensions = unknown;
         this.resolveDefinedBy(fields, path);
@@ -1043,6 +1179,7 @@ export class SchemaDecoder {
         const itemName = t.elementName ?? t.elementType?.name ?? t.elementType?.referenceName ?? "item";
         const items: Asn1Element[] = [];
         for (let i = 0; i < children.length; i++) {
+            this.depth = element._depth + 1;
             items.push(this.decode(t.elementType!, children[i]!, itemName, `${path}[${i}]`));
         }
         // X.690 11.6: DER and CER put SET OF components in the order of their encodings.
@@ -1062,9 +1199,8 @@ export class SchemaDecoder {
     private checkNotDefault(c: Asn1Component, field: Asn1Element, path: string, node: Node): void {
         if (this.strict === null || c.defaultValue === null) return;
         const definition = c.type.resolve();
-        const sameAs = isStructuredDefault(definition) ? defaultNodeOf(c) : null;
         if (sameValue(defaultValueOf(definition, c.defaultValue).value, field.value, hasNamedBits(c.type)) ||
-            (sameAs !== null && sameEncoding(sameAs, node))) {
+            isTheDefault(c, node, field.value instanceof Asn1Time ? field.value : null)) {
             throw decodeError(`${path}.${c.name}`,
                 `Not valid ${rulesName(this.strict)}: a value equal to the DEFAULT must not be encoded (11.5)`, node);
         }
@@ -1091,6 +1227,7 @@ export class SchemaDecoder {
                 ? (table as ReadonlyMap<string, Asn1Type>).get(key)
                 : Object.hasOwn(table, key) ? (table as Record<string, Asn1Type>)[key] : undefined;
             if (type !== undefined) {
+                this.depth = field._depth;
                 mutable(field).definedValue = this.decode(type, value, field.name, `${path}.${field.name}`);
             }
         }
@@ -1269,7 +1406,7 @@ function toInteger(t: Asn1Type, value: unknown, path: string): bigint {
     if (typeof value === "string") {
         const named = t.namedNumbers.find(n => n.name === value);
         if (named === undefined) {
-            throw new RangeError(`${path}: ${value} is not a named number of ${t}.`);
+            throw new RangeError(`${path}: ${shortened(value)} is not a named number of ${t}.`);
         }
         return named.number;
     }
@@ -1288,12 +1425,12 @@ function toBitString(t: Asn1Type, value: unknown, path: string): BitString {
         const positions = (value as string[]).map(name => {
             const named = t.namedNumbers.find(n => n.name === name);
             if (named === undefined || named.number < 0n || named.number > 0x7fffffffn) {
-                throw new RangeError(`${path}: ${name} is not a named bit of ${t}.`);
+                throw new RangeError(`${path}: ${shortened(String(name))} is not a named bit of ${t}.`);
             }
             return Number(named.number);
         });
         if (positions.length === 0) return new BitString(new Uint8Array(0), 0);
-        const length = Math.max(...positions) + 1;
+        const length = positions.reduce((most, position) => Math.max(most, position), -1) + 1;
         const data = new Uint8Array((length + 7) >> 3);
         for (const p of positions) data[p >> 3]! |= 0x80 >> (p % 8);
         return new BitString(data, data.length * 8 - length);
@@ -1311,7 +1448,7 @@ function withoutTrailingZeroBits(t: Asn1Type, position: Asn1Type, bits: BitStrin
     let length = bits.length;
     while (length > 0 && !bits.get(length - 1)) length--;
     if (length === bits.length) return bits;
-    const data = bits.bytes.slice(0, (length + 7) >> 3);
+    const data = copyBytes(bits.bytes, 0, (length + 7) >> 3);
     const unused = data.length * 8 - length;
     if (data.length > 0) data[data.length - 1]! &= (0xff << unused) & 0xff;
     return new BitString(data, unused);
@@ -1418,6 +1555,10 @@ export class SchemaEncoder {
         if (value instanceof Asn1Element) {
             value = fromElement(value);
         }
+        return this.bodyOf(t, position, value, path);
+    }
+
+    private bodyOf(t: Asn1Type, position: Asn1Type, value: unknown, path: string): Node {
         if (value === undefined) {
             value = null;
         }
@@ -1515,7 +1656,7 @@ export class SchemaEncoder {
                 const name = componentName(t, alternative) ?? alternative;
                 const c = t.components.find(x => x.name === name);
                 if (c === undefined) {
-                    throw new RangeError(`${path}: ${alternative} is not an alternative of ${t}.`);
+                    throw new RangeError(`${path}: ${shortened(alternative)} is not an alternative of ${t}.`);
                 }
                 return this.build(c.type, chosen, `${path}.${c.name}`);
             }
@@ -1538,7 +1679,7 @@ export class SchemaEncoder {
         for (const [key, given] of pairs) {
             const name = componentName(t, key);
             if (name === null) {
-                throw new RangeError(`${path}: ${key} is not a component of ${t}.`);
+                throw new RangeError(`${path}: ${shortened(key)} is not a component of ${t}.`);
             }
             values.set(name, given);
         }
@@ -1550,7 +1691,7 @@ export class SchemaEncoder {
             this.building.pop();
         }
         if (value instanceof Asn1Fields) {
-            nodes.push(...value.unknownExtensions);
+            pushAll(nodes, value.unknownExtensions);
         }
         return t.kind === Asn1TypeKind.Set ? Node.set(nodes) : Node.sequence(nodes);
     }
@@ -1569,8 +1710,7 @@ export class SchemaEncoder {
                 continue;
             }
             const built = this.build(c.type, this.withTable(c, v, `${path}.${c.name}`), `${path}.${c.name}`);
-            const sameAs = c.defaultValue !== null && isStructuredDefault(definition) ? defaultNodeOf(c) : null;
-            if (sameAs !== null && sameEncoding(sameAs, built)) {
+            if (c.defaultValue !== null && isTheDefault(c, built, timeGiven(definition, v))) {
                 continue;
             }
             nodes.push(built);
@@ -1652,13 +1792,24 @@ export function decodeData(schema: Asn1Schema, data: Uint8Array | null | undefin
     const resolved = typeOf(schema, type);
     const all = settingsOf(settings);
     // The schema reads the nodes it needs at once: reading them later would only move the errors.
-    const nodes = decodeNodes(data, { ...all, options: (all.options ?? DecodeOptions.None) & ~DecodeOptions.Lazy });
+    const options = (all.options ?? DecodeOptions.None) & ~DecodeOptions.Lazy;
+    const maxDepth = all.maxDepth ?? DEFAULT_MAX_DEPTH;
+    const maxNodes = all.maxNodes ?? INT32_MAX;
+    const counter = { count: 0 };
+    const nodes = readNodes(data, 0, data?.length ?? 0, 0, options, maxDepth, maxNodes, 1, counter);
     if (nodes.length !== 1) {
         throw new Asn1ParseError(nodes.length === 0
             ? "No value in the data."
             : `The data holds ${nodes.length} values, one expected (offset ${nodes.get(1)!.offset}).`);
     }
-    return decodeNode(schema, nodes.get(0)!, resolved, all);
+    // The limits hold for what is read later from the contents of a string too (CONTAINING).
+    const name = resolved.name ?? resolved.toString();
+    const decoder = new SchemaDecoder(schema, rulesFromOptions(options), all.definedBy ?? null,
+        (options & DecodeOptions.CheckConstraints) !== 0);
+    decoder._maxDepth = maxDepth;
+    decoder._maxNodes = maxNodes;
+    decoder._counter.count = counter.count;
+    return decoder.decode(resolved, nodes.get(0)!, name, name);
 }
 
 /** @internal */

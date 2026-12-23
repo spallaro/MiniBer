@@ -5,6 +5,7 @@
  */
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -468,6 +469,185 @@ test("the page is published with the library beside it", { skip }, async () => {
         assert.equal(names.some(name => name.endsWith(".d.ts")), false);
         for (const name of ["index.js", "node.js", join("schema", "schema.js")]) {
             assert.deepEqual(readFileSync(join(folder, "site", "lib", name)), readFileSync(new URL("../dist/" + name.replace("\\", "/"), import.meta.url)));
+        }
+    } finally {
+        rmSync(folder, { recursive: true, force: true });
+    }
+});
+
+test("names of files and text of modules stay in the comments they are written in", { skip }, () => {
+    // What ends a line for TypeScript, and what may for something else that reads the file.
+    const breaks = ["\n", "\r", "\u2028", "\u2029", "\u0085", "\u000b", "\u000c", "\u0000", "\u001b", "\u007f", "\u009f"];
+    const document = sampleDocument();
+    document.setData(bytes(explorer.sample.hex), "binary");
+    for (const end of breaks) {
+        const hostile = `x${end}process.exit(7);//`;
+        assert.equal(explorer.inComment(hostile), "x process.exit(7);//");
+
+        // The name of the file of the data: in a comment, and in a string of the program.
+        const example = document.example("Demo.Signed", `${hostile}.der`, rules.Ber);
+        const lines = example.split(/\r\n|[\n\r\u2028\u2029\u0085\u000b\u000c]/);
+        assert.equal(lines[0], "// A program that reads x process.exit(7);//.der as Demo.Signed, with the types of the TypeScript tab.");
+        assert.equal(lines.some(line => line.startsWith("process.exit")), false, JSON.stringify(end));
+        assert.equal(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(example), false, JSON.stringify(end));
+        const read = /^const data: Uint8Array = readFileSync\((".*")\);$/m.exec(example);
+        assert.equal(JSON.parse(read[1]), `${hostile}.der`);
+    }
+
+    // The text of a module comes back in the warnings of the generator.
+    for (const end of ["\u2028", "\u2029", "\u0085", "\u000b"]) {
+        const hostile = new explorer.ExplorerDocument(miniber);
+        // An object that is not written as its class says: the warning says what was found, a string.
+        hostile.addModule(`a${end}b.asn`, "Hostile DEFINITIONS ::= BEGIN T ::= NULL C ::= CLASS { &a UTF8String } WITH SYNTAX { A &a }\n" +
+            `c C ::= { "a${end}process.exit(7);//" } END`);
+        hostile.setData(bytes("05 00"), "binary");
+        const types = hostile.typeScript(null);
+        const warning = types.split("\n")[0];
+        assert.match(warning, /^\/\/ Warning: .*Information object c is not supported \(Expected A, found "a process\.exit\(7\);\/\/"\./);
+        assert.equal(types.split(/[\n\r\u2028\u2029\u0085\u000b\u000c]/).some(line => /^\s*process\.exit/.test(line)), false);
+        assert.equal(/[\u2028\u2029\u0085\u000b]/.test(types), false);
+        const example = hostile.example("Hostile.T", null, rules.Ber);
+        assert.equal(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f\u2028\u2029]/.test(example), false);
+    }
+});
+
+test("the names of the modules are single arguments of the suggested command, or are not in it", { skip }, () => {
+    const { commandArgument } = explorer;
+    // Letters, digits, "_", "." and "-": as they are.
+    assert.equal(commandArgument("Rfc5280-2008.asn1"), "Rfc5280-2008.asn1");
+    assert.equal(commandArgument("--out.asn"), "./--out.asn");
+    // Nothing a shell reads between double quotes: one argument in sh, PowerShell and the command prompt.
+    assert.equal(commandArgument("my module (1).asn"), '"my module (1).asn"');
+    assert.equal(commandArgument("a&calc;b|c.asn"), '"a&calc;b|c.asn"');
+    assert.equal(commandArgument("it's.asn"), '"it\'s.asn"');
+    // $ and ` are read between double quotes, not between single ones. This name is one argument
+    // that nothing is read in: without the quotes, sh would run curl.
+    assert.equal(commandArgument("a.asn;curl${IFS}x;.asn"), "'a.asn;curl${IFS}x;.asn'");
+    assert.equal(commandArgument("a`id`$(id).asn"), "'a`id`$(id).asn'");
+    assert.equal(commandArgument("C:\\modules\\a b.asn"), "'C:\\modules\\a b.asn'");
+    // No way to write these that every shell leaves alone: they are not written.
+    for (const name of ["a$(id)&calc.asn", "a'$(id)'.asn", 'a"$(id)".asn', "a%PATH%.asn", "a$b|c.asn", "a\u2019;calc;\u2018$.asn", "a\u201d;calc.asn",
+        "a\nb.asn", "a\u2028b.asn", "a\u0085b.asn", "a\u0000b.asn", ""]) {
+        assert.equal(commandArgument(name), null, JSON.stringify(name));
+    }
+
+    const document = sampleDocument();
+    document.addModule("a.asn;curl${IFS}x;.asn", "N DEFINITIONS ::= BEGIN Count ::= INTEGER END");
+    document.addModule("two words.asn", "O DEFINITIONS ::= BEGIN Other ::= NULL END");
+    document.addModule("a'$(id)'\u2028.asn", "P DEFINITIONS ::= BEGIN Last ::= NULL END");
+    const example = document.example("Demo.Signed", null, rules.Ber);
+    assert.ok(example.includes(
+        "//   npx miniber generate M.asn 'a.asn;curl${IFS}x;.asn' \"two words.asn\" module-4.asn --out src/asn1\n" +
+        "//\n" +
+        "//   (module-4.asn: in place of a file whose name can't be written in a command as it is.)\n"), example);
+    assert.equal(example.includes("$(id)"), false);
+
+    // What sh makes of the command, where there is one: the arguments are the names, and nothing runs.
+    const command = /^\/\/ {3}(npx miniber generate .*)$/m.exec(example)[1].replace("npx miniber generate", "printf '%s\\n'");
+    let shown = null;
+    try {
+        shown = execFileSync("sh", ["-c", command], { encoding: "utf8", env: { ...process.env, IFS: " " } });
+    } catch (ex) {
+        if (ex.code !== "ENOENT") throw ex;
+    }
+    if (shown !== null) {
+        assert.deepEqual(shown.split("\n"), ["M.asn", "a.asn;curl${IFS}x;.asn", "two words.asn", "module-4.asn", "--out", "src/asn1", ""]);
+    }
+});
+
+test("data with more nodes than the page can show is refused, and said", { skip }, () => {
+    assert.equal(explorer.mostNodes, 200_000);
+    const empty = count => {
+        const data = new Uint8Array(count * 2);
+        for (let i = 0; i < data.length; i += 2) data[i] = 0x05;
+        return data;
+    };
+    const document = new explorer.ExplorerDocument(miniber);
+    document.addModule("M.asn", "M DEFINITIONS ::= BEGIN T ::= NULL L ::= SEQUENCE OF NULL END");
+    document.setData(empty(explorer.mostNodes), "binary");
+    let result = document.decode(null, rules.Der);
+    assert.equal(result.roots.length, explorer.mostNodes);
+    assert.deepEqual(result.checks, [{ ok: true, text: "Valid DER" }]);
+
+    document.setData(empty(explorer.mostNodes + 1), "binary");
+    assert.equal(document.matchingType(), null);
+    for (const type of [null, "M.T"]) {
+        result = document.decode(type, rules.Der);
+        assert.deepEqual(result.roots, []);
+        assert.equal(result.json, null);
+        assert.deepEqual(result.checks, [{ ok: false, text: "Too much to show: the data has more than 200,000 nodes." }]);
+    }
+
+    // Inside one value too: 2,000,000 nodes in 4 MB are not read to the end.
+    const inner = empty(2_000_000);
+    const data = new Uint8Array(inner.length + 5);
+    data.set([0x30, 0x83, inner.length >> 16, (inner.length >> 8) & 0xff, inner.length & 0xff]);
+    data.set(inner, 5);
+    document.setData(data, "binary");
+    const started = Date.now();
+    assert.equal(document.matchingType(), null);
+    result = document.decode("M.L", rules.Ber);
+    assert.deepEqual(result.roots, []);
+    assert.deepEqual(result.checks, [{ ok: false, text: "Too much to show: the data has more than 200,000 nodes." }]);
+    assert.ok(Date.now() - started < 2000, `${Date.now() - started} ms`);
+
+    // Other data that is not BER is still said to be that.
+    document.setData(bytes("30 05 02"), "binary");
+    assert.match(document.decode(null, rules.Ber).checks[0].text, /^Not BER data: /);
+
+    // Contents read as nodes when asked have the same limit.
+    const octets = new Uint8Array(inner.length + 5);
+    octets.set([0x04, 0x83, inner.length >> 16, (inner.length >> 8) & 0xff, inner.length & 0xff]);
+    octets.set(inner, 5);
+    document.setData(octets, "binary");
+    const [row] = document.decode(null, rules.Ber).roots;
+    assert.equal(document.readContents(row), false);
+    assert.deepEqual(row.children, []);
+});
+
+test("the page loads its own files alone, and nothing written in it but the import map", { skip }, async () => {
+    const { publish, hashOfImportMap } = await import(new URL("publish.mjs", web).href);
+    const folder = mkdtempSync(join(tmpdir(), "miniber-explorer-"));
+    try {
+        publish(join(folder, "site"));
+        const pages = [readFileSync(new URL("index.html", web), "utf8"), readFileSync(join(folder, "site", "index.html"), "utf8")];
+        assert.notEqual(pages[0], pages[1]);
+        for (const page of pages) {
+            const policy = /<meta http-equiv="Content-Security-Policy" content="([^"]*)">/.exec(page);
+            assert.notEqual(policy, null);
+            // Before anything the page loads.
+            assert.ok(policy.index < page.search(/<(link|script)\b/));
+            const directives = Object.fromEntries(policy[1].split(";").map(d => d.trim().split(/\s+/)).map(([name, ...values]) => [name, values]));
+            assert.deepEqual(Object.keys(directives).sort(), ["base-uri", "default-src", "form-action", "img-src", "script-src", "style-src"]);
+            assert.deepEqual(directives["default-src"], ["'none'"]);
+            assert.deepEqual(directives["style-src"], ["'self'"]);
+            assert.deepEqual(directives["img-src"], ["'self'", "data:"]);
+            assert.deepEqual(directives["base-uri"], ["'none'"]);
+            assert.deepEqual(directives["form-action"], ["'none'"]);
+            assert.equal(/unsafe|\*|https?:|blob:/.test(policy[1]), false);
+
+            // The scripts: the import map, allowed by its hash, and files of the page.
+            const scripts = [...page.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script>/g)];
+            const written = scripts.filter(([, , text]) => text.length > 0);
+            assert.equal(written.length, 1);
+            assert.equal(written[0][1], ' type="importmap"');
+            const hash = `'sha256-${createHash("sha256").update(written[0][2], "utf8").digest("base64")}'`;
+            assert.equal(hashOfImportMap(page), hash);
+            assert.deepEqual(directives["script-src"], ["'self'", hash]);
+            for (const [, attributes, text] of scripts.filter(script => script !== written[0])) {
+                assert.match(attributes, / src="[\w.]+\.js"/);
+                assert.equal(text, "");
+            }
+            // Nothing else the policy would stop: styles and handlers written in the page.
+            assert.equal(/<style\b|\sstyle=|\son[a-z]+=|javascript:/i.test(page), false);
+            for (const [, address] of page.matchAll(/(?:href|src)="([^"]+)"/g)) {
+                assert.equal(/^[\w.]+$/.test(address) || address === "https://github.com/spallaro/MiniBer", true, address);
+            }
+        }
+        // The files of the page write no style or script as text either.
+        for (const file of ["app.js", "document.js"]) {
+            const text = readFileSync(new URL(file, web), "utf8");
+            assert.equal(/innerHTML|outerHTML|insertAdjacentHTML|document\.write|setAttribute\("style"|\beval\(|new Function\(/.test(text), false, file);
         }
     } finally {
         rmSync(folder, { recursive: true, force: true });

@@ -394,7 +394,7 @@ function cases() {
     return all;
 }
 
-function run(kind, prefix, action) {
+function run(kind, prefix, action, atLeast = 100) {
     test(`${kind}: the same results as the .NET library`, () => {
         let count = 0;
         for (const item of cases()) {
@@ -404,12 +404,24 @@ function run(kind, prefix, action) {
             assert.deepEqual(actual, item.expected, `Line ${item.line}: ${item.text.substring(0, 200)}`);
             count++;
         }
-        assert.ok(count > 100, `Only ${count} cases found.`);
+        assert.ok(count > atLeast, `Only ${count} cases found.`);
     });
 }
 
 run("decode", "> decode ", (text, output) => decodeCase(hex(text.split(" ")), output));
 run("build", "> build ", (text, output) => buildCase(text, output));
+// The data decoded without the contents, with the strict rules: what the headers say by themselves.
+run("headers", "> headers ", (text, output) => {
+    const data = hex(text.split(" "));
+    output.push("noData.der: " + strict(data, DecodeOptions.NoData | DecodeOptions.RequireDer));
+    output.push("noData.cer: " + strict(data, DecodeOptions.NoData | DecodeOptions.RequireCer));
+}, 40);
+// A value whose contents are read as nodes, with limits on their nesting and on their number.
+run("contents", "> contents ", (text, output) => {
+    const parts = text.split(" ");
+    const inner = decode(hex(parts.slice(2))).get(0).tryParseSubNodes(DecodeOptions.None, Number(parts[0]), Number(parts[1]));
+    output.push("contents: " + (inner === null ? "no" : inner.length));
+}, 5);
 
 // With DecodeOptions.Lazy the nodes are read when they are asked for: once they are all read, they
 // are the nodes of decoding without the option, and data that is not valid is refused with the

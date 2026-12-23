@@ -19,7 +19,11 @@ export interface GenerateOptions {
 
 /** A file written by generateTypeScript. */
 export interface GeneratedFile {
-    /** The name of the file: the name of the module and ".ts", or "asn1Schema.ts". */
+    /**
+     * The name of the file: the name of the module and ".ts", or "asn1Schema.ts". A module whose name
+     * is that of another file but for the case of its letters has a number after its name: the files
+     * don't replace each other where the case of a file name doesn't count.
+     */
     name: string;
     text: string;
 }
@@ -75,6 +79,8 @@ class Generator {
     private readonly entries = new Map<Asn1Type, Entry>();
     private readonly used = new Map<Asn1Module, Set<string>>();
     private readonly warnings: string[] = [];
+    // The name of the file of each module, without the extension.
+    private readonly fileNames = new Map<Asn1Module, string>();
 
     // Of the module being written.
     private module!: Asn1Module;
@@ -115,9 +121,20 @@ class Generator {
             }
             valueNames.set(module, names);
         }
+        // File names that differ only in the case of their letters are one file on Windows and macOS:
+        // a module named Asn1Schema would replace asn1Schema.ts, and FOO the file of Foo.
+        const taken = new Set<string>([holder.toLowerCase()]);
+        for (const module of this.schema.modules) {
+            let name = module.name;
+            for (let i = 2; taken.has(name.toLowerCase()); i++) {
+                name = `${module.name}_${i}`;
+            }
+            taken.add(name.toLowerCase());
+            this.fileNames.set(module, name);
+        }
         const files: GeneratedFile[] = [{ name: `${holder}.ts`, text: this.holder(texts) }];
         for (const module of this.schema.modules) {
-            files.push({ name: `${module.name}.ts`, text: this.moduleFile(module, valueNames.get(module)!) });
+            files.push({ name: `${this.fileNames.get(module)!}.ts`, text: this.moduleFile(module, valueNames.get(module)!) });
         }
         return { files, warnings: this.warnings };
     }
@@ -134,7 +151,14 @@ class Generator {
         code += "export function schema(): Asn1Schema {\n";
         code += "    return parsed ??= Asn1Schema.parse([\n";
         for (const text of texts) {
-            const literal = text.replaceAll("\r\n", "\n").replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${");
+            // A carriage return alone is written as an escape: as it is, TypeScript would read it as a
+            // line feed, which ends a "--" comment that the carriage return doesn't end, and the text
+            // would not be the module the code was generated from. Half of a surrogate pair too: it
+            // can't be written to a file.
+            const literal = text.replaceAll("\r\n", "\n").replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")
+                .replaceAll("\r", "\\r")
+                .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
+                    half => "\\u" + half.charCodeAt(0).toString(16));
             code += "        `" + literal + "`,\n";
         }
         code += "    ]);\n}\n";
@@ -196,7 +220,7 @@ class Generator {
         if (this.usesLibrary) code += `import * as miniber from ${JSON.stringify(this.library)};\n`;
         if (codecs) code += `import { schema } from ${JSON.stringify(`./${holder}${this.extension}`)};\n`;
         for (const [other, alias] of this.aliases) {
-            code += `import type * as ${alias} from ${JSON.stringify(`./${other.name}${this.extension}`)};\n`;
+            code += `import type * as ${alias} from ${JSON.stringify(`./${this.fileNames.get(other)!}${this.extension}`)};\n`;
         }
         if (body.length === 0) body = "export {};\n";
         return code + "\n" + body.trimEnd() + "\n";

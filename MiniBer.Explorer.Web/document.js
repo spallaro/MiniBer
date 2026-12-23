@@ -12,6 +12,12 @@
 const rowLength = 60;
 const detailLength = 2000;
 
+/**
+ * Data with more nodes than these is not shown: a few megabytes can hold millions of them, and the
+ * rows of all of them would take the memory of the page.
+ */
+export const mostNodes = 200_000;
+
 /** Data and a module to begin with: a value with an open type, named numbers and named bits. */
 export const sample = Object.freeze({
     moduleName: "Demo.asn",
@@ -241,9 +247,9 @@ export class ExplorerDocument {
         if (module !== null && files.some(f => plain(f.name) === module)) {
             files = files.filter(f => plain(f.name) === module);
         }
-        let text = code.warnings.map(w => `// Warning: ${oneLine(w)}\n`).join("");
+        let text = code.warnings.map(w => `// Warning: ${inComment(w)}\n`).join("");
         for (const file of files) {
-            text += `${text.length > 0 ? "\n" : ""}// ${file.name}: written by "miniber generate".\n\n${file.text}`;
+            text += `${text.length > 0 ? "\n" : ""}// ${inComment(file.name)}: written by "miniber generate".\n\n${file.text}`;
         }
         return text;
     }
@@ -270,15 +276,30 @@ export class ExplorerDocument {
         }
         const name = codec.exec(file.text)[1];
         const members = membersOf(file.text, name);
-        const quoted = text => JSON.stringify(text);
+        // A string of the program: JSON, and as escapes the characters that end a line where they are read as such.
+        const quoted = text => JSON.stringify(text).replace(/[\u007f-\u009f\u2028\u2029]/g,
+            c => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
         const lines = [];
-        lines.push(`// A program that reads ${dataFile ?? "this data"} as ${typeName}, with the types of the TypeScript tab.`,
+        // The names of the files are not trusted: in the command each is one argument, whatever it
+        // holds, or it is not written at all.
+        const standIns = [];
+        const moduleArguments = this.moduleNames.map((m, index) => {
+            const argument = commandArgument(m);
+            if (argument !== null) return argument;
+            standIns.push(`module-${index + 1}.asn`);
+            return standIns.at(-1);
+        });
+        lines.push(`// A program that reads ${dataFile === null ? "this data" : inComment(dataFile)} as ${inComment(typeName)}, with the types of the TypeScript tab.`,
             "//",
             "// In its project, the library and the types, which are written from the modules:",
             "//",
             "//   npm install miniber",
-            `//   npx miniber generate ${this.moduleNames.map(m => /\s/.test(m) ? quoted(m) : m).join(" ")} --out src/asn1`,
-            "");
+            `//   npx miniber generate ${moduleArguments.join(" ")} --out src/asn1`);
+        if (standIns.length > 0) {
+            lines.push("//",
+                `//   (${standIns.join(", ")}: in place of a file whose name can't be written in a command as it is.)`);
+        }
+        lines.push("");
         const fromFile = dataFile !== null || this.data.length > mostBytesInline;
         if (fromFile) lines.push('import { readFileSync } from "node:fs";');
         if (rules !== lib.EncodingRules.Ber) lines.push('import { DecodeOptions } from "miniber";');
@@ -353,10 +374,10 @@ export class ExplorerDocument {
         }
         let nodes;
         try {
-            nodes = lib.decode(this.data);
+            nodes = lib.decode(this.data, { maxNodes: mostNodes });
         } catch (ex) {
             if (!(ex instanceof lib.Asn1ParseError)) throw ex;
-            result.checks.push({ ok: false, text: "Not BER data: " + ex.message });
+            result.checks.push({ ok: false, text: tooManyNodes(ex) ? tooManyText : "Not BER data: " + ex.message });
             return result;
         }
         this.#checkRules(rules, result);
@@ -374,7 +395,8 @@ export class ExplorerDocument {
                 result.checks.push({ ok: false, text: "JSON and XML can't be written: " + ex.message });
             }
         } else {
-            result.roots.push(...nodes.toArray().map(node => this.#itemOfNode(node)));
+            // One by one: the nodes can be more than the arguments a function takes.
+            for (const node of nodes) result.roots.push(this.#itemOfNode(node));
         }
         this.#readAskedContents(result.roots);
         return result;
@@ -441,7 +463,7 @@ export class ExplorerDocument {
     #contentsNodes(start, length) {
         const lib = this.#lib;
         try {
-            const nodes = lib.decode(this.data.slice(start, start + length)).toArray();
+            const nodes = lib.decode(this.data.slice(start, start + length), { maxNodes: mostNodes }).toArray();
             return nodes.length > 0 ? nodes : null;
         } catch (ex) {
             if (!(ex instanceof lib.Asn1ParseError)) throw ex;
@@ -461,11 +483,18 @@ export class ExplorerDocument {
         if (this.schema === null || this.data.length === 0) {
             return null;
         }
+        try {
+            // Data that is not shown is not tried with every type.
+            this.#lib.decode(this.data, { maxNodes: mostNodes });
+        } catch (ex) {
+            if (!(ex instanceof this.#lib.Asn1ParseError)) throw ex;
+            return null;
+        }
         let part = null;
         let used = null;
         for (const name of this.typeNames) {
             try {
-                this.schema.decode(this.data, name);
+                this.schema.decode(this.data, name, { maxNodes: mostNodes });
             } catch (ex) {
                 if (!(ex instanceof Error)) throw ex;
                 continue;    // not a value of this type: the next one
@@ -502,7 +531,7 @@ export class ExplorerDocument {
         }
         const der = rules === lib.EncodingRules.Der;
         try {
-            lib.decode(this.data, der ? lib.DecodeOptions.RequireDer : lib.DecodeOptions.RequireCer);
+            lib.decode(this.data, { options: der ? lib.DecodeOptions.RequireDer : lib.DecodeOptions.RequireCer, maxNodes: mostNodes });
             result.checks.push({ ok: true, text: `Valid ${der ? "DER" : "CER"}` });
         } catch (ex) {
             if (!(ex instanceof lib.Asn1ParseError)) throw ex;
@@ -517,14 +546,14 @@ export class ExplorerDocument {
             return null;
         }
         try {
-            const element = this.schema.decode(this.data, typeName, lib.DecodeOptions.CheckConstraints);
+            const element = this.schema.decode(this.data, typeName, { options: lib.DecodeOptions.CheckConstraints, maxNodes: mostNodes });
             result.checks.push({ ok: true, text: `A value of ${typeName}, all constraints met` });
             return element;
         } catch (first) {
             if (!(first instanceof lib.Asn1ParseError)) throw first;
             try {
                 // Without the constraints: a value of the type that breaks one of them is still shown.
-                const element = this.schema.decode(this.data, typeName);
+                const element = this.schema.decode(this.data, typeName, { maxNodes: mostNodes });
                 result.checks.push({ ok: false, text: "Constraint not met: " + first.message });
                 return element;
             } catch (second) {
@@ -803,6 +832,47 @@ export function hex(bytes, most) {
 function oneLine(text) {
     return text.replace(/[\r\n]/g, " ");
 }
+
+/**
+ * Text for a "//" comment of a file the page offers to save: names of files and what the modules
+ * say are not trusted. Every character that could end the line, and with it the comment, is a
+ * space: the control characters, U+0085 among them, and the separators U+2028 and U+2029.
+ * @param {string} text
+ */
+export function inComment(text) {
+    return text.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, " ");
+}
+
+/**
+ * The name of a file as one argument of the command the example suggests, which is copied into a
+ * shell that is not known: sh, PowerShell or the command prompt of Windows. A name of letters,
+ * digits, "_", "." and "-" is written as it is. Any other is between double quotes if it has
+ * nothing that a shell reads there ($ ` \ ! %): all three take it as one argument. Otherwise
+ * between single quotes, where sh and PowerShell read nothing, if it has nothing that the command
+ * prompt, which doesn't know them, would read (& | < > ^ %).
+ * @param {string} name
+ * @returns {string | null} null if no way of writing the name is one that every shell reads
+ * nothing in, or if it can't be in a comment: a control character, a line separator, and the
+ * curved quotes, which PowerShell takes for the straight ones.
+ */
+export function commandArgument(name) {
+    if (name.length === 0 || /[\u0000-\u001f\u007f-\u009f\u2028\u2029\u2018-\u201f]/.test(name)) {
+        return null;
+    }
+    // A name that starts with "-" would be read as an option.
+    const path = name.startsWith("-") ? "./" + name : name;
+    if (/^[A-Za-z0-9_.\/-]+$/.test(path)) return path;
+    if (!/[$`\\!%"]/.test(path)) return `"${path}"`;
+    if (!/['"&|<>^%]/.test(path)) return `'${path}'`;
+    return null;
+}
+
+/** Whether decoding stopped at the limit of the nodes, which the library says this way. */
+function tooManyNodes(error) {
+    return error.message.startsWith("Maximum number of nodes");
+}
+
+const tooManyText = `Too much to show: the data has more than ${mostNodes.toLocaleString("en-US")} nodes.`;
 
 function shorten(text, length) {
     text = oneLine(text);

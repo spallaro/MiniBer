@@ -268,6 +268,85 @@ namespace MiniBer.UnitTests
         // ---------------------------------------------------------------
 
         [TestMethod]
+        public void ToXml_OfDataWithACharacterXmlCantHold_ThrowsAsn1ParseException()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN S ::= UTF8String  T ::= SEQUENCE { s S, n INTEGER }  A ::= SEQUENCE { v ANY } END");
+
+            // U+0001 is a character of a UTF8String, and of no XML document.
+            var decoded = schema.Decode([0x0C, 0x01, 0x01], "S");
+            Assert.AreEqual("\u0001", decoded.Text);
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.ToXml(decoded));
+            Assert.IsInstanceOfType<ArgumentException>(ex.InnerException);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.ToXml(decoded, indented: true));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.ToXml(schema.Decode([0x30, 0x06, 0x0C, 0x01, 0x00, 0x02, 0x01, 0x05], "T")));
+
+            // Given by the caller, the same character is a wrong argument.
+            Assert.ThrowsException<ArgumentException>(() => schema.ToXml("S", "\u0001"));
+            Assert.ThrowsException<ArgumentException>(() =>
+                schema.ToXml("T", new Dictionary<string, object?> { ["s"] = "a\uFFFEb", ["n"] = 5 }));
+
+            // An element that was changed after it was decoded is written again as data: the error is the same.
+            Assert.AreEqual("<S>a</S>", schema.ToXml(schema.Decode([0x0C, 0x01, 0x61], "S")));
+        }
+
+        [TestMethod]
+        public void FromXml_DeepOrLargeText_IsRefusedWhileItIsRead()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= SEQUENCE OF T  O ::= OCTET STRING  B ::= BIT STRING  L ::= SEQUENCE OF NULL END");
+
+            // 64 levels of the type, and the level of an element that stands for a value, are read.
+            string Nested(int levels) => string.Concat(Enumerable.Repeat("<T>", levels)) + string.Concat(Enumerable.Repeat("</T>", levels));
+            Assert.AreEqual(1, schema.FromXml(Nested(64), "T").Items.Count);
+            var deep = Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(Nested(66), "T"));
+            StringAssert.Contains(deep.Message, "Invalid XML: more than 64 levels of nesting (line 1, position ");
+            Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(Nested(65), "T"));
+
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            // 700 KB of elements one in the other: nothing is built for them.
+            Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(string.Concat(Enumerable.Repeat("<T>", 233000)), "T"));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(Nested(100000), "T"));
+            Assert.IsTrue(watch.Elapsed.TotalSeconds < 30, $"{watch.Elapsed.TotalSeconds:F1} s");
+
+            // 16 megabytes of hexadecimal digits; a megabyte of binary ones, and of digits with what is not one.
+            string hex = "<O>" + new string('A', 16 * 1024 * 1024) + "</O>";
+            string spaced = "<O>" + string.Concat(Enumerable.Repeat("0aF1 \n", 100000)) + "</O>";
+            string binary = "<B>" + new string('1', 1024 * 1024) + "</B>";
+            string wrong = "<O>" + new string('A', 1024 * 1024) + "G</O>";
+            watch.Restart();
+            var octets = schema.FromXml(hex, "O");
+            Assert.IsTrue(watch.Elapsed.TotalSeconds < 30, $"{watch.Elapsed.TotalSeconds:F1} s");
+            Assert.AreEqual(8 * 1024 * 1024, octets.Bytes.Length);
+            Assert.AreEqual(0xAA, octets.Bytes[octets.Bytes.Length - 1]);
+            var pairs = schema.FromXml(spaced, "O").Bytes;
+            Assert.AreEqual(200000, pairs.Length);
+            Assert.AreEqual(0x0A, pairs[0]);
+            Assert.AreEqual(0xF1, pairs[pairs.Length - 1]);
+            Assert.AreEqual(128 * 1024, schema.FromXml(binary, "B").Bits.Bytes.Length);
+            Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml(wrong, "O"));
+            Assert.IsTrue(watch.Elapsed.TotalSeconds < 60, $"{watch.Elapsed.TotalSeconds:F1} s");
+        }
+
+        [TestMethod]
+        public void FromXml_MoreThanAMillionElements_Throws()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN L ::= SEQUENCE OF NULL END");
+
+            // The element of the type and 999,999 inside: a million, read to the end. The text has no
+            // end of its own, so nothing is made of it: the error is that one.
+            string nulls = string.Concat(Enumerable.Repeat("<NULL/>", 999999));
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml($"<L>{nulls}", "L"));
+            StringAssert.Contains(ex.Message, "Invalid XML: ");
+            Assert.IsFalse(ex.Message.Contains("more than"), ex.Message);
+
+            // One more.
+            ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml($"<L>{nulls}<NULL/></L>", "L"));
+            StringAssert.Contains(ex.Message, "Invalid XML: more than 1000000 elements (line 1, position ");
+
+            // Fewer are read as they were.
+            Assert.AreEqual(1000, schema.FromXml($"<L>{nulls.Substring(0, 7000)}</L>", "L").Items.Count);
+        }
+
+        [TestMethod]
         public void GeneratedClasses_ToXmlAndFromXml()
         {
             // Basket ::= SEQUENCE { items SEQUENCE OF INTEGER, notes SEQUENCE OF UTF8String OPTIONAL }

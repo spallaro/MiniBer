@@ -60,6 +60,13 @@ namespace MiniBer.Schema
     {
         private static readonly string[] MultiCharSymbols = ["::=", "...", "..", "[[", "]]"];
 
+        /// <summary>The digits a number can have in a module.</summary>
+        internal const int MaxNumberDigits = 4096;
+
+        // The digits of ASN.1 are 0 to 9 (X.680 12.8): not the digits of other scripts, which
+        // char.IsDigit takes too.
+        internal static bool IsDigit(char c) => c >= '0' && c <= '9';
+
         internal static List<Asn1Token> Tokenize(string text)
         {
             var tokens = new List<Asn1Token>();
@@ -139,12 +146,12 @@ namespace MiniBer.Schema
                     while (pos < text.Length)
                     {
                         char d = text[pos];
-                        if (char.IsLetterOrDigit(d))
+                        if (char.IsLetter(d) || IsDigit(d))
                         {
                             pos++;
                         }
                         else if (d == '-' && pos + 1 < text.Length && text[pos + 1] != '-' &&
-                                 (char.IsLetterOrDigit(text[pos + 1])))
+                                 (char.IsLetter(text[pos + 1]) || IsDigit(text[pos + 1])))
                         {
                             pos++;
                         }
@@ -157,10 +164,15 @@ namespace MiniBer.Schema
                     continue;
                 }
 
-                if (char.IsDigit(c))
+                if (IsDigit(c))
                 {
                     int start = pos;
-                    while (pos < text.Length && char.IsDigit(text[pos])) pos++;
+                    while (pos < text.Length && IsDigit(text[pos])) pos++;
+                    if (pos - start > MaxNumberDigits)
+                    {
+                        // Reading a number takes a time that grows with the square of its digits.
+                        throw Error($"A number of more than {MaxNumberDigits} digits is not supported.", tokenLine, tokenColumn);
+                    }
                     Add(Asn1TokenKind.Number, text.Substring(start, pos - start));
                     continue;
                 }

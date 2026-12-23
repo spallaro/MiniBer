@@ -10,6 +10,12 @@ namespace MiniBer
     {
         public Asn1ParseException() { }
 
+        /// <summary>
+        /// The data is beyond a limit of the call (nesting depth, number of nodes): not something to
+        /// take as contents that are not nodes.
+        /// </summary>
+        internal bool IsLimit { get; set; }
+
         public Asn1ParseException(
             string message) : 
             base(

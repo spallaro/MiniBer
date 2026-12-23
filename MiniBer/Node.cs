@@ -369,7 +369,22 @@ namespace MiniBer
         /// <param name="decodeOptions">Options for the parsing process.</param>
         /// <param name="nodes">The nodes found in the contents; null if they are not valid TLVs.</param>
         /// <returns>True if the contents are valid TLVs.</returns>
-        public bool TryParseSubNodes(DecodeOptions decodeOptions, out Nodes? nodes)
+        public bool TryParseSubNodes(DecodeOptions decodeOptions, out Nodes? nodes) =>
+            TryParseSubNodes(decodeOptions, Decoder.DefaultMaxDepth, Decoder.NoNodeLimit, out nodes);
+
+        /// <summary>
+        /// Tries to read the contents as nodes, with limits on their nesting and on their number (see
+        /// Decoder.Decode). The node itself is not changed.
+        /// </summary>
+        /// <param name="decodeOptions">Options for the parsing process.</param>
+        /// <param name="maxDepth">Maximum nesting level of the nodes read (those the contents are made of
+        /// are level 1).</param>
+        /// <param name="maxNodes">Maximum number of nodes read, inner nodes included; Decoder.NoNodeLimit
+        /// for no limit. The limits of the decode the node came from are not known here: give them again.</param>
+        /// <param name="nodes">The nodes found in the contents; null if they are not valid TLVs, or are
+        /// beyond the limits.</param>
+        /// <returns>True if the contents are valid TLVs within the limits.</returns>
+        public bool TryParseSubNodes(DecodeOptions decodeOptions, int maxDepth, int maxNodes, out Nodes? nodes)
         {
             try
             {
@@ -378,12 +393,13 @@ namespace MiniBer
                 // copying them again.
                 nodes = Has(ContentsFromSourceFlag)
                     ? TlvReader.Read(source!, ContentsStart, Length, Offset + HeaderLength,
-                        decodeOptions | DecodeOptions.NoCopy, Decoder.DefaultMaxDepth)
+                        decodeOptions | DecodeOptions.NoCopy, maxDepth, maxNodes)
                     : TlvReader.Read(
                         data: Contents,
                         baseOffset: Offset + HeaderLength,
                         decodeOptions: decodeOptions,
-                        maxDepth: Decoder.DefaultMaxDepth);
+                        maxDepth: maxDepth,
+                        maxNodes: maxNodes);
                 return true;
             }
             catch (Asn1ParseException)

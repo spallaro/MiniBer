@@ -257,6 +257,87 @@ namespace MiniBer.UnitTests
         // ---------------------------------------------------------------
 
         [TestMethod]
+        public void Integer_OfMoreThan4096Characters_IsNotWritten()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN I ::= INTEGER  E ::= ENUMERATED { a(0), ... } END");
+
+            // What is read is written, and no more: 4096 characters, the sign among them.
+            var largest = BigInteger.Pow(10, 4096) - 1;
+            var smallest = -(BigInteger.Pow(10, 4095) - 1);
+            foreach (var number in new[] { largest, smallest })
+            {
+                string text = number.ToString();
+                Assert.AreEqual(4096, text.Length);
+                var element = schema.Decode(schema.Encode("I", number), "I");
+                Assert.AreEqual(text, schema.ToJson(element));
+                Assert.AreEqual($"<I>{text}</I>", schema.ToXml(element));
+                Assert.AreEqual(number, schema.FromJson(text, "I").Integer);
+                Assert.AreEqual(number, schema.FromXml($"<I>{text}</I>", "I").Integer);
+            }
+            foreach (var number in new[] { largest + 1, smallest - 1 })
+            {
+                var element = schema.Decode(schema.Encode("I", number), "I");
+                var json = Assert.ThrowsException<Asn1ParseException>(() => schema.ToJson(element));
+                Assert.AreEqual("I: the integer is too long to be written as text (more than 4096 characters).", json.Message);
+                var xml = Assert.ThrowsException<Asn1ParseException>(() => schema.ToXml(element));
+                Assert.AreEqual(json.Message, xml.Message);
+                Assert.ThrowsException<Asn1ParseException>(() => schema.FromJson(number.ToString(), "I"));
+                Assert.ThrowsException<Asn1ParseException>(() => schema.FromXml($"<I>{number}</I>", "I"));
+            }
+
+            // An INTEGER of 2 megabytes: refused by its size, in no time. An ENUMERATED is a number too.
+            var contents = new byte[2 * 1024 * 1024];
+            contents[0] = 0x7F;
+            foreach (string type in new[] { "I", "E" })
+            {
+                byte tag = (byte)(type == "I" ? 0x02 : 0x0A);
+                var huge = schema.Decode([tag, 0x83, 0x20, 0x00, 0x00, .. contents], type);
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.ThrowsException<Asn1ParseException>(() => schema.ToJson(huge));
+                Assert.ThrowsException<Asn1ParseException>(() => schema.ToXml(huge));
+                Assert.ThrowsException<Asn1ParseException>(() => schema.ToJson(huge, indented: true));
+                watch.Stop();
+                Assert.IsTrue(watch.Elapsed.TotalSeconds < 30, $"{watch.Elapsed.TotalSeconds:F1} s");
+            }
+
+            // Given by the caller, it is an error of the data all the same: the number is a value like the others.
+            Assert.ThrowsException<Asn1ParseException>(() => schema.ToJson("I", largest + 1));
+        }
+
+        [TestMethod]
+        public void FromJson_MoreThanAMillionValues_Throws()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN L ::= SEQUENCE OF INTEGER  N ::= SEQUENCE OF L END");
+
+            // The array and 999,999 arrays in it: a million values, read to the end. The text is read
+            // before the type is looked at, and here it is not of the type: so nothing is made of it.
+            string arrays = string.Join(",", Enumerable.Repeat("[]", 999999));
+            var ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromJson($"[{arrays}]", "L"));
+            Assert.IsFalse(ex.Message.Contains("more than"), ex.Message);
+
+            // One more.
+            ex = Assert.ThrowsException<Asn1ParseException>(() => schema.FromJson($"[{arrays},[]]", "L"));
+            StringAssert.Contains(ex.Message, "Invalid JSON: more than 1000000 values (position ");
+
+            // Fewer are read as they were.
+            Assert.AreEqual(1000, schema.FromJson("[" + string.Join(",", Enumerable.Repeat("[1]", 1000)) + "]", "N").Items.Count);
+        }
+
+        [TestMethod]
+        public void ToJson_OfDataThatCantBeWritten_ThrowsAsn1ParseException()
+        {
+            var schema = Asn1Schema.Parse("M DEFINITIONS ::= BEGIN T ::= SEQUENCE { s UTF8String, r REAL OPTIONAL } END");
+
+            // A REAL whose contents are no number is found when it is written.
+            var notANumber = schema.Decode(Hex("30 07 0C 01 61 09 02 03 78"), "T");
+            Assert.ThrowsException<Asn1ParseException>(() => schema.ToJson(notANumber));
+            Assert.ThrowsException<Asn1ParseException>(() => schema.ToXml(notANumber));
+
+            // Any character can be written in JSON: U+0001 too.
+            Assert.AreEqual("{\"s\":\"\\u0001\"}", schema.ToJson(schema.Decode(Hex("30 03 0C 01 01"), "T")));
+        }
+
+        [TestMethod]
         public void GeneratedClasses_ToJsonAndFromJson()
         {
             // Basket ::= SEQUENCE { items SEQUENCE OF INTEGER, notes SEQUENCE OF UTF8String OPTIONAL }

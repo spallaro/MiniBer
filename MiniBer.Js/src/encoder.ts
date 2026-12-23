@@ -30,7 +30,7 @@ const CER_SEGMENT_SIZE = 1000;
  * decoded with DecodeOptions.NoData are written as tag and declared length only.
  */
 export function encode(nodes: Node | Iterable<Node>, rules: EncodingRules = EncodingRules.Der): Uint8Array {
-    const output = new ByteWriter(256);
+    const output = new Output(256);
     if (nodes instanceof Node) {
         write(nodes, rules, output, 1);
     } else if (nodes != null && typeof (nodes as Iterable<Node>)[Symbol.iterator] === "function") {
@@ -43,9 +43,15 @@ export function encode(nodes: Node | Iterable<Node>, rules: EncodingRules = Enco
     return output.toBytes();
 }
 
-const headerWriter = new ByteWriter(16);
+/**
+ * What an encoding is written to. It has a writer of its own for the headers of constructed nodes,
+ * which are written when the inner nodes are done: one for the whole encoding, and of no other.
+ */
+class Output extends ByteWriter {
+    readonly header = new ByteWriter(16);
+}
 
-function write(node: Node, rules: EncodingRules, output: ByteWriter, depth: number): void {
+function write(node: Node, rules: EncodingRules, output: Output, depth: number): void {
     if (!(node instanceof Node)) {
         throw new TypeError("A node collection contains a null node.");
     }
@@ -85,10 +91,12 @@ function write(node: Node, rules: EncodingRules, output: ByteWriter, depth: numb
         // its contents, not a chain of copies.
         const start = output.length;
         writeConstructedContents(node, rules, output, depth);
-        // One writer for all the headers: a header is written when the inner nodes are done.
-        headerWriter.truncate(0);
-        writeHeader(node, rules, true, output.length - start, headerWriter);
-        output.insertWriter(start, headerWriter);
+        // One writer for all the headers of this encoding: a header is written when the inner nodes
+        // are done.
+        const header = output.header;
+        header.truncate(0);
+        writeHeader(node, rules, true, output.length - start, header);
+        output.insertWriter(start, header);
     }
 }
 
@@ -101,7 +109,7 @@ export function constructedContents(node: Node, rules: EncodingRules, depth: num
     if (node.nodes === null) {
         return node.contents ?? noBytes();
     }
-    const output = new ByteWriter(256);
+    const output = new Output(256);
     writeConstructedContents(node, rules, output, depth);
     return output.toBytes();
 }
@@ -116,7 +124,7 @@ function refuseEndOfContents(output: ByteWriter, start: number): void {
     }
 }
 
-function writeConstructedContents(node: Node, rules: EncodingRules, output: ByteWriter, depth: number, indefinite = false): void {
+function writeConstructedContents(node: Node, rules: EncodingRules, output: Output, depth: number, indefinite = false): void {
     const children: Nodes | null = node.nodes;
     if (children === null) {
         output.pushBytes(node.contents ?? noBytes());

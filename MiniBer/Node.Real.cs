@@ -62,14 +62,53 @@ namespace MiniBer
                 chars[i] = (char)c[i + 1];
             }
             // ISO 6093 allows a comma as the decimal mark, and leading spaces.
-            var text = new string(chars).Trim().Replace(',', '.');
+            var text = new string(chars).TrimStart(' ').Replace(',', '.');
             const NumberStyles Style = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint | NumberStyles.AllowExponent;
-            if (text.Length == 0 || text.Length > 400 ||
+            if (text.Length > 400 || !IsIso6093(text) ||
                 !double.TryParse(text, Style, CultureInfo.InvariantCulture, out double value))
             {
                 throw Error("invalid decimal REAL value");
             }
             return value;
+        }
+
+        /// <summary>
+        /// ISO 6093 NR1, NR2 and NR3, after the leading spaces and with "." as the decimal mark:
+        /// [sign] digits [ "." [digits] ] or [sign] "." digits, then [ "E" [sign] digits ]. Nothing
+        /// else is a number here: not the names of the infinities or of NaN, which the framework reads.
+        /// </summary>
+        private static bool IsIso6093(string text)
+        {
+            int pos = 0;
+            if (pos < text.Length && text[pos] is '+' or '-') pos++;
+            int whole = Digits(text, ref pos);
+            int fraction = 0;
+            if (pos < text.Length && text[pos] == '.')
+            {
+                pos++;
+                fraction = Digits(text, ref pos);
+            }
+            if (whole + fraction == 0)
+            {
+                return false;
+            }
+            if (pos < text.Length && text[pos] is 'E' or 'e')
+            {
+                pos++;
+                if (pos < text.Length && text[pos] is '+' or '-') pos++;
+                if (Digits(text, ref pos) == 0)
+                {
+                    return false;
+                }
+            }
+            return pos == text.Length;
+        }
+
+        private static int Digits(string text, ref int pos)
+        {
+            int start = pos;
+            while (pos < text.Length && text[pos] >= '0' && text[pos] <= '9') pos++;
+            return pos - start;
         }
 
         /// <summary>

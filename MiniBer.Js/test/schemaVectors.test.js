@@ -14,7 +14,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import { test } from "node:test";
 import {
     Asn1ParseError, Asn1Schema, Asn1SchemaError, Asn1FieldKind, Asn1TagDefault, Asn1TagMode, Asn1TypeKind, Asn1ValueKind,
-    DecodeOptions, EncodingRules, UniversalTypes,
+    DecodeOptions, EncodingRules, UniversalTypes, noNodeLimit,
 } from "../dist/index.js";
 
 const tests = new URL("../../MiniBer.UnitTests/", import.meta.url);
@@ -63,7 +63,8 @@ function run(lines) {
             const data = parts[1] === "file"
                 ? new Uint8Array(readFileSync(new URL("TestData/" + parts[4], tests)))
                 : Uint8Array.from(parts.slice(4).filter(p => p.length > 0), p => Number.parseInt(p, 16));
-            decodeCase(schema, options(parts[2]), parts[3], data, parts[1] !== "file", output);
+            const settings = { options: options(parts[2]), maxDepth: limit(parts[2], "depth=", 64), maxNodes: limit(parts[2], "nodes=", noNodeLimit) };
+            decodeCase(schema, settings, parts[3], data, parts[1] !== "file", output);
         } else if (line.startsWith("> json ") || line.startsWith("> xml ")) {
             output.push(line);
             const parts = line.split(" ");
@@ -114,14 +115,14 @@ function schemaCase(texts, output) {
     return schema;
 }
 
-function decodeCase(schema, decodeOptions, typeName, data, indented, output) {
+function decodeCase(schema, settings, typeName, data, indented, output) {
     if (schema === null) {
         output.push("error: no schema");
         return;
     }
     let element;
     try {
-        element = schema.decode(data, typeName, decodeOptions);
+        element = schema.decode(data, typeName, settings);
     } catch (ex) {
         if (ex instanceof Asn1ParseError) {
             output.push("error: " + ex.message);
@@ -189,6 +190,12 @@ function textForms(schema, element, indented, output) {
                 }
             }
         } catch (ex) {
+            if (ex instanceof Asn1ParseError) {
+                // Data that is read and can't be written. A character that XML can't hold is found by
+                // the writer of each language, with its own words.
+                output.push(ex.cause instanceof RangeError || ex.cause instanceof TypeError ? `${name}: error` : `${name}: error: ${ex.message}`);
+                continue;
+            }
             if (!(ex instanceof RangeError || ex instanceof TypeError)) throw ex;
             output.push(`${name}: error`);
             continue;
@@ -344,6 +351,12 @@ function options(text) {
         else if (part === "check") result |= DecodeOptions.CheckConstraints;
     }
     return result;
+}
+
+// "depth=3", "nodes=100" among the options: the limits of the call.
+function limit(text, name, without) {
+    const part = text.split("+").find(p => p.startsWith(name));
+    return part === undefined ? without : Number(part.substring(name.length));
 }
 
 function hex(bytes) {
