@@ -79,7 +79,7 @@ The guide is the [wiki of the repository](https://github.com/spallaro/MiniBer/wi
 * [API Reference](https://github.com/spallaro/MiniBer/wiki/API-Reference): the members of the two libraries, side by side.
 * [Building and testing](https://github.com/spallaro/MiniBer/wiki/Building-and-testing): how to build the package and run its tests.
 
-**Versions.** From 4.4.2 the package has the version number of MiniBer for .NET, and the two are released together; the changes of each version are in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md). The first version, 0.1.0, does what MiniBer 4.4.1 for .NET does.
+**Versions.** The changes of each version are in the [CHANGELOG](https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md). The first version, 0.1.0, does what MiniBer 4.4.1 for .NET does; the one after it is 4.4.2.
 
 ## License
 

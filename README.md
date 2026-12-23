@@ -193,7 +193,7 @@ It is a page, a style sheet and two scripts, without dependencies and with nothi
 
 ## MiniBer for JavaScript and TypeScript
 
-`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as [`miniber`](https://www.npmjs.com/package/miniber); from 4.4.2 it has the version number of the NuGet package, and the two are released together.
+`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as [`miniber`](https://www.npmjs.com/package/miniber).
 
 It has everything the .NET library has: the nodes, the ASN.1 modules, JSON and XML, and TypeScript types generated from the modules in place of the generated C# classes. The guide in the wiki is for both, with every example in the two languages: [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) says how the names of one become those of the other.
 
