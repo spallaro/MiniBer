@@ -166,3 +166,58 @@ test("the XML reader takes what an XML reader takes, and no more", () => {
     assert.equal(schema.fromXml("<S><![CDATA[a]]]]><![CDATA[>b]]></S>", "S").text, "a]]>b");
     assert.equal(schema.fromXml(schema.toXml("S", "a]]>b"), "S").text, "a]]>b");
 });
+
+test("the XML declaration is read, not skipped", () => {
+    const taken = [
+        '<?xml version="1.0"?>', "<?xml version='1.0'?>", '<?xml  version = "1.0" ?>', '<?xml\tversion="1.0"\n?>',
+        '<?xml version="1.0" encoding="UTF-8"?>', "<?xml version='1.0' encoding='utf-16'?>",
+        // The encoding is not looked at: the text is characters already.
+        '<?xml version="1.0" encoding=""?>', '<?xml version="1.0" encoding="no-such-encoding"?>',
+        '<?xml version="1.0" standalone="yes"?>', "<?xml version='1.0' standalone='no'?>",
+        '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>', '<?xml version="1.0" encoding=\'UTF-8\' standalone = "no" ?>',
+        // Other processing instructions are skipped, whatever they hold.
+        '<?xml-stylesheet href="a"?>', '<?pi version="9"?>', '<?xml version="1.0"?><?xml-stylesheet href="a"?><?pi version="9"?>',
+    ];
+    for (const start of taken) {
+        assert.equal(schema.fromXml(`${start}<S>a</S>`, "S").text, "a", start);
+    }
+    const refused = [
+        // The version is 1.0 (the .NET library takes 1.00 as well).
+        ['<?xml version="1.1"?>', /the version of XML must be 1\.0 \(line 1, position 15\)/],
+        ['<?xml version="2.0"?>', /the version of XML must be 1\.0/],
+        ['<?xml version="1.00"?>', /the version of XML must be 1\.0/],
+        ['<?xml version=""?>', /the version of XML must be 1\.0/],
+        // It is there, and comes first.
+        ["<?xml?>", /the XML declaration has no version \(line 1, position 6\)/],
+        ["<?xml ?>", /the XML declaration has no version/],
+        ['<?xml encoding="UTF-8"?>', /the XML declaration must start with the version \(line 1, position 7\)/],
+        ['<?xml standalone="yes"?>', /the XML declaration must start with the version/],
+        // standalone is yes or no, after the encoding.
+        ['<?xml version="1.0" standalone="maybe"?>', /standalone must be "yes" or "no"/],
+        ['<?xml version="1.0" standalone="yes" encoding="UTF-8"?>', /once and in this order/],
+        // Nothing else, and nothing twice.
+        ['<?xml version="1.0" foo="bar"?>', /once and in this order/],
+        ['<?xml version="1.0" version="1.0"?>', /once and in this order/],
+        ['<?xml version="1.0" encoding="a" encoding="b"?>', /once and in this order/],
+        ['<?xml version="1.0" standalone="yes" standalone="yes"?>', /once and in this order/],
+        // White space between one and the next.
+        ['<?xml version="1.0"encoding="UTF-8"?>', /white space or "\?>" expected in the XML declaration \(line 1, position 20\)/],
+        ['<?xml version="1.0" encoding="UTF-8"standalone="yes"?>', /white space or "\?>" expected/],
+        // Values in quotes, the same at both ends.
+        ["<?xml version=1.0?>", /a value in quotes expected/],
+        ['<?xml version="1.0?>', /a value in quotes expected/],
+        ["<?xml version=\"1.0'?>", /a value in quotes expected/],
+        ['<?xml version="1.0" encoding=UTF-8?>', /a value in quotes expected/],
+        ['<?xml version?>', /"=" expected in the XML declaration/],
+        ['<?xml version="1.0" garbage?>', /once and in this order/],
+        ['<?xml version="1.0" ?', /once and in this order|white space/],
+        ['<?xml version="1.0"', /white space or "\?>" expected/],
+        // The name of the declaration, in the case it has.
+        ['<?XML version="1.0"?>', /an XML declaration is allowed only at the start/],
+        ['<?Xml version="1.0"?>', /an XML declaration is allowed only at the start/],
+    ];
+    for (const [start, message] of refused) {
+        assert.throws(() => schema.fromXml(`${start}<S>a</S>`, "S"), error =>
+            error instanceof Asn1ParseError && error.message.startsWith("Invalid XML: ") && message.test(error.message), start);
+    }
+});

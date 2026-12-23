@@ -154,8 +154,9 @@ class Generator {
             // A carriage return alone is written as an escape: as it is, TypeScript would read it as a
             // line feed, which ends a "--" comment that the carriage return doesn't end, and the text
             // would not be the module the code was generated from. Half of a surrogate pair too: it
-            // can't be written to a file.
-            const literal = text.replaceAll("\r\n", "\n").replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")
+            // can't be written to a file. A line of the module ends as those of the code do, but not
+            // inside a quoted string, where the carriage return is part of the value.
+            const literal = lineFeedsOutsideStrings(text).replaceAll("\\", "\\\\").replaceAll("`", "\\`").replaceAll("${", "\\${")
                 .replaceAll("\r", "\\r")
                 .replace(/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/g,
                     half => "\\u" + half.charCodeAt(0).toString(16));
@@ -409,4 +410,70 @@ function doc(text: string, indent: string): string {
     text = text.replace(/\s+/g, " ");
     if (text.length > 300) text = text.substring(0, 300) + "...";
     return `${indent}/** ${text.replaceAll("*/", "* /")} */\n`;
+}
+
+/**
+ * The text of a module with a line feed for every carriage return and line feed, but for those
+ * inside a quoted character string ("..."), which are characters of its value. Comments and strings
+ * are told apart as the lexer does (X.680 12.6, 12.10, 12.14).
+ */
+function lineFeedsOutsideStrings(text: string): string {
+    if (!text.includes("\r\n")) {
+        return text;
+    }
+    let out = "";
+    let copied = 0;
+    let pos = 0;
+    // A line break at pos, outside a string: one line feed.
+    const lineBreak = () => {
+        if (text[pos] === "\r" && text[pos + 1] === "\n") {
+            out += text.substring(copied, pos);
+            copied = pos + 1;
+        }
+    };
+    while (pos < text.length) {
+        const c = text[pos]!;
+        if (c === "-" && text[pos + 1] === "-") {
+            pos += 2;
+            while (pos < text.length && text[pos] !== "\n") {
+                if (text[pos] === "-" && text[pos + 1] === "-") {
+                    pos += 2;
+                    break;
+                }
+                lineBreak();
+                pos++;
+            }
+        } else if (c === "/" && text[pos + 1] === "*") {
+            let depth = 0;
+            do {
+                if (text[pos] === "/" && text[pos + 1] === "*") { depth++; pos += 2; }
+                else if (text[pos] === "*" && text[pos + 1] === "/") { depth--; pos += 2; }
+                else {
+                    lineBreak();
+                    pos++;
+                }
+            } while (depth > 0 && pos < text.length);
+        } else if (c === '"') {
+            pos++;
+            while (pos < text.length) {
+                if (text[pos] === '"') {
+                    if (text[pos + 1] !== '"') break;
+                    pos++;
+                }
+                pos++;
+            }
+            pos++;
+        } else if (c === "'") {
+            pos++;
+            while (pos < text.length && text[pos] !== "'") {
+                lineBreak();
+                pos++;
+            }
+            pos++;
+        } else {
+            lineBreak();
+            pos++;
+        }
+    }
+    return out + text.substring(copied);
 }

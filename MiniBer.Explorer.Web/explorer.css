@@ -245,6 +245,20 @@ pre.pane {
     box-shadow: inset 3px 0 0 var(--accent);
 }
 
+/* The place of the rows that are not in the page, when the rows are many. */
+#tree tbody tr.rest, #tree tbody tr.rest:hover {
+    background: none;
+}
+
+#tree tr.rest td {
+    padding: 0;
+}
+
+/* The page keeps the rows where they are by itself. */
+#structure {
+    overflow-anchor: none;
+}
+
 #tree .name {
     font-weight: 600;
 }

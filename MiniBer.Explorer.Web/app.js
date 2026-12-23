@@ -13,6 +13,10 @@ import { ExplorerDocument, all, canReadContents, findAt, fromFile, pathTo, sampl
 const shownBytes = 16 * 1024;
 // A structure with more rows than these opens with its first levels alone.
 const openRows = 300;
+// More rows than these are not all put in the page: those in view are, and those near them, a
+// piece at a time as the rows are scrolled.
+const mostRowsAtOnce = 2000;
+const rowsInPiece = 100;
 
 const $ = id => document.getElementById(id);
 const explorer = new ExplorerDocument(miniber);
@@ -115,38 +119,228 @@ function showTypes() {
     $("clear-modules").hidden = modules.length === 0;
 }
 
+// The rows of the structure: those of the values that are open, in order, each with its level.
+// When they are many, the page has the rows of some pieces alone, between two rows that take the
+// place of the others.
+const tree = {
+    rows: [],            // { item, depth }
+    index: new Map(),    // where each item is among the rows
+    inPieces: false,
+    pieces: new Map(),   // the pieces in the page: the number of each, and its rows
+    heights: [],         // the height of each piece that has been in the page
+    rowHeight: 24,       // of a row that has not been in the page yet: the mean of those that have
+    measured: [0, 0],    // the rows that gave the mean, and their height
+    before: null,        // the rows that take the place of the pieces before and after
+    after: null,
+    waiting: false,
+};
+
+function rowOf({ item, depth }) {
+    const row = element("tr");
+    row.item = item;
+    row.setAttribute("aria-selected", String(item === state.selected));
+    const name = element("td");
+    name.style.paddingLeft = `${10 + depth * 18}px`;
+    const toggle = element("span", "toggle", item.children.length === 0 ? "" : state.open.has(item) ? "▾" : "▸");
+    name.append(toggle, element("span", "name", item.name));
+    row.append(name,
+        element("td", "", item.typeText),
+        element("td", "number", item.offset < 0 ? "" : String(item.offset)),
+        element("td", "number", item.offset < 0 ? "" : String(item.length)),
+        element("td", "", item.valueText));
+    return row;
+}
+
+/** The row of the page for a row of the structure; null if it is not in the page now. */
+function rowAt(at) {
+    return tree.inPieces
+        ? tree.pieces.get(Math.floor(at / rowsInPiece))?.[at % rowsInPiece] ?? null
+        : $("tree").tBodies[0].rows[at] ?? null;
+}
+
+/** Where a row of the page is, from the top of what is seen of the structure. */
+function placeOf(row) {
+    return row.getBoundingClientRect().top - $("structure").getBoundingClientRect().top;
+}
+
+/** A row that is seen, and where: the selected one, or the first. Null if there is none. */
+function rowInView() {
+    const pane = $("structure");
+    if (pane.clientHeight === 0) return null;
+    const from = pane.getBoundingClientRect().top;
+    let found = null;
+    for (const row of $("tree").tBodies[0].rows) {
+        if (row.item === undefined) continue;
+        const box = row.getBoundingClientRect();
+        if (box.bottom <= from || box.top >= from + pane.clientHeight) continue;
+        if (found === null || row.item === state.selected) found = { item: row.item, place: box.top - from };
+        if (row.item === state.selected) break;
+    }
+    return found;
+}
+
 function showTree() {
     const body = $("tree").tBodies[0];
-    const rows = [];
+    // A row that is seen stays where it is, whatever opens or closes around it.
+    const kept = rowInView();
+    tree.rows = [];
     const add = (items, depth) => {
         for (const item of items) {
-            const row = element("tr");
-            row.item = item;
-            row.setAttribute("aria-selected", String(item === state.selected));
-            const name = element("td");
-            name.style.paddingLeft = `${10 + depth * 18}px`;
-            const toggle = element("span", "toggle", item.children.length === 0 ? "" : state.open.has(item) ? "▾" : "▸");
-            name.append(toggle, element("span", "name", item.name));
-            row.append(name,
-                element("td", "", item.typeText),
-                element("td", "number", item.offset < 0 ? "" : String(item.offset)),
-                element("td", "number", item.offset < 0 ? "" : String(item.length)),
-                element("td", "", item.valueText));
-            rows.push(row);
+            tree.rows.push({ item, depth });
             if (state.open.has(item)) add(item.children, depth + 1);
         }
     };
     add(state.result.roots, 0);
-    // Not as arguments: the rows can be more than those a function takes.
-    const fragment = document.createDocumentFragment();
-    for (const row of rows) fragment.append(row);
-    body.replaceChildren(fragment);
+    tree.index = new Map(tree.rows.map((row, at) => [row.item, at]));
+    tree.inPieces = tree.rows.length > mostRowsAtOnce;
+    tree.pieces = new Map();
+    tree.heights = [];
     const empty = explorer.data.length === 0;
     $("tree").hidden = empty;
     $("empty").hidden = !empty;
+
+    const at = kept === null ? undefined : tree.index.get(kept.item);
+    if (!tree.inPieces) {
+        // Not as arguments: the rows can be more than those a function takes.
+        const fragment = document.createDocumentFragment();
+        for (const row of tree.rows) fragment.append(rowOf(row));
+        body.replaceChildren(fragment);
+        if (at !== undefined) $("structure").scrollTop += placeOf(rowAt(at)) - kept.place;
+        return;
+    }
+    const rest = () => {
+        const row = element("tr", "rest");
+        row.append(element("td"));
+        row.firstChild.colSpan = 5;
+        return row;
+    };
+    tree.before = rest();
+    tree.after = rest();
+    body.replaceChildren(tree.before, tree.after);
+    if (at !== undefined) showPiecesAt(at, kept.place);
+    else showPieces();
 }
 
-function select(item, reveal) {
+/** Where each piece starts, from the first row, and where the last one ends. */
+function pieceStarts() {
+    const starts = [0];
+    for (let piece = 0, rows = tree.rows.length; rows > 0; piece++, rows -= rowsInPiece) {
+        starts.push(starts[piece] + (tree.heights[piece] ?? Math.min(rows, rowsInPiece) * tree.rowHeight));
+    }
+    return starts;
+}
+
+/** Puts in the page the pieces that are seen and those next to them, and takes away the others. */
+function showPieces(again = 0) {
+    const pane = $("structure");
+    // Nothing can be measured while another tab is open.
+    if (!tree.inPieces || pane.clientHeight === 0) return;
+    const body = $("tree").tBodies[0];
+    const atEnd = pane.scrollTop > 0 && pane.scrollTop + pane.clientHeight >= pane.scrollHeight - 1;
+    let starts = pieceStarts();
+    const count = starts.length - 1;
+    // What is seen, counted from the first row, and as much again before and after.
+    const top = pane.scrollTop - (placeOf(tree.before) + pane.scrollTop);
+    let first = 0;
+    while (first + 1 < count && starts[first + 1] <= top - pane.clientHeight) first++;
+    let last = first;
+    while (last + 1 < count && starts[last + 1] < top + 2 * pane.clientHeight) last++;
+
+    // A piece that stays keeps its place, whatever the height of the pieces that come in before it.
+    let kept = null;
+    for (const [piece, rows] of tree.pieces) {
+        if (piece < first || piece > last) {
+            for (const row of rows) row.remove();
+            tree.pieces.delete(piece);
+        } else if (kept === null) {
+            kept = { row: rows[0], place: placeOf(rows[0]) };
+        }
+    }
+    let next = tree.after;
+    for (let piece = last; piece >= first; piece--) {
+        let rows = tree.pieces.get(piece);
+        if (rows === undefined) {
+            rows = tree.rows.slice(piece * rowsInPiece, (piece + 1) * rowsInPiece).map(rowOf);
+            const fragment = document.createDocumentFragment();
+            for (const row of rows) fragment.append(row);
+            body.insertBefore(fragment, next);
+            tree.pieces.set(piece, rows);
+        }
+        next = rows[0];
+    }
+    // The heights the pieces have, now that they are in the page.
+    for (let piece = first; piece <= last; piece++) {
+        const rows = tree.pieces.get(piece);
+        const height = rows.at(-1).nextElementSibling.getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
+        if (tree.heights[piece] === undefined) {
+            tree.measured = [tree.measured[0] + rows.length, tree.measured[1] + height];
+        }
+        tree.heights[piece] = height;
+    }
+    // The mean changes where the pieces not yet seen are thought to be: not when the rows were put
+    // where the pane has been scrolled to by that, with no row that stays to tell where they were.
+    if (tree.measured[1] > 0 && (kept !== null || first === 0)) tree.rowHeight = tree.measured[1] / tree.measured[0];
+    starts = pieceStarts();
+    tree.before.firstChild.style.height = `${starts[first]}px`;
+    tree.after.firstChild.style.height = `${starts[count] - starts[last + 1]}px`;
+    if (kept !== null) {
+        const moved = placeOf(kept.row) - kept.place;
+        if (Math.abs(moved) >= 0.5) pane.scrollTop += moved;
+    }
+    // The end is the end: the heights of the rows before the last ones are known only in part.
+    if (atEnd && again < 3 && pane.scrollTop + pane.clientHeight < pane.scrollHeight - 1) {
+        pane.scrollTop = pane.scrollHeight;
+        showPieces(again + 1);
+    }
+}
+
+/** Shows the pieces around a row, with the row at a place from the top of what is seen. */
+function showPiecesAt(at, place) {
+    const pane = $("structure");
+    if (pane.clientHeight === 0) return;
+    const starts = pieceStarts();
+    const piece = Math.floor(at / rowsInPiece);
+    // Where the row is thought to be, then where it is.
+    tree.before.firstChild.style.height = "0";
+    tree.after.firstChild.style.height = `${starts.at(-1)}px`;
+    for (const rows of tree.pieces.values()) {
+        for (const row of rows) row.remove();
+    }
+    tree.pieces = new Map();
+    const head = placeOf(tree.before) + pane.scrollTop;
+    pane.scrollTop = head + starts[piece] + (at % rowsInPiece) * tree.rowHeight - place;
+    showPieces();
+    const row = rowAt(at);
+    if (row !== null) {
+        pane.scrollTop += placeOf(row) - place;
+        showPieces();
+    }
+}
+
+/** Scrolls the least that brings a row of the structure in view. */
+function reveal(item) {
+    const at = tree.index.get(item);
+    if (at === undefined) return;
+    if (rowAt(at) === null && tree.inPieces) {
+        // Not in the page: brought to the top if it is before the rows that are, to the bottom if after.
+        const pane = $("structure");
+        const before = at < Math.min(...tree.pieces.keys()) * rowsInPiece;
+        showPiecesAt(at, before ? placeOf(tree.before) + pane.scrollTop : pane.clientHeight - 2 * tree.rowHeight);
+    }
+    rowAt(at)?.scrollIntoView({ block: "nearest" });
+}
+
+$("structure").addEventListener("scroll", () => {
+    if (!tree.inPieces || tree.waiting) return;
+    tree.waiting = true;
+    requestAnimationFrame(() => {
+        tree.waiting = false;
+        showPieces();
+    });
+}, { passive: true });
+window.addEventListener("resize", () => showPieces());
+
+function select(item, inView) {
     if (item === null) return;
     state.selected = item;
     let opened = false;
@@ -158,14 +352,12 @@ function select(item, reveal) {
         showTree();
     } else {
         for (const row of $("tree").tBodies[0].rows) {
-            row.setAttribute("aria-selected", String(row.item === item));
+            if (row.item !== undefined) row.setAttribute("aria-selected", String(row.item === item));
         }
     }
     showSelection();
     showStatus();
-    if (reveal) {
-        [...$("tree").tBodies[0].rows].find(row => row.item === item)?.scrollIntoView({ block: "nearest" });
-    }
+    if (inView) reveal(item);
 }
 
 function showSelection() {
@@ -251,6 +443,8 @@ function showText() {
         tab.setAttribute("aria-selected", String(tab.dataset.tab === state.tab));
     }
     $("structure").hidden = text !== null;
+    // The rows that were not put in the page while the structure was not shown.
+    showPieces();
     $("text").hidden = text === null;
     $("text").textContent = text ?? "";
     const hasText = text !== null && (state.tab === "typescript" ? explorer.schema !== null
@@ -324,7 +518,7 @@ $("save-text").addEventListener("click", () => {
 // The structure: a click selects, a click on the mark opens and closes; and the keys of a tree.
 $("tree").addEventListener("click", event => {
     const row = event.target.closest("tbody tr");
-    if (row === null) return;
+    if (row === null || row.item === undefined) return;
     if (event.target.classList.contains("toggle") && row.item.children.length > 0) {
         toggle(row.item);
     }
@@ -332,11 +526,11 @@ $("tree").addEventListener("click", event => {
 });
 $("tree").addEventListener("dblclick", event => {
     const row = event.target.closest("tbody tr");
-    if (row !== null && row.item.children.length > 0 && !event.target.classList.contains("toggle")) toggle(row.item);
+    if (row !== null && row.item !== undefined && row.item.children.length > 0 && !event.target.classList.contains("toggle")) toggle(row.item);
 });
 $("tree").addEventListener("keydown", event => {
-    const rows = [...$("tree").tBodies[0].rows].map(row => row.item);
-    const at = rows.indexOf(state.selected);
+    const rows = tree.rows.map(row => row.item);
+    const at = tree.index.get(state.selected) ?? -1;
     const item = state.selected;
     if (item === null) return;
     switch (event.key) {

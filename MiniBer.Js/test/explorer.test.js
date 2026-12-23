@@ -24,6 +24,21 @@ const bytes = text => Uint8Array.from(text.split(" ").filter(h => h.length > 0),
 const rules = miniber.EncodingRules;
 const rows = items => [...explorer.all(items)].map(i => `${i.name}|${i.typeText}|${i.offset}|${i.length}|${i.valueText}`);
 
+test("a line break in a quoted string of a module is in its value", { skip }, () => {
+    // The text of a module is given to the library as it is: nothing in the page writes it again.
+    const document = opened('L DEFINITIONS ::= BEGIN\r\n  greeting UTF8String ::= "a\r\nb"\r\n' +
+        '  Note ::= SEQUENCE { text UTF8String DEFAULT "c\r\nd" }\r\nEND\r\n', "30 00");
+    const result = document.decode("L.Note", rules.Der);
+    assert.equal(document.schema.getValue("greeting").value.text, "a\r\nb");
+    // The component is not in the data: its DEFAULT is shown, on one line.
+    assert.equal(result.roots[0].children[0].valueText, '"c  d"');
+    assert.equal(document.schema.decode(Uint8Array.of(0x30, 0x00), "L.Note").field("text").text, "c\r\nd");
+    assert.ok(document.typeScript("L.Note").includes("text?: string;"));
+    assert.equal(explorer.hex(Uint8Array.of(0, 0x0a, 0xff), 16), "00 0A FF");
+    assert.equal(explorer.hex(Uint8Array.of(0, 0x0a, 0xff), 2), "00 0A ... (3 bytes)");
+    assert.equal(explorer.hex(new Uint8Array(0), 16), "");
+});
+
 function opened(module, data) {
     const document = new explorer.ExplorerDocument(miniber);
     if (module !== null) document.addModule("M.asn", module);

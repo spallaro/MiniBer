@@ -19,6 +19,8 @@ import type { AlgorithmIdentifier, Name, TBSCertificate } from "./generated/PKIX
 import { BasicConstraints, KeyUsage, idCeBasicConstraints, idCeKeyUsage } from "./generated/PKIX1Implicit88.js";
 import { Item, Order, Payment, Status, idShop } from "./generated/Shop.js";
 import { schema } from "./generated/asn1Schema.js";
+import { Note } from "./generated/lines/Lines.js";
+import { schema as linesSchema } from "./generated/lines/asn1Schema.js";
 
 // Types that are the same, for the compiler.
 type Same<A, B> = (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2) ? true : false;
@@ -184,4 +186,10 @@ export function run(equal: (actual: unknown, expected: unknown, what: string) =>
     const message1 = LDAPMessage.decode(bind);
     equal("bindRequest" in message1.protocolOp && hex(message1.protocolOp.bindRequest.name), hex(ascii("cn=admin")), "LDAP");
     equal(hex(LDAPMessage.encode(message1)), hex(bind), "LDAP round trip");
+
+    // A module whose lines end with CR LF: the two are in the values of its quoted strings.
+    equal(linesSchema().getValue("greeting").value.text, "a\r\nb", "a value with a line break");
+    equal(Note.decode(Uint8Array.of(0x30, 0x00)).text, 'c\r\n"d"\r\n', "a DEFAULT with line breaks");
+    equal(hex(Note.encode({ text: 'c\r\n"d"\r\n' })), "30 00", "the DEFAULT with line breaks is left out");
+    equal(hex(Note.encode({ text: 'c\n"d"\n' })), "30 08 0C 06 63 0A 22 64 22 0A", "another text is written");
 }

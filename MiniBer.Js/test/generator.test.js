@@ -92,6 +92,10 @@ test("the generated types compile, and work as they say",
         for (const file of code.files) {
             writeFileSync(`${generated}/odd/${file.name}`, file.text);
         }
+        mkdirSync(generated + "/lines");
+        for (const file of generateTypeScript(lines).files) {
+            writeFileSync(`${generated}/lines/${file.name}`, file.text);
+        }
 
         // Everything is compiled together with a program that uses it, test-types/usage.ts, with strict settings,
         // and with the declarations of the library itself checked: what the compiler accepts is then run.
@@ -105,6 +109,34 @@ test("the generated types compile, and work as they say",
         run((actual, expected, what) => assert.deepStrictEqual(actual, expected, what),
             { certificate: data("SelfSigned.cer"), signedCms: data("SignedCms.der") });
     });
+
+// Lines that end with a carriage return and a line feed, also inside quoted strings, where the two
+// are characters of the value; a quote in a comment starts no string.
+const lines = 'Lines DEFINITIONS ::= BEGIN\r\n  -- "a comment\r\n  greeting UTF8String ::= "a\r\nb"\r\n' +
+    '  /* " */ Note ::= SEQUENCE { text UTF8String DEFAULT "c\r\n""d""\r\n", data OCTET STRING DEFAULT \'0A\r\n0B\'H }\r\nEND\r\n';
+
+test("a line break in a quoted string of a module is in the generated code as it is", () => {
+    const code = generateTypeScript(lines);
+    const holder = code.files[0].text;
+    // In the file every carriage return is written as an escape, and a line ends with a line feed.
+    assert.equal(holder.includes("\r"), false);
+    assert.equal(holder.split("\\r\n").length, 4);
+    const read = embedded(holder);
+    assert.deepEqual(read, ['Lines DEFINITIONS ::= BEGIN\n  -- "a comment\n  greeting UTF8String ::= "a\r\nb"\n' +
+        '  /* " */ Note ::= SEQUENCE { text UTF8String DEFAULT "c\r\n""d""\r\n", data OCTET STRING DEFAULT \'0A\n0B\'H }\nEND\n']);
+    // The same schema, values included.
+    const given = Asn1Schema.parse(lines);
+    const again = Asn1Schema.parse(read);
+    assert.equal(given.getValue("greeting").value.text, "a\r\nb");
+    assert.equal(again.getValue("greeting").value.text, "a\r\nb");
+    const empty = Uint8Array.of(0x30, 0x00);
+    for (const schema of [given, again]) {
+        assert.equal(schema.decode(empty, "Note").field("text").text, 'c\r\n"d"\r\n');
+        assert.deepEqual(schema.decode(empty, "Note").field("data").bytes, Uint8Array.of(0x0a, 0x0b));
+        assert.deepEqual(schema.encode("Note", { text: 'c\r\n"d"\r\n' }), empty);
+        assert.notDeepEqual(schema.encode("Note", { text: 'c\n"d"\n' }), empty);
+    }
+});
 
 test("names, and what has none", () => {
     const code = generateTypeScript(odd);

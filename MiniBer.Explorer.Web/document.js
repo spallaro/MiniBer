@@ -756,7 +756,11 @@ function headerLength(node) {
 }
 
 function addNodeDetails(item, node, shift) {
-    const header = Uint8Array.of(...(node.identifierOctets ?? []), ...(node.lengthOctets ?? []));
+    const identifier = node.identifierOctets ?? new Uint8Array(0);
+    const length = node.lengthOctets ?? new Uint8Array(0);
+    const header = new Uint8Array(identifier.length + length.length);
+    header.set(identifier);
+    header.set(length, identifier.length);
     item.details.push(
         ["Tag", `${node.tag}, ${node.isConstructed ? "constructed" : "primitive"}`],
         ["Offset", String(node.offset + shift)],
@@ -823,9 +827,15 @@ function membersOf(text, name) {
     return members;
 }
 
+const hexOfByte = Array.from({ length: 256 }, (_, b) => b.toString(16).toUpperCase().padStart(2, "0"));
+
 export function hex(bytes, most) {
     const shown = Math.min(bytes.length, Math.max(most, 1));
-    const text = Array.from(bytes.subarray(0, shown), b => b.toString(16).toUpperCase().padStart(2, "0")).join(" ");
+    // Written for every value there is: one piece after the other.
+    let text = "";
+    for (let i = 0; i < shown; i++) {
+        text += i === 0 ? hexOfByte[bytes[i]] : " " + hexOfByte[bytes[i]];
+    }
     return shown < bytes.length ? `${text} ... (${bytes.length} bytes)` : text;
 }
 

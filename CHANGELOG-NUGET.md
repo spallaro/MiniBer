@@ -3,6 +3,14 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Fixed
+
+- MiniBer for JavaScript: `fromXml` reads the XML declaration, and refuses one that is not valid, as the .NET library does: a version that is not `1.0`, no version, `standalone` that is not `yes` or `no`, an attribute it doesn't have, one written twice or out of order, no white space between two, a value without quotes. Before, anything up to `?>` was taken.
+- MiniBer for JavaScript: the modules in the code that `generateTypeScript` writes keep a line break written as carriage return and line feed inside a quoted string, as in `"a\r\nb"`: the value of the string, or of a `DEFAULT`, is the one the module gives. Before, the generated code read it with a line feed alone.
+- MiniBer Explorer for the web: data with very many values, 200,000 of them, is shown at once: the rows of the structure are put in the page as they are scrolled to, not all when the data is opened, which took ten seconds.
+
 ## 4.7.0
 
 ### Changed

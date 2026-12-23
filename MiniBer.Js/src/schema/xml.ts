@@ -135,7 +135,67 @@ class XmlReader {
         if (target.toLowerCase() === "xml" && (at !== 0 || target !== "xml")) {
             throw this.error("an XML declaration is allowed only at the start of the document", at);
         }
+        if (target === "xml") {
+            this.declaration();
+            return;
+        }
         this.skipTo("?>", "processing instruction");
+    }
+
+    /**
+     * The XML declaration, after its name (XML 2.8): the version, which is 1.0, then the encoding
+     * and standalone, each one optional, in this order. The encoding is not looked at: the text is
+     * characters already.
+     */
+    private declaration(): void {
+        const xml = this.xml;
+        const expected = ["version", "encoding", "standalone"];
+        let next = 0;
+        for (;;) {
+            const space = this.pos;
+            this.skipSpace();
+            if (xml.startsWith("?>", this.pos)) {
+                if (next === 0) throw this.error("the XML declaration has no version");
+                this.pos += 2;
+                return;
+            }
+            if (this.pos === space) {
+                throw this.error(next === 0 ? "the XML declaration has no version" : "white space or \"?>\" expected in the XML declaration");
+            }
+            const at = this.pos;
+            let length = 0;
+            while (isNameChar(xml.charCodeAt(at + length))) length++;
+            const name = xml.substring(at, at + length);
+            const index = expected.indexOf(name, next);
+            if (index < 0 || index === 0 && next !== 0) {
+                throw this.error(next === 0
+                    ? "the XML declaration must start with the version"
+                    : "version, encoding and standalone, once and in this order, expected in the XML declaration", at);
+            }
+            if (next === 0 && index !== 0) {
+                throw this.error("the XML declaration must start with the version", at);
+            }
+            this.pos += length;
+            this.skipSpace();
+            if (xml[this.pos] !== "=") throw this.error('"=" expected in the XML declaration');
+            this.pos++;
+            this.skipSpace();
+            const quote = xml[this.pos];
+            const end = quote === '"' || quote === "'" ? xml.indexOf(quote, this.pos + 1) : -1;
+            const close = xml.indexOf("?>", this.pos);
+            if (end < 0 || close >= 0 && end > close) {
+                throw this.error("a value in quotes expected in the XML declaration");
+            }
+            const value = xml.substring(this.pos + 1, end);
+            if (index === 0 && value !== "1.0") {
+                throw this.error("the version of XML must be 1.0", this.pos);
+            }
+            if (index === 2 && value !== "yes" && value !== "no") {
+                throw this.error('standalone must be "yes" or "no"', this.pos);
+            }
+            this.pos = end + 1;
+            next = index + 1;
+        }
     }
 
     private name(): string {
