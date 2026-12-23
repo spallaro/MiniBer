@@ -3,7 +3,9 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
-## Unreleased
+## 4.7.1
+
+A version of the npm package alone: the NuGet package has no changes, and stays at 4.7.0.
 
 ### Fixed
 

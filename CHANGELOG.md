@@ -1,6 +1,8 @@
 # Changelog for MiniBer
 
-## Unreleased
+## 4.7.1
+
+A version of the npm package alone: the NuGet package has no changes, and stays at 4.7.0.
 
 ### Fixed
 
