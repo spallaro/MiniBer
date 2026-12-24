@@ -379,7 +379,7 @@ namespace MiniBer.UnitTests
         {
             Rejected(() => Der(Hex(hex)), message);
             Assert.AreEqual(1, Decoder.Decode(Hex(hex)).Count); // BER: as it was
-            if (!hex.StartsWith("2", StringComparison.Ordinal) && !hex.StartsWith("3", StringComparison.Ordinal))
+            if (hex.Length == 0 || (hex[0] != '2' && hex[0] != '3'))
             {
                 Rejected(() => Cer(Hex(hex)), message);
             }

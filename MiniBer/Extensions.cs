@@ -59,7 +59,7 @@ namespace MiniBer
                 return text;
             }
             int length = char.IsHighSurrogate(text[max - 1]) ? max - 1 : max;
-            return text.Substring(0, length) + "...";
+            return text.Remove(length) + "...";
         }
 
         internal static string ToHexString(this byte[]? value)

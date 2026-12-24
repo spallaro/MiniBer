@@ -12,6 +12,10 @@ namespace MiniBer.UnitTests
     [TestClass]
     public sealed class HardeningTests
     {
+        private static readonly string[] NamesXY = { "x", "y" };
+        private static readonly string[] NamesZW = { "z", "w" };
+        private static readonly string[] NamesMixed = { "integer2", "", "integer3", "integer4", "integer", "integer5" };
+
         private static byte[] Hex(string hex) =>
             hex.Split(' ').Where(h => h.Length > 0).Select(h => Convert.ToByte(h, 16)).ToArray();
 
@@ -773,9 +777,9 @@ namespace MiniBer.UnitTests
                 "Y ::= SEQUENCE { y SEQUENCE OF SEQUENCE { COMPONENTS OF Z } } " +
                 "Z ::= SEQUENCE { z INTEGER DEFAULT 3, w Y OPTIONAL }"));
 
-            CollectionAssert.AreEqual(new[] { "x", "y" }, schema.GetType("X")!.Components.Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(NamesXY, schema.GetType("X")!.Components.Select(c => c.Name).ToArray());
             var inner = schema.GetType("Y")!.Components[0].Type.ElementType!;
-            CollectionAssert.AreEqual(new[] { "z", "w" }, inner.Components.Select(c => c.Name).ToArray());
+            CollectionAssert.AreEqual(NamesZW, inner.Components.Select(c => c.Name).ToArray());
         }
 
         [TestMethod]
@@ -793,7 +797,7 @@ namespace MiniBer.UnitTests
             CollectionAssert.AreEqual(expected, encoded);
 
             // From plain values: the octets must be given at some level.
-            Assert.ThrowsException<ArgumentException>(() => schema.Encode("A", new object[0]));
+            Assert.ThrowsException<ArgumentException>(() => schema.Encode("A", Array.Empty<object>()));
             CollectionAssert.AreEqual(new byte[] { 0x04, 0x01, 0x07 }, schema.Encode("A", new byte[] { 7 }));
         }
 
@@ -1166,7 +1170,7 @@ namespace MiniBer.UnitTests
             // A name written is not given again.
             var mixed = Asn1Schema.Parse(Module("T ::= SEQUENCE { integer2 NULL, INTEGER, INTEGER, INTEGER, integer BOOLEAN, INTEGER }")).GetType("T");
             CollectionAssert.AreEqual(
-                new[] { "integer2", "", "integer3", "integer4", "integer", "integer5" }, mixed.Components.Select(c => c.Name).ToArray());
+                NamesMixed, mixed.Components.Select(c => c.Name).ToArray());
         }
 
         [TestMethod]

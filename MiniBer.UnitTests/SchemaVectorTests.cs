@@ -459,7 +459,7 @@ namespace MiniBer.UnitTests
             {
                 if (part.StartsWith(name, StringComparison.Ordinal))
                 {
-                    return int.Parse(part.Substring(name.Length), CultureInfo.InvariantCulture);
+                    return int.Parse(part.Remove(0, name.Length), CultureInfo.InvariantCulture);
                 }
             }
             return without;

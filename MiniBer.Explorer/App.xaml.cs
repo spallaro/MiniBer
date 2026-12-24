@@ -75,7 +75,7 @@ namespace MiniBer.Explorer
             try
             {
                 string message = e.Exception.Message;
-                if (message.Length > 500) message = message.Substring(0, 500) + "...";
+                if (message.Length > 500) message = message.Remove(500) + "...";
                 MessageBox.Show(
                     $"Something went wrong, and what was being done was left undone.\n\n{e.Exception.GetType().Name}: {message}",
                     "MiniBer Explorer", MessageBoxButton.OK, MessageBoxImage.Error);

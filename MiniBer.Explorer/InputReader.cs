@@ -41,7 +41,7 @@ namespace MiniBer.Explorer
             if (TryFindPem(text, out string label, out string body) && TryBase64(body, out bytes))
             {
                 label = label.Trim();
-                format = $"PEM ({(label.Length > 64 ? label.Substring(0, 64) + "..." : label)})";
+                format = $"PEM ({(label.Length > 64 ? label.Remove(64) + "..." : label)})";
                 return true;
             }
             if (TryHex(text, out bytes))
