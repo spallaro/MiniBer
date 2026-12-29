@@ -1,6 +1,6 @@
 # Changelog for MiniBer
 
-## Unreleased
+## 4.8.0
 
 ### Fixed
 
