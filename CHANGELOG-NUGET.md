@@ -3,6 +3,14 @@
 Versions 4.x. The changes of the earlier versions are in the full changelog:
 https://github.com/spallaro/MiniBer/blob/main/CHANGELOG.md
 
+## Unreleased
+
+### Fixed
+
+- `Asn1Schema.Parse` reads the assignment written on the same line after one that is skipped: in `T{X Y} ::= INTEGER U ::= BOOLEAN`, `U` was lost, with a warning about an information object named `INTEGER`. Also in MiniBer for JavaScript.
+- `Asn1Schema.Parse` reads an object whose class has a `WITH SYNTAX` with an optional group that begins with a field, when the group is not there: with `WITH SYNTAX { [&Type] IDENTIFIED BY &id }`, the object `{ IDENTIFIED BY 4 }` was skipped with a warning. Also in MiniBer for JavaScript.
+- A bracket that is not closed in an assignment that is skipped gives an error that says which bracket and where, as in `"(" is not closed.`, not `Module M has no END.` Also in MiniBer for JavaScript.
+
 ## 4.7.1
 
 A version of the npm package alone: the NuGet package has no changes, and stays at 4.7.0.

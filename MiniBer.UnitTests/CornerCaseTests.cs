@@ -613,7 +613,7 @@ namespace MiniBer.UnitTests
 
         [TestMethod]
         [DataRow("THING ::= CLASS { &id OBJECT IDENTIFIER UNIQUE } Set THING ::= { ", "\"{\" not closed")]
-        [DataRow("X ::= INTEGER Odd{A, ", "has no END")]
+        [DataRow("X ::= INTEGER Odd{A, ", "is not closed")]
         [DataRow("OneOf ::= BOOLEAN OneOf{INTEGER:n} INTEGER ::= { n } END", "OneOf is defined twice")]
         [DataRow("OneOf{INTEGER:n} INTEGER ::= { n } OneOf{INTEGER:m} INTEGER ::= { m } END", "OneOf is defined twice")]
         [DataRow("X ::= INTEGER (5 END", "Constraint not closed")]

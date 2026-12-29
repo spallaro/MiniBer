@@ -731,7 +731,7 @@ export class Asn1Parser {
                     } while (this.accept(","));
                 }
             } else {
-                this.parseDefinedSyntax(objectClass.syntax, result);
+                this.parseDefinedSyntax(objectClass.syntax, result, null);
             }
             this.expect("}");
             const missing = objectClass.fields.find(f => !f.canBeAbsent && result.get(f.name) === null);
@@ -744,8 +744,13 @@ export class Asn1Parser {
         }
     }
 
-    private parseDefinedSyntax(items: readonly Asn1SyntaxItem[], result: Asn1Object): void {
-        for (const item of items) {
+    /**
+     * Reads an object as the items of the WITH SYNTAX say. after is the word that comes after the
+     * items, null if there is none or it is not a word.
+     */
+    private parseDefinedSyntax(items: readonly Asn1SyntaxItem[], result: Asn1Object, after: string | null): void {
+        for (let i = 0; i < items.length; i++) {
+            const item = items[i]!;
             if (item.literal !== null) {
                 const t = this.peek();
                 if (!isLiteral(t, item.literal)) {
@@ -754,19 +759,26 @@ export class Asn1Parser {
                 this.pos++;
             } else if (item.field !== null) {
                 this.addSetting(result, result.class.getField(item.field)!);
-            } else if (this.groupStarts(item.group!)) {
-                this.parseDefinedSyntax(item.group!, result);
+            } else {
+                const next = i + 1 < items.length ? items[i + 1]!.literal : after;
+                if (this.groupStarts(item.group!, next)) {
+                    this.parseDefinedSyntax(item.group!, result, next);
+                }
             }
         }
     }
 
-    /** True if what comes next is the beginning of the optional group. */
-    private groupStarts(group: readonly Asn1SyntaxItem[]): boolean {
+    /**
+     * True if what comes next is the beginning of the optional group. A group that begins with a
+     * field is not there when what comes next is the word that comes after it.
+     */
+    private groupStarts(group: readonly Asn1SyntaxItem[], after: string | null): boolean {
         for (const item of group) {
             if (item.group === null) {
-                return item.literal !== null ? isLiteral(this.peek(), item.literal) : !this.peek().is("}");
+                if (item.literal !== null) return isLiteral(this.peek(), item.literal);
+                return !this.peek().is("}") && (after === null || !isLiteral(this.peek(), after));
             }
-            if (this.groupStarts(item.group)) {
+            if (this.groupStarts(item.group, after)) {
                 return true;
             }
         }
@@ -1161,17 +1173,28 @@ export class Asn1Parser {
      */
     private skipToNextAssignment(start: number): void {
         const tokens = this.tokens;
-        let depth = 0;
+        const open: Asn1Token[] = []; // the brackets that are open
+        let notClosed: Asn1Token | null = null;
         let ownAssignment = -1;
         for (let i = start; i < tokens.length; i++) {
             const t = tokens[i]!;
+            const depth = open.length;
             if (t.kind === Asn1TokenKind.EndOfText) {
+                if (depth > 0) {
+                    // The module would seem to have no END: what is wrong is the bracket.
+                    notClosed ??= open[0]!;
+                    throw this.error(`${notClosed} is not closed.`, notClosed);
+                }
                 this.pos = i;
                 return;
             }
-            if (t.is("{") || t.is("(") || t.is("[")) depth++;
-            else if (t.is("}") || t.is(")") || t.is("]")) depth = Math.max(0, depth - 1);
-            else if (depth === 0 && t.is("END") && ownAssignment >= 0) {
+            if (t.is("{") || t.is("(") || t.is("[")) open.push(t);
+            else if (t.is("}") || t.is(")") || t.is("]")) {
+                if (depth > 0) {
+                    if (notClosed === null && !closes(open[depth - 1]!, t)) notClosed = open[depth - 1]!;
+                    open.pop();
+                }
+            } else if (depth === 0 && t.is("END") && ownAssignment >= 0) {
                 this.pos = i;
                 return;
             } else if (depth === 0 && t.is("::=")) {
@@ -1197,7 +1220,7 @@ export class Asn1Parser {
                 } else {
                     // Same line as the skipped assignment: "name Type ::=" or "Name ::=".
                     this.pos = k > ownAssignment + 1 && tokens[k]!.isTypeReference &&
-                        tokens[k - 1]!.kind === Asn1TokenKind.Identifier ? k - 1 : k;
+                        this.isLeftSideName(k - 1, i) ? k - 1 : k;
                 }
                 // Never back into the skipped assignment, or it would be read again without end:
                 // a "}" before "::=" with no "{" of its own takes k there.
@@ -1205,6 +1228,17 @@ export class Asn1Parser {
                 return;
             }
         }
+    }
+
+    /**
+     * True if the word at k, before the type or the class that comes before the "::=" at
+     * assignment, is the name of that assignment and not the end of the one passed over: a value
+     * reference, or the name of a set, which has "{" after its "::=".
+     */
+    private isLeftSideName(k: number, assignment: number): boolean {
+        const name = this.tokens[k]!;
+        if (name.isValueReference) return true;
+        return name.isTypeReference && assignment + 1 < this.tokens.length && this.tokens[assignment + 1]!.is("{");
     }
 
     // ---------------------------------------------------------------
@@ -1892,6 +1926,11 @@ function allSyntaxFields(items: readonly Asn1SyntaxItem[]): string[] {
         if (item.group !== null) pushAll(names, allSyntaxFields(item.group));
     }
     return names;
+}
+
+/** True if the closing bracket is the one of the opening bracket. */
+function closes(opening: Asn1Token, closing: Asn1Token): boolean {
+    return closing.is(opening.text === "{" ? "}" : opening.text === "(" ? ")" : "]");
 }
 
 function isLiteral(t: Asn1Token, literal: string): boolean {

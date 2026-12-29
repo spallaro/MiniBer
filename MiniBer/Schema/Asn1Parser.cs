@@ -908,7 +908,7 @@ namespace MiniBer.Schema
                 }
                 else
                 {
-                    ParseDefinedSyntax(objectClass.Syntax, result);
+                    ParseDefinedSyntax(objectClass.Syntax, result, null);
                 }
                 Expect("}");
 
@@ -925,10 +925,15 @@ namespace MiniBer.Schema
             }
         }
 
-        private void ParseDefinedSyntax(IReadOnlyList<Asn1SyntaxItem> items, Asn1Object result)
+        /// <summary>
+        /// Reads an object as the items of the WITH SYNTAX say. <paramref name="after"/> is the word
+        /// that comes after the items, null if there is none or it is not a word.
+        /// </summary>
+        private void ParseDefinedSyntax(IReadOnlyList<Asn1SyntaxItem> items, Asn1Object result, string? after)
         {
-            foreach (var item in items)
+            for (int i = 0; i < items.Count; i++)
             {
+                var item = items[i];
                 if (item.Literal != null)
                 {
                     var t = Peek();
@@ -942,9 +947,13 @@ namespace MiniBer.Schema
                 {
                     AddSetting(result, result.Class.GetField(item.Field)!);
                 }
-                else if (GroupStarts(item.Group!))
+                else
                 {
-                    ParseDefinedSyntax(item.Group!, result);
+                    string? next = i + 1 < items.Count ? items[i + 1].Literal : after;
+                    if (GroupStarts(item.Group!, next))
+                    {
+                        ParseDefinedSyntax(item.Group!, result, next);
+                    }
                 }
             }
         }
@@ -953,17 +962,19 @@ namespace MiniBer.Schema
             t.Kind is Asn1TokenKind.Identifier or Asn1TokenKind.Symbol && t.Text == literal;
 
         /// <summary>
-        /// True if what comes next is the beginning of the optional group.
+        /// True if what comes next is the beginning of the optional group. A group that begins with a
+        /// field is not there when what comes next is the word that comes after it.
         /// </summary>
-        private bool GroupStarts(IReadOnlyList<Asn1SyntaxItem> group)
+        private bool GroupStarts(IReadOnlyList<Asn1SyntaxItem> group, string? after)
         {
             foreach (var item in group)
             {
                 if (item.Group == null)
                 {
-                    return item.Literal != null ? IsLiteral(Peek(), item.Literal) : !Peek().Is("}");
+                    if (item.Literal != null) return IsLiteral(Peek(), item.Literal);
+                    return !Peek().Is("}") && (after == null || !IsLiteral(Peek(), after));
                 }
-                if (GroupStarts(item.Group))
+                if (GroupStarts(item.Group, after))
                 {
                     return true;
                 }
@@ -1437,18 +1448,33 @@ namespace MiniBer.Schema
         /// </summary>
         private void SkipToNextAssignment(int start)
         {
-            int depth = 0;
+            var open = new List<Asn1Token>(); // the brackets that are open
+            Asn1Token? notClosed = null;
             int ownAssignment = -1;
             for (int i = start; i < tokens.Count; i++)
             {
                 var t = tokens[i];
+                int depth = open.Count;
                 if (t.Kind == Asn1TokenKind.EndOfText)
                 {
+                    if (depth > 0)
+                    {
+                        // The module would seem to have no END: what is wrong is the bracket.
+                        var culprit = notClosed ?? open[0];
+                        throw Error($"{culprit} is not closed.", culprit);
+                    }
                     pos = i;
                     return;
                 }
-                if (t.Is("{") || t.Is("(") || t.Is("[")) depth++;
-                else if (t.Is("}") || t.Is(")") || t.Is("]")) depth = Math.Max(0, depth - 1);
+                if (t.Is("{") || t.Is("(") || t.Is("[")) open.Add(t);
+                else if (t.Is("}") || t.Is(")") || t.Is("]"))
+                {
+                    if (depth > 0)
+                    {
+                        if (notClosed == null && !Closes(open[depth - 1], t)) notClosed = open[depth - 1];
+                        open.RemoveAt(depth - 1);
+                    }
+                }
                 else if (depth == 0 && t.Is("END") && ownAssignment >= 0)
                 {
                     pos = i;
@@ -1483,7 +1509,7 @@ namespace MiniBer.Schema
                     else
                     {
                         // Same line as the skipped assignment: "name Type ::=" or "Name ::=".
-                        pos = k > ownAssignment + 1 && tokens[k].IsTypeReference && tokens[k - 1].Kind == Asn1TokenKind.Identifier ? k - 1 : k;
+                        pos = k > ownAssignment + 1 && tokens[k].IsTypeReference && IsLeftSideName(k - 1, i) ? k - 1 : k;
                     }
                     // Never back into the skipped assignment, or it would be read again without end:
                     // a "}" before "::=" with no "{" of its own takes k there.
@@ -1491,6 +1517,22 @@ namespace MiniBer.Schema
                     return;
                 }
             }
+        }
+
+        /// <summary>True if the closing bracket is the one of the opening bracket.</summary>
+        private static bool Closes(Asn1Token opening, Asn1Token closing) =>
+            closing.Is(opening.Text == "{" ? "}" : opening.Text == "(" ? ")" : "]");
+
+        /// <summary>
+        /// True if the word at <paramref name="k"/>, before the type or the class that comes before the
+        /// "::=" at <paramref name="assignment"/>, is the name of that assignment and not the end of the
+        /// one passed over: a value reference, or the name of a set, which has "{" after its "::=".
+        /// </summary>
+        private bool IsLeftSideName(int k, int assignment)
+        {
+            var name = tokens[k];
+            if (name.IsValueReference) return true;
+            return name.IsTypeReference && assignment + 1 < tokens.Count && tokens[assignment + 1].Is("{");
         }
 
         // ---------------------------------------------------------------
