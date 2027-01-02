@@ -11,7 +11,7 @@ namespace MiniBer.UnitTests
 {
     /// <summary>
     /// TestData/NodeVectors.txt holds data to decode and nodes to build, each followed by what the
-    /// library makes of it: nodes, values, encodings, errors. The JavaScript library (MiniBer.Js) is
+    /// library makes of it: nodes, values, encodings, errors. The JavaScript library (miniber-js) is
     /// tested on the same file, so the two are proven to behave the same.
     /// </summary>
     /// <remarks>

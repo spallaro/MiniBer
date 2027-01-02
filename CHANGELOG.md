@@ -1,5 +1,11 @@
 # Changelog for MiniBer
 
+## Unreleased
+
+### Changed
+
+- MiniBer for JavaScript and TypeScript and MiniBer Explorer for the web are now in a repository of their own, [miniber-js](https://github.com/spallaro/miniber-js), with their history. The npm package is the same.
+
 ## 4.8.0
 
 ### Fixed

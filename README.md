@@ -25,7 +25,7 @@ It works at three levels, and each one can be used on its own:
 
 With a schema parsed at run time, values can also be read with the C# `dynamic` keyword (`order.customer`): see [Decoding with a schema](https://github.com/spallaro/MiniBer/wiki/Decoding-with-a-schema) in the wiki.
 
-**JavaScript and TypeScript.** The same library is on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. The guide is one for the two libraries: see [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) in the wiki.
+**JavaScript and TypeScript.** The same library is in a repository of its own, [miniber-js](https://github.com/spallaro/miniber-js), and on npm as [`miniber`](https://www.npmjs.com/package/miniber), for Node.js and browsers: the same three levels, with TypeScript types generated from the ASN.1 modules in place of C# classes, and tested on the same data as the .NET library. The guide is one for the two libraries: see [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) in the wiki.
 
 **Go.** The same library for Go is in a repository of its own, [miniber-go](https://github.com/spallaro/miniber-go) (`go get github.com/spallaro/miniber-go/v4`): the same three levels, with Go types generated from the ASN.1 modules, and tested on the same data. See [Go](https://github.com/spallaro/MiniBer/wiki/Go) in the wiki.
 
@@ -54,7 +54,7 @@ The nodes read and write the encoded data, and know nothing of ASN.1 modules. Th
 * **AOT Ready**: works with projects published using AOT (Ahead-Of-Time) on .NET 8 and 10, supports trimming on .NET 6 and later.
 * **Large data**: decoded where it is, without a copy, and only as far as it is looked at (`DecodeOptions.Lazy`).
 * **Lightweight**: zero external dependencies.
-* **JavaScript and TypeScript**: the same library as an npm package, `miniber`, written in TypeScript.
+* **JavaScript and TypeScript**: the same library as an npm package, [miniber-js](https://github.com/spallaro/miniber-js), written in TypeScript.
 * **Go**: the same library as a Go module, [miniber-go](https://github.com/spallaro/miniber-go).
 * **Dart**: the same library as a Dart package, [miniber-dart](https://github.com/spallaro/miniber-dart), for Flutter and the web too.
 
@@ -187,13 +187,13 @@ It shows the structure, the bytes, the checks, JSON and XML, the generated C# cl
 
 ### MiniBer Explorer for the web
 
-`MiniBer.Explorer.Web` is the same program as a web page, made with MiniBer for JavaScript: it runs in the browser, on any system, and what is opened in it is read there and sent nowhere. It has the data (a file, a drop, or pasted text in hexadecimal, Base64 or PEM), the ASN.1 modules and the choice of the type, the structure, the bytes, the checks, JSON and XML; in place of the C# classes and of the C# example, the TypeScript types that `miniber generate` writes for the modules and a TypeScript program that reads the open data with them. It has no menu, no list of recent files and no colors of the syntax.
+MiniBer Explorer for the web is the same program as a web page, made with MiniBer for JavaScript: it runs in the browser, on any system, and what is opened in it is read there and sent nowhere. It has the data (a file, a drop, or pasted text in hexadecimal, Base64 or PEM), the ASN.1 modules and the choice of the type, the structure, the bytes, the checks, JSON and XML; in place of the C# classes and of the C# example, the TypeScript types that `miniber generate` writes for the modules and a TypeScript program that reads the open data with them. It has no menu, no list of recent files and no colors of the syntax.
 
-It is a page, a style sheet and two scripts, without dependencies and with nothing to build. To see it from the repository, compile the library (`npm install` and `npm run build` in `MiniBer.Js`), serve the folder of the repository with any web server, and open `MiniBer.Explorer.Web/index.html`; `?sample` after the address opens the sample. To put it on a web server, `node MiniBer.Explorer.Web/publish.mjs <folder>` writes the page and the library in a folder that is complete in itself. What the page shows is made by `document.js`, which the tests of `MiniBer.Js` check (`test/explorer.test.js`).
+It is a page, a style sheet and two scripts, without dependencies and with nothing to build. It is in the repository of MiniBer for JavaScript, [miniber-js](https://github.com/spallaro/miniber-js), in the folder `explorer`. To see it from there, compile the library (`npm install` and `npm run build`), serve the folder of the repository with any web server, and open `explorer/index.html`; `?sample` after the address opens the sample. To put it on a web server, `node explorer/publish.mjs <folder>` writes the page and the library in a folder that is complete in itself. What the page shows is made by `document.js`, which the tests of the package check (`test/explorer.test.js`).
 
 ## MiniBer for JavaScript and TypeScript
 
-`MiniBer.Js` is the same library for JavaScript and TypeScript: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as [`miniber`](https://www.npmjs.com/package/miniber).
+[miniber-js](https://github.com/spallaro/miniber-js) is the same library for JavaScript and TypeScript, in a repository of its own: one code base in TypeScript, without dependencies, for Node.js and browsers. It is on npm as [`miniber`](https://www.npmjs.com/package/miniber).
 
 It has everything the .NET library has: the nodes, the ASN.1 modules, JSON and XML, and TypeScript types generated from the modules in place of the generated C# classes. The guide in the wiki is for both, with every example in the two languages: [JavaScript and TypeScript](https://github.com/spallaro/MiniBer/wiki/JavaScript-and-TypeScript) says how the names of one become those of the other.
 

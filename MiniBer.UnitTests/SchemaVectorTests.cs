@@ -12,7 +12,7 @@ namespace MiniBer.UnitTests
     /// <summary>
     /// TestData/SchemaVectors.txt holds ASN.1 modules to read and data to decode with them, each
     /// followed by what the library makes of it: types, values, classes, objects, decoded values,
-    /// encodings, errors. The JavaScript library (MiniBer.Js) is tested on the same file, so the two
+    /// encodings, errors. The JavaScript library (miniber-js) is tested on the same file, so the two
     /// are proven to behave the same.
     /// </summary>
     /// <remarks>

@@ -3,15 +3,15 @@
 ## Supported versions
 
 Security fixes go into the latest release only. Please update to the latest version of
-[MiniBer on NuGet](https://www.nuget.org/packages/MiniBer) or of [miniber on npm](https://www.npmjs.com/package/miniber)
-before reporting an issue. The two packages have the same version number and are released together.
+[MiniBer on NuGet](https://www.nuget.org/packages/MiniBer) before reporting an issue. MiniBer for JavaScript and
+TypeScript has its own repository, [miniber-js](https://github.com/spallaro/miniber-js), and its own policy there.
 
 ## Reporting a vulnerability
 
 Please do not open a public issue for a security problem. Report it privately through
 [GitHub private vulnerability reporting](https://github.com/spallaro/MiniBer/security/advisories/new) instead.
 
-Please include the package (NuGet or npm) and the affected version, what an attacker can do, and the data or the
+Please include the affected version, what an attacker can do, and the data or the
 ASN.1 module that shows it, with the options given to the library. You will get an answer within a few days.
 
 MiniBer reads data and ASN.1 modules that may come from the outside. A security problem is, for example, data or a
